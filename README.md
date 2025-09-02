@@ -37,6 +37,9 @@ Since this code is old, created in 2006 using .NET Framework 2.0 (now migrated t
 
 Please, feel free to contribute with Pull Requests ;)
 
+## New: Schema Compare & DDL Exporter (Work in Progress)
+- See `SCHEMA_COMPARE.md` for the plan, progress, and open questions.
+
 ## Screenshots
 
 ![alt text](https://raw.githubusercontent.com/GustavoHennig/SimpleDatabaseReplicator/master/Screenshots/main1.png "Main screen running")

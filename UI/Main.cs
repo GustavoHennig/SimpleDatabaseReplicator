@@ -427,5 +427,18 @@ namespace SimpleDatabaseReplicator.UI
                 MessageBox.Show(ex.Message);
             }
         }
+
+        private void btnSchemaCompare_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                var form = new SchemaCompare();
+                form.Show(this);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message);
+            }
+        }
     }
 }

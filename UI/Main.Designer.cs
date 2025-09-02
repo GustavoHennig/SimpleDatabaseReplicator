@@ -68,6 +68,7 @@ namespace SimpleDatabaseReplicator.UI
             this.btnAbort = new System.Windows.Forms.ToolStripButton();
             this.toolStripSeparator2 = new System.Windows.Forms.ToolStripSeparator();
             this.btnPreview = new System.Windows.Forms.ToolStripButton();
+            this.btnSchemaCompare = new System.Windows.Forms.ToolStripButton();
             this.splitContainer1 = new System.Windows.Forms.SplitContainer();
             this.lvwJobs = new System.Windows.Forms.ListView();
             this.columnHeader1 = new System.Windows.Forms.ColumnHeader();
@@ -137,7 +138,7 @@ namespace SimpleDatabaseReplicator.UI
             resources.ApplyResources(this.toolbarMain, "toolbarMain");
             this.tableLayoutPanel1.SetColumnSpan(this.toolbarMain, 2);
             this.toolbarMain.ImageScalingSize = new Size(24, 24);
-            this.toolbarMain.Items.AddRange(new System.Windows.Forms.ToolStripItem[] { this.toolStripDropDownButton1, this.toolStripSeparator3, this.tbtnNewJob, this.btnEdit, this.toolStripSeparator1, this.btnReplicateAll, this.btnAbort, this.toolStripSeparator2, this.btnPreview });
+            this.toolbarMain.Items.AddRange(new System.Windows.Forms.ToolStripItem[] { this.toolStripDropDownButton1, this.toolStripSeparator3, this.tbtnNewJob, this.btnEdit, this.toolStripSeparator1, this.btnReplicateAll, this.btnAbort, this.toolStripSeparator2, this.btnPreview, this.btnSchemaCompare });
             this.toolbarMain.Name = "toolbarMain";
             // 
             // toolStripDropDownButton1
@@ -214,6 +215,13 @@ namespace SimpleDatabaseReplicator.UI
             resources.ApplyResources(this.btnPreview, "btnPreview");
             this.btnPreview.Name = "btnPreview";
             this.btnPreview.Click += this.btnPreview_Click;
+            // 
+            // btnSchemaCompare
+            // 
+            this.btnSchemaCompare.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text;
+            this.btnSchemaCompare.Name = "btnSchemaCompare";
+            this.btnSchemaCompare.Text = "Schema Compare";
+            this.btnSchemaCompare.Click += this.btnSchemaCompare_Click;
             // 
             // splitContainer1
             // 
@@ -318,5 +326,6 @@ namespace SimpleDatabaseReplicator.UI
         private System.Windows.Forms.RichTextBox richTextBoxLog;
         private System.Windows.Forms.ContextMenuStrip menuContext;
         private System.Windows.Forms.ToolStripButton btnPreview;
+        private System.Windows.Forms.ToolStripButton btnSchemaCompare;
     }
 }
