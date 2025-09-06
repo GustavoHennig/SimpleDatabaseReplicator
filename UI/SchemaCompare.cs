@@ -5,14 +5,52 @@ using System.Threading.Tasks;
 using SimpleDatabaseReplicator.DB;
 using SimpleDatabaseReplicator.DB.SchemaCompare;
 using SimpleDatabaseReplicator.SQL.Databases;
+using System.Linq;
 
 namespace SimpleDatabaseReplicator.UI
 {
     public partial class SchemaCompare : BaseForm
     {
+        private ComboBox cmbSource;
+        private ComboBox cmbTarget;
+        private Button btnManageConnections;
         public SchemaCompare()
         {
             InitializeComponent();
+            // Replace embedded editors with dropdowns
+            try
+            {
+                if (connSource != null) connSource.Visible = false;
+                if (connTarget != null) connTarget.Visible = false;
+            }
+            catch { }
+
+            cmbSource = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, Name = "cmbSource" };
+            cmbTarget = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, Name = "cmbTarget" };
+            btnManageConnections = new Button { Text = "Manage connections...", Dock = DockStyle.Top, Height = 28 };
+            btnManageConnections.Click += (s, e) =>
+            {
+                using (var frm = new ConnectionsManager())
+                {
+                    frm.StartPosition = FormStartPosition.CenterParent;
+                    frm.ShowDialog(this);
+                }
+                ReloadCombos();
+            };
+
+            try { grpSource.Controls.Add(cmbSource); } catch { }
+            try { grpTarget.Controls.Add(cmbTarget); } catch { }
+            try { flowOptions.Controls.Add(btnManageConnections); } catch { }
+
+            ReloadCombos();
+            try
+            {
+                if (Guid.TryParse(Util.Settings.Default.SchemaCompareSourceConnectionId, out var srcId))
+                    SelectComboById(cmbSource, srcId);
+                if (Guid.TryParse(Util.Settings.Default.SchemaCompareTargetConnectionId, out var tgtId))
+                    SelectComboById(cmbTarget, tgtId);
+            }
+            catch { }
         }
 
         private void btnClose_Click(object sender, EventArgs e)
@@ -25,12 +63,14 @@ namespace SimpleDatabaseReplicator.UI
             rtbResults.Clear();
             try
             {
-                if (connSource.DbProvider is null || connTarget.DbProvider is null)
+                var src = GetSelected(cmbSource);
+                var tgt = GetSelected(cmbTarget);
+                if (src is null || tgt is null)
                 {
-                    MessageBox.Show("Select providers for Source and Target.");
+                    MessageBox.Show("Select connections for Source and Target.");
                     return;
                 }
-                if (connSource.DbProvider != connTarget.DbProvider)
+                if (src.DbProvider != tgt.DbProvider)
                 {
                     MessageBox.Show("For now, only same-engine comparison is supported.");
                     return;
@@ -49,15 +89,19 @@ namespace SimpleDatabaseReplicator.UI
 
                 var result = await Task.Run(() =>
                 {
-                    using var src = DbCon.Create(connSource.ConnectionString, connSource.DbProvider);
-                    using var tgt = DbCon.Create(connTarget.ConnectionString, connTarget.DbProvider);
+                    using var srcDb = DbCon.Create(src.ConnectionString, src.DbProvider);
+                    using var tgtDb = DbCon.Create(tgt.ConnectionString, tgt.DbProvider);
 
-                    var srcSchema = DatabaseSchema.Load(src, options.IncludePartitions);
-                    var tgtSchema = DatabaseSchema.Load(tgt, options.IncludePartitions);
+                    var srcSchema = DatabaseSchema.Load(srcDb, options.IncludePartitions);
+                    var tgtSchema = DatabaseSchema.Load(tgtDb, options.IncludePartitions);
                     var diffs = SchemaComparer.Compare(srcSchema, tgtSchema, options);
                     var ddl = DdlGenerator.Generate(srcSchema, tgtSchema, diffs, options);
                     return (diffs, ddl);
                 });
+
+                Util.Settings.Default.SchemaCompareSourceConnectionId = src.Id.ToString();
+                Util.Settings.Default.SchemaCompareTargetConnectionId = tgt.Id.ToString();
+                Util.Settings.Save();
 
                 if (result.diffs.Count == 0)
                 {
@@ -117,6 +161,32 @@ namespace SimpleDatabaseReplicator.UI
             if (sfd.ShowDialog(this) == DialogResult.OK)
             {
                 System.IO.File.WriteAllText(sfd.FileName, rtbResults.Text);
+            }
+        }
+
+        private void ReloadCombos()
+        {
+            var list = Util.Settings.Default.Connections.OrderBy(c => c.Name).ToList();
+            cmbSource.DataSource = list.ToList();
+            cmbSource.DisplayMember = nameof(Util.StoredConnection.Name);
+            cmbSource.ValueMember = nameof(Util.StoredConnection.Id);
+
+            cmbTarget.DataSource = list.ToList();
+            cmbTarget.DisplayMember = nameof(Util.StoredConnection.Name);
+            cmbTarget.ValueMember = nameof(Util.StoredConnection.Id);
+        }
+
+        private Util.StoredConnection GetSelected(ComboBox combo) => combo.SelectedItem as Util.StoredConnection;
+
+        private void SelectComboById(ComboBox combo, Guid id)
+        {
+            for (int i = 0; i < combo.Items.Count; i++)
+            {
+                if (combo.Items[i] is Util.StoredConnection sc && sc.Id == id)
+                {
+                    combo.SelectedIndex = i;
+                    return;
+                }
             }
         }
     }

@@ -1,9 +1,9 @@
 ﻿using FirebirdSql.Data.FirebirdClient;
 using MySql.Data.MySqlClient;
 using Npgsql;
-using Org.BouncyCastle.Asn1.Cmp;
 using SimpleDatabaseReplicator.DB;
 using SimpleDatabaseReplicator.SQL.Databases;
+using SimpleDatabaseReplicator.Util;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -23,16 +23,119 @@ namespace SimpleDatabaseReplicator.UI
     public partial class ConnectionStringSetup : UserControl
     {
         bool doNotUpdateConnectionString = false;
+        bool doNotChangeSavedSelection = false;
+
+        public Guid? SelectedConnectionGuid { get; private set; }
+        public bool ShowManageButton
+        {
+            get => btnManage.Visible;
+            set => btnManage.Visible = value;
+        }
+
+        public void SetSelectedConnection(Guid? id)
+        {
+            SelectedConnectionGuid = id;
+            ReloadSavedConnections();
+        }
 
         public ConnectionStringSetup()
         {
             InitializeComponent();
+            if (LicenseManager.UsageMode == LicenseUsageMode.Designtime)
+            {
+                return;
+            }
             InitializeProviders();
+            InitializeSavedConnections();
             tbHost.TextChanged += UpdateConnectionString;
             tbPort.TextChanged += UpdateConnectionString;
             tbUsername.TextChanged += UpdateConnectionString;
             tbPassword.TextChanged += UpdateConnectionString;
             tbDatabase.TextChanged += UpdateConnectionString;
+            cbSaved.SelectedIndexChanged += CbSaved_SelectedIndexChanged;
+            btnManage.Click += BtnManage_Click;
+        }
+
+        private void InitializeSavedConnections()
+        {
+            ReloadSavedConnections();
+        }
+
+        public void ReloadSavedConnections()
+        {
+            doNotChangeSavedSelection = true;
+            try
+            {
+                var items = new List<object>();
+                items.Add(new ComboBoxItem { Id = Guid.Empty, Text = "Custom" });
+                items.AddRange(Settings.Default.Connections
+                    .OrderBy(c => c.Name)
+                    .Select(c => new ComboBoxItem { Id = c.Id, Text = c.Name })
+                    .Cast<object>());
+                cbSaved.DataSource = items;
+                cbSaved.DisplayMember = nameof(ComboBoxItem.Text);
+                cbSaved.ValueMember = nameof(ComboBoxItem.Id);
+
+                if (SelectedConnectionGuid.HasValue)
+                {
+                    cbSaved.SelectedValue = SelectedConnectionGuid.Value;
+                }
+                else
+                {
+                    cbSaved.SelectedIndex = 0;
+                }
+            }
+            finally
+            {
+                doNotChangeSavedSelection = false;
+            }
+        }
+
+        private class ComboBoxItem
+        {
+            public Guid Id { get; set; }
+            public string Text { get; set; }
+            public override string ToString() => Text;
+        }
+
+        private void BtnManage_Click(object sender, EventArgs e)
+        {
+            using (var frm = new ConnectionsManager())
+            {
+                frm.StartPosition = FormStartPosition.CenterParent;
+                frm.ShowDialog(this);
+            }
+            ReloadSavedConnections();
+        }
+
+        private void CbSaved_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (doNotChangeSavedSelection) return;
+
+            if (cbSaved.SelectedItem is ComboBoxItem item)
+            {
+                if (item.Id == Guid.Empty)
+                {
+                    SelectedConnectionGuid = null;
+                    return;
+                }
+
+                var conn = Settings.Default.Connections.FirstOrDefault(c => c.Id == item.Id);
+                if (conn != null)
+                {
+                    SelectedConnectionGuid = conn.Id;
+                    doNotUpdateConnectionString = true;
+                    try
+                    {
+                        DbProvider = conn.DbProvider;
+                        ConnectionString = conn.ConnectionString;
+                    }
+                    finally
+                    {
+                        doNotUpdateConnectionString = false;
+                    }
+                }
+            }
         }
 
         private void InitializeProviders()
@@ -114,6 +217,12 @@ namespace SimpleDatabaseReplicator.UI
 
 
             tbConnectionString.Text = builder.ConnectionString;
+            if (!doNotChangeSavedSelection)
+            {
+                SelectedConnectionGuid = null;
+                if (cbSaved.Items.Count > 0)
+                    cbSaved.SelectedIndex = 0;
+            }
         }
 
 

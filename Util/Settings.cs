@@ -59,6 +59,7 @@ namespace SimpleDatabaseReplicator.Util
             }
         }
         public List<ReplicationTaskInfo> ReplicationTasks { get; set; } = new List<ReplicationTaskInfo>();
+        public List<StoredConnection> Connections { get; set; } = new List<StoredConnection>();
         public DateTime MinDateTime = new DateTime(1800, 1, 1);
 
         public int SplitterDistance { get; set; }
@@ -67,5 +68,7 @@ namespace SimpleDatabaseReplicator.Util
 
         public string Culture { get; set; }
         public Dictionary<int, int> TableEditColumnsColumnWidths { get; set; } = new Dictionary<int, int>();
+        public string SchemaCompareSourceConnectionId { get; set; }
+        public string SchemaCompareTargetConnectionId { get; set; }
     }
 }

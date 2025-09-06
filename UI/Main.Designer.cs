@@ -1,4 +1,4 @@
-/*
+﻿/*
  * HS Replicator - Gustavo Augusto Hennig
  * http://code.google.com/p/hsreplicator/
  *  
@@ -68,8 +68,10 @@ namespace SimpleDatabaseReplicator.UI
             this.btnAbort = new System.Windows.Forms.ToolStripButton();
             this.toolStripSeparator2 = new System.Windows.Forms.ToolStripSeparator();
             this.btnPreview = new System.Windows.Forms.ToolStripButton();
-            this.btnSchemaCompare = new System.Windows.Forms.ToolStripButton();
-            this.splitContainer1 = new System.Windows.Forms.SplitContainer();
+                        this.btnSchemaCompare = new System.Windows.Forms.ToolStripButton();
+            this.btnDdlExporter = new System.Windows.Forms.ToolStripButton();
+            this.btnManageConnections = new System.Windows.Forms.ToolStripButton();
+            this.splitContainer1 = new System.Windows.Forms.SplitContainer();this.splitContainer1 = new System.Windows.Forms.SplitContainer();
             this.lvwJobs = new System.Windows.Forms.ListView();
             this.columnHeader1 = new System.Windows.Forms.ColumnHeader();
             this.columnHeader2 = new System.Windows.Forms.ColumnHeader();
@@ -138,7 +140,8 @@ namespace SimpleDatabaseReplicator.UI
             resources.ApplyResources(this.toolbarMain, "toolbarMain");
             this.tableLayoutPanel1.SetColumnSpan(this.toolbarMain, 2);
             this.toolbarMain.ImageScalingSize = new Size(24, 24);
-            this.toolbarMain.Items.AddRange(new System.Windows.Forms.ToolStripItem[] { this.toolStripDropDownButton1, this.toolStripSeparator3, this.tbtnNewJob, this.btnEdit, this.toolStripSeparator1, this.btnReplicateAll, this.btnAbort, this.toolStripSeparator2, this.btnPreview, this.btnSchemaCompare });
+            this.toolbarMain.Items.AddRange(new System.Windows.Forms.ToolStripItem[] { this.toolStripDropDownButton1, this.toolStripSeparator3, this.tbtnNewJob, this.btnEdit, this.toolStripSeparator1, this.btnReplicateAll, this.btnAbort, this.toolStripSeparator2, this.btnPreview, this.btnSchemaCompare, this.btnDdlExporter });
+            this.toolbarMain.Items.Add(this.btnManageConnections);
             this.toolbarMain.Name = "toolbarMain";
             // 
             // toolStripDropDownButton1
@@ -223,7 +226,20 @@ namespace SimpleDatabaseReplicator.UI
             this.btnSchemaCompare.Text = "Schema Compare";
             this.btnSchemaCompare.Click += this.btnSchemaCompare_Click;
             // 
-            // splitContainer1
+            // btnDdlExporter
+            // 
+            this.btnDdlExporter.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text;
+            this.btnDdlExporter.Name = "btnDdlExporter";
+            this.btnDdlExporter.Text = "DDL Exporter";
+            this.btnDdlExporter.Click += this.btnDdlExporter_Click;
+            // 
+            // btnManageConnections
+            // 
+            this.btnManageConnections.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Text;
+            this.btnManageConnections.Name = "btnManageConnections";
+            this.btnManageConnections.Text = "Manage connections...";
+            this.btnManageConnections.Click += this.btnManageConnections_Click;
+            // // splitContainer1
             // 
             resources.ApplyResources(this.splitContainer1, "splitContainer1");
             this.tableLayoutPanel1.SetColumnSpan(this.splitContainer1, 2);
@@ -326,6 +342,23 @@ namespace SimpleDatabaseReplicator.UI
         private System.Windows.Forms.RichTextBox richTextBoxLog;
         private System.Windows.Forms.ContextMenuStrip menuContext;
         private System.Windows.Forms.ToolStripButton btnPreview;
+        private System.Windows.Forms.ToolStripButton btnManageConnections;
         private System.Windows.Forms.ToolStripButton btnSchemaCompare;
+        private System.Windows.Forms.ToolStripButton btnDdlExporter;
+
+
+
+
+
+
+
+
+
+
+
+
+
     }
 }
+
+

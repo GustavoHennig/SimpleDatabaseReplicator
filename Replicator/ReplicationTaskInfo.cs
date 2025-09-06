@@ -37,6 +37,8 @@ namespace SimpleDatabaseReplicator
 
         public string ConnectionStringSource { get; set; }
         public string ConnectionStringDestination { get; set; }
+        public string SourceConnectionId { get; set; }
+        public string DestinationConnectionId { get; set; }
         public string JobName { get; set; }
         public string PostUpdateSQL { get; set; }
         public string RetrieveDataCondition { get; set; }
@@ -104,6 +106,8 @@ namespace SimpleDatabaseReplicator
                 DbProviderSource = DbProviderSource,
                 ConnectionStringDestination = ConnectionStringDestination,
                 ConnectionStringSource = ConnectionStringSource,
+                SourceConnectionId = SourceConnectionId,
+                DestinationConnectionId = DestinationConnectionId,
                 SourceTables = SourceTables,
                 Uid = Guid.NewGuid().ToString()
             };

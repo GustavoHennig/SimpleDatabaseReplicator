@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Copyright 2006-2018 Gustavo Augusto Hennig
  * 
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -34,12 +34,33 @@ namespace SimpleDatabaseReplicator.UI
     {
 
         private ReplicationTaskInfo JobEditting;
+        private ComboBox cmbSourceConnection;
+        private ComboBox cmbDestinationConnection;
 
         public ReplicationTaskEdit(ReplicationTaskInfo JobEditting)
         {
             this.JobEditting = JobEditting;
 
             InitializeComponent();
+
+            // Hide old editors and add simple selectors
+            try
+            {
+                if (connectionStringSetupSource != null) connectionStringSetupSource.Visible = false;
+                if (connectionStringSetupDestination != null) connectionStringSetupDestination.Visible = false;
+            }
+            catch { }
+
+            cmbSourceConnection = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, Name = "cmbSourceConnection" };
+            cmbDestinationConnection = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, Name = "cmbDestinationConnection" };
+
+            cmbSourceConnection.SelectedIndexChanged += (_, __) => { };
+            cmbDestinationConnection.SelectedIndexChanged += (_, __) => { };
+
+            // Add to UI containers if available
+            try { grpOrigem.Controls.Add(cmbSourceConnection); } catch { }
+            try { grpDestination.Controls.Add(cmbDestinationConnection); } catch { }
+            try { /* moved to Main toolbar */ } catch { }
 
 
             LoadData();
@@ -71,11 +92,14 @@ namespace SimpleDatabaseReplicator.UI
                 lstErros.Items.Add(erro);
             }
 
-            connectionStringSetupSource.DbProvider = JobEditting.DbProviderSource;
-            connectionStringSetupDestination.DbProvider = JobEditting.DbProviderDestination;
+            // Populate combos
+            ReloadConnectionsCombos();
 
-            connectionStringSetupDestination.ConnectionString = JobEditting.ConnectionStringDestination;
-            connectionStringSetupSource.ConnectionString = JobEditting.ConnectionStringSource;
+            // Select according to job
+            if (!string.IsNullOrWhiteSpace(JobEditting.SourceConnectionId) && Guid.TryParse(JobEditting.SourceConnectionId, out var srcId))
+                SelectComboById(cmbSourceConnection, srcId);
+            if (!string.IsNullOrWhiteSpace(JobEditting.DestinationConnectionId) && Guid.TryParse(JobEditting.DestinationConnectionId, out var dstId))
+                SelectComboById(cmbDestinationConnection, dstId);
 
             
             txtJobName.Text = JobEditting.JobName;
@@ -152,10 +176,20 @@ namespace SimpleDatabaseReplicator.UI
 
         private void SaveChanges()
         {
-            JobEditting.ConnectionStringDestination = connectionStringSetupDestination.ConnectionString;
-            JobEditting.ConnectionStringSource =  connectionStringSetupSource.ConnectionString;
-            JobEditting.DbProviderDestination =  connectionStringSetupDestination.DbProvider;
-            JobEditting.DbProviderSource = connectionStringSetupSource.DbProvider;
+            var src = GetSelectedConnection(cmbSourceConnection);
+            var dst = GetSelectedConnection(cmbDestinationConnection);
+            if (src != null)
+            {
+                JobEditting.SourceConnectionId = src.Id.ToString();
+                JobEditting.ConnectionStringSource = src.ConnectionString;
+                JobEditting.DbProviderSource = src.DbProvider;
+            }
+            if (dst != null)
+            {
+                JobEditting.DestinationConnectionId = dst.Id.ToString();
+                JobEditting.ConnectionStringDestination = dst.ConnectionString;
+                JobEditting.DbProviderDestination = dst.DbProvider;
+            }
 
             JobEditting.SourceTables = lstTables.Items.Cast<ListViewItem>().Select(s => s.Tag as TableInfo).ToList();
 
@@ -241,11 +275,13 @@ namespace SimpleDatabaseReplicator.UI
             try
             {
                 List<TableInfo> tablesSource;
-                using (DbCon db = DbCon.Create(connectionStringSetupSource.ConnectionString, connectionStringSetupSource.DbProvider))
+                var src = GetSelectedConnection(cmbSourceConnection);
+                using (DbCon db = DbCon.Create(src.ConnectionString, src.DbProvider))
                     tablesSource = DbSchemaLoader.GetAllTables(db);
 
                 List<TableInfo> tablesDestination;
-                using (DbCon db = DbCon.Create(connectionStringSetupDestination.ConnectionString, connectionStringSetupDestination.DbProvider))
+                var dst = GetSelectedConnection(cmbDestinationConnection);
+                using (DbCon db = DbCon.Create(dst.ConnectionString, dst.DbProvider))
                     tablesDestination = DbSchemaLoader.GetAllTables(db);
 
                 PopulateListView(tablesSource, tablesDestination);
@@ -370,7 +406,48 @@ namespace SimpleDatabaseReplicator.UI
         {
 
         }
+
+        private void ReloadConnectionsCombos()
+        {
+            var list = Settings.Default.Connections.OrderBy(c => c.Name).ToList();
+            cmbSourceConnection.DataSource = list.ToList();
+            cmbSourceConnection.DisplayMember = nameof(StoredConnection.Name);
+            cmbSourceConnection.ValueMember = nameof(StoredConnection.Id);
+
+            cmbDestinationConnection.DataSource = list.ToList();
+            cmbDestinationConnection.DisplayMember = nameof(StoredConnection.Name);
+            cmbDestinationConnection.ValueMember = nameof(StoredConnection.Id);
+        }
+
+        private void SelectComboById(ComboBox combo, Guid id)
+        {
+            for (int i = 0; i < combo.Items.Count; i++)
+            {
+                if (combo.Items[i] is StoredConnection sc && sc.Id == id)
+                {
+                    combo.SelectedIndex = i;
+                    return;
+                }
+            }
+        }
+
+        private StoredConnection GetSelectedConnection(ComboBox combo)
+        {
+            return combo?.SelectedItem as StoredConnection;
+        }
+
+        private void btnManageConnections_Click(object sender, EventArgs e)
+        {
+            using (var frm = new ConnectionsManager())
+            {
+                frm.StartPosition = FormStartPosition.CenterParent;
+                frm.ShowDialog(this);
+            }
+            ReloadConnectionsCombos();
+        }
     }
 
 
 }
+
+

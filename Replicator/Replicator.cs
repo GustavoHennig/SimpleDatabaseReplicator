@@ -27,8 +27,8 @@ namespace SimpleDatabaseReplicator
             {
                 job.IsRunning = true;
 
-                var sourceConnectionInfo = new DbConnectionInfo(job.ConnectionStringSource, job.DbProviderSource);
-                var destinationConnectionInfo = new DbConnectionInfo(job.ConnectionStringDestination, job.DbProviderDestination);
+                var sourceConnectionInfo = ResolveConnection(job.SourceConnectionId, job.ConnectionStringSource, job.DbProviderSource);
+                var destinationConnectionInfo = ResolveConnection(job.DestinationConnectionId, job.ConnectionStringDestination, job.DbProviderDestination);
 
                 int totalTables = job.SourceTables.Count(w => w.Checked);
                 int curTable = 1;
@@ -97,8 +97,8 @@ namespace SimpleDatabaseReplicator
             {
                 job.IsRunning = true;
 
-                var sourceConnectionInfo = new DbConnectionInfo(job.ConnectionStringSource, job.DbProviderSource);
-                var destinationConnectionInfo = new DbConnectionInfo(job.ConnectionStringDestination, job.DbProviderDestination);
+                var sourceConnectionInfo = ResolveConnection(job.SourceConnectionId, job.ConnectionStringSource, job.DbProviderSource);
+                var destinationConnectionInfo = ResolveConnection(job.DestinationConnectionId, job.ConnectionStringDestination, job.DbProviderDestination);
 
                 List<TableRow> modifiedRows = new List<TableRow>();
                 Table destTable = null;
@@ -150,6 +150,19 @@ namespace SimpleDatabaseReplicator
         }
 
         #region Helper Methods
+
+        private DbConnectionInfo ResolveConnection(string connectionId, string fallbackConnStr, SQL.Databases.DbTypeEnum fallbackProvider)
+        {
+            if (!string.IsNullOrWhiteSpace(connectionId) && Guid.TryParse(connectionId, out var id))
+            {
+                var sc = Util.Settings.Default.Connections.FirstOrDefault(c => c.Id == id);
+                if (sc != null)
+                {
+                    return new DbConnectionInfo(sc.ConnectionString, sc.DbProvider);
+                }
+            }
+            return new DbConnectionInfo(fallbackConnStr, fallbackProvider);
+        }
 
         private SyncParameters InitializeSyncParameters(TableInfo table, DbCon dbSource)
         {

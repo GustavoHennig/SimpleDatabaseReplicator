@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Copyright 2006-2018 Gustavo Augusto Hennig
  * 
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -427,7 +427,7 @@ namespace SimpleDatabaseReplicator.UI
                 MessageBox.Show(ex.Message);
             }
         }
-
+        
         private void btnSchemaCompare_Click(object sender, EventArgs e)
         {
             try
@@ -440,5 +440,31 @@ namespace SimpleDatabaseReplicator.UI
                 MessageBox.Show(ex.Message);
             }
         }
+
+        private void btnDdlExporter_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                var form = new DdlExporter();
+                form.Show(this);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message);
+            }
+        }
+
+        private void btnManageConnections_Click(object sender, EventArgs e)
+        {
+            using (var frm = new ConnectionsManager())
+            {
+                frm.StartPosition = FormStartPosition.CenterParent;
+                frm.ShowDialog(this);
+            }
+        }
     }
 }
+
+
+
+
