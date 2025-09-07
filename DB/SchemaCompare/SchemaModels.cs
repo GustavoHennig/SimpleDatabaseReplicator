@@ -1,4 +1,4 @@
-using SimpleDatabaseReplicator.SQL.Databases;
+﻿using SimpleDatabaseReplicator.SQL.Databases;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -211,3 +211,7 @@ GROUP BY schema_name, table_name, ref_schema, ref_table";
         public SchemaForeignKey ForeignKey { get; set; }
     }
 }
+
+
+
+

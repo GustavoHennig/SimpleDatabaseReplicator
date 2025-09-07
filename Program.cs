@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Copyright 2006-2018 Gustavo Augusto Hennig
  * 
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -62,7 +62,22 @@ namespace SimpleDatabaseReplicator
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2); // .NET Core 3.1+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-
+            // Global exception handling for WinForms
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (s, exArgs) =>
+            {
+                try { MessageBox.Show(exArgs.Exception.Message, "Unexpected Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                catch { }
+            };
+            AppDomain.CurrentDomain.UnhandledException += (s, exArgs) =>
+            {
+                try
+                {
+                    var ex = exArgs.ExceptionObject as Exception;
+                    MessageBox.Show(ex?.Message ?? exArgs.ExceptionObject.ToString(), "Unexpected Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                catch { }
+            };
             Application.Run(new Main());
         }
 
@@ -78,3 +93,4 @@ namespace SimpleDatabaseReplicator
         }
     }
 }
+

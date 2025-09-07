@@ -1,4 +1,6 @@
 ﻿using System.Drawing;
+using System.Windows.Forms;
+
 namespace SimpleDatabaseReplicator.UI
 {
     partial class DdlExporter
@@ -13,235 +15,165 @@ namespace SimpleDatabaseReplicator.UI
 
         private void InitializeComponent()
         {
-            grpSource = new System.Windows.Forms.GroupBox();
-            cmbSource = new System.Windows.Forms.ComboBox();
-            btnManageConnections = new System.Windows.Forms.Button();
-            grpObjects = new System.Windows.Forms.GroupBox();
-            lvObjects = new System.Windows.Forms.ListView();
-            btnLoadObjects = new System.Windows.Forms.Button();
-            btnSelectAll = new System.Windows.Forms.Button();
-            btnUnselectAll = new System.Windows.Forms.Button();
-            flowOptions = new System.Windows.Forms.FlowLayoutPanel();
-            chkIncludeIndexes = new System.Windows.Forms.CheckBox();
-            chkIncludeFks = new System.Windows.Forms.CheckBox();
-            chkUseGuards = new System.Windows.Forms.CheckBox();
-            rtbResults = new System.Windows.Forms.RichTextBox();
-            btnGenerate = new System.Windows.Forms.Button();
-            btnCopy = new System.Windows.Forms.Button();
-            btnExport = new System.Windows.Forms.Button();
-            btnClose = new System.Windows.Forms.Button();
-            grpSource.SuspendLayout();
-            grpObjects.SuspendLayout();
-            flowOptions.SuspendLayout();
+            components = new System.ComponentModel.Container();
+            grpSource = new GroupBox();
+            cmbSource = new ComboBox();
+            btnManageConnections = new Button();
+            flowOptions = new FlowLayoutPanel();
+            chkIncludeIndexes = new CheckBox();
+            chkIncludeFks = new CheckBox();
+            chkUseGuards = new CheckBox();
+            grpObjects = new GroupBox();
+            tlpLeft = new TableLayoutPanel();
+            lvObjects = new ListView();
+            colTable = new ColumnHeader();
+            flowLeftButtons = new FlowLayoutPanel();
+            btnLoadObjects = new Button();
+            btnSelectAll = new Button();
+            btnUnselectAll = new Button();
+            rtbResults = new RichTextBox();
+            flowBottom = new FlowLayoutPanel();
+            btnClose = new Button();
+            btnExport = new Button();
+            btnCopy = new Button();
+            btnGenerate = new Button();
+            tableRoot = new TableLayoutPanel();
+
             SuspendLayout();
-            // 
+
+            // tableRoot
+            tableRoot.ColumnCount = 2;
+            tableRoot.RowCount = 3;
+            tableRoot.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            tableRoot.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            tableRoot.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            tableRoot.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            tableRoot.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            tableRoot.Dock = DockStyle.Fill;
+            tableRoot.Padding = new Padding(6);
+
             // grpSource
-            // 
+            grpSource.Text = "Source";
+            grpSource.Dock = DockStyle.Fill;
+            grpSource.Margin = new Padding(6);
             grpSource.Controls.Add(cmbSource);
             grpSource.Controls.Add(btnManageConnections);
-            grpSource.Location = new Point(10, 10);
-            grpSource.Name = "grpSource";
-            grpSource.Size = new Size(460, 100);
-            grpSource.TabIndex = 0;
-            grpSource.TabStop = false;
-            grpSource.Text = "Source";
-            // 
+
             // cmbSource
-            // 
-            cmbSource.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
+            cmbSource.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbSource.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             cmbSource.Location = new Point(10, 25);
             cmbSource.Name = "cmbSource";
             cmbSource.Size = new Size(430, 33);
-            cmbSource.TabIndex = 0;
-            // 
+
             // btnManageConnections
-            // 
-            btnManageConnections.Location = new Point(10, 60);
-            btnManageConnections.Name = "btnManageConnections";
-            btnManageConnections.Size = new Size(180, 32);
-            btnManageConnections.TabIndex = 1;
             btnManageConnections.Text = "Manage connections...";
+            btnManageConnections.Location = new Point(10, 60);
+            btnManageConnections.Size = new Size(180, 32);
             btnManageConnections.Click += btnManageConnections_Click;
-            // 
-            // grpObjects
-            // 
-            grpObjects.Controls.Add(lvObjects);
-            grpObjects.Controls.Add(btnLoadObjects);
-            grpObjects.Controls.Add(btnSelectAll);
-            grpObjects.Controls.Add(btnUnselectAll);
-            grpObjects.Location = new Point(10, 120);
-            grpObjects.Name = "grpObjects";
-            grpObjects.Size = new Size(460, 400);
-            grpObjects.TabIndex = 1;
-            grpObjects.TabStop = false;
-            grpObjects.Text = "Objects";
-            // 
-            // lvObjects
-            // 
-            lvObjects.CheckBoxes = true;
-            lvObjects.Location = new Point(10, 20);
-            lvObjects.Name = "lvObjects";
-            lvObjects.Size = new Size(430, 330);
-            lvObjects.TabIndex = 0;
-            lvObjects.View = System.Windows.Forms.View.List;
-            lvObjects.HideSelection = false;
-            lvObjects.MultiSelect = true;
-            lvObjects.KeyDown += lvObjects_KeyDown;
-            // 
-            // btnLoadObjects
-            // 
-            btnLoadObjects.Location = new Point(10, 360);
-            btnLoadObjects.Name = "btnLoadObjects";
-            btnLoadObjects.Size = new Size(120, 32);
-            btnLoadObjects.TabIndex = 1;
-            btnLoadObjects.Text = "Load Tables";
-            btnLoadObjects.Click += btnLoadObjects_Click;
-            // 
-            // btnSelectAll
-            // 
-            btnSelectAll.Location = new Point(140, 360);
-            btnSelectAll.Name = "btnSelectAll";
-            btnSelectAll.Size = new Size(100, 32);
-            btnSelectAll.TabIndex = 2;
-            btnSelectAll.Text = "Select All";
-            btnSelectAll.Click += btnSelectAll_Click;
-            // 
-            // btnUnselectAll
-            // 
-            btnUnselectAll.Location = new Point(250, 360);
-            btnUnselectAll.Name = "btnUnselectAll";
-            btnUnselectAll.Size = new Size(120, 32);
-            btnUnselectAll.TabIndex = 3;
-            btnUnselectAll.Text = "Unselect All";
-            btnUnselectAll.Click += btnUnselectAll_Click;
-            // 
+
             // flowOptions
-            // 
+            flowOptions.Dock = DockStyle.Fill;
+            flowOptions.Margin = new Padding(6);
+            flowOptions.FlowDirection = FlowDirection.LeftToRight;
+            chkIncludeIndexes.Text = "Include Indexes"; chkIncludeIndexes.AutoSize = true; chkIncludeIndexes.Checked = true;
+            chkIncludeFks.Text = "Include Foreign Keys"; chkIncludeFks.AutoSize = true; chkIncludeFks.Checked = true;
+            chkUseGuards.Text = "Use IF EXISTS/IF NOT EXISTS guards"; chkUseGuards.AutoSize = true; chkUseGuards.Checked = true;
             flowOptions.Controls.Add(chkIncludeIndexes);
             flowOptions.Controls.Add(chkIncludeFks);
             flowOptions.Controls.Add(chkUseGuards);
-            flowOptions.FlowDirection = System.Windows.Forms.FlowDirection.LeftToRight;
-            flowOptions.Location = new Point(480, 10);
-            flowOptions.Name = "flowOptions";
-            flowOptions.Size = new Size(470, 100);
-            flowOptions.TabIndex = 2;
-            // 
-            // chkIncludeIndexes
-            // 
-            chkIncludeIndexes.AutoSize = true;
-            chkIncludeIndexes.Checked = true;
-            chkIncludeIndexes.CheckState = System.Windows.Forms.CheckState.Checked;
-            chkIncludeIndexes.Location = new Point(3, 3);
-            chkIncludeIndexes.Name = "chkIncludeIndexes";
-            chkIncludeIndexes.Size = new Size(171, 29);
-            chkIncludeIndexes.TabIndex = 0;
-            chkIncludeIndexes.Text = "Include Indexes";
-            // 
-            // chkIncludeFks
-            // 
-            chkIncludeFks.AutoSize = true;
-            chkIncludeFks.Checked = true;
-            chkIncludeFks.CheckState = System.Windows.Forms.CheckState.Checked;
-            chkIncludeFks.Location = new Point(180, 3);
-            chkIncludeFks.Name = "chkIncludeFks";
-            chkIncludeFks.Size = new Size(215, 29);
-            chkIncludeFks.TabIndex = 1;
-            chkIncludeFks.Text = "Include Foreign Keys";
-            // 
-            // chkUseGuards
-            // 
-            chkUseGuards.AutoSize = true;
-            chkUseGuards.Checked = true;
-            chkUseGuards.CheckState = System.Windows.Forms.CheckState.Checked;
-            chkUseGuards.Location = new Point(3, 38);
-            chkUseGuards.Name = "chkUseGuards";
-            chkUseGuards.Size = new Size(365, 29);
-            chkUseGuards.TabIndex = 2;
-            chkUseGuards.Text = "Use IF EXISTS/IF NOT EXISTS guards";
-            // 
+
+            // grpObjects
+            grpObjects.Text = "Objects";
+            grpObjects.Dock = DockStyle.Fill;
+            grpObjects.Margin = new Padding(6);
+            grpObjects.Controls.Add(tlpLeft);
+
+            // tlpLeft
+            tlpLeft.ColumnCount = 1; tlpLeft.RowCount = 2;
+            tlpLeft.Dock = DockStyle.Fill;
+            tlpLeft.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            tlpLeft.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            // lvObjects
+            lvObjects.CheckBoxes = true;
+            lvObjects.Dock = DockStyle.Fill;
+            lvObjects.HideSelection = false;
+            lvObjects.MultiSelect = true;
+            lvObjects.View = View.Details;
+            lvObjects.HeaderStyle = ColumnHeaderStyle.None;
+            colTable.Text = "Table";
+            colTable.Width = 400;
+            lvObjects.Columns.AddRange(new ColumnHeader[] { colTable });
+            lvObjects.KeyDown += lvObjects_KeyDown;
+            lvObjects.Resize += lvObjects_Resize;
+
+            // flowLeftButtons
+            flowLeftButtons.Dock = DockStyle.Fill;
+            flowLeftButtons.FlowDirection = FlowDirection.LeftToRight;
+            btnLoadObjects.Text = "Load Tables"; btnLoadObjects.Size = new Size(120, 32); btnLoadObjects.Click += btnLoadObjects_Click;
+            btnSelectAll.Text = "Select All"; btnSelectAll.Size = new Size(100, 32); btnSelectAll.Click += btnSelectAll_Click;
+            btnUnselectAll.Text = "Unselect All"; btnUnselectAll.Size = new Size(120, 32); btnUnselectAll.Click += btnUnselectAll_Click;
+            flowLeftButtons.Controls.AddRange(new Control[] { btnLoadObjects, btnSelectAll, btnUnselectAll });
+
+            tlpLeft.Controls.Add(lvObjects, 0, 0);
+            tlpLeft.Controls.Add(flowLeftButtons, 0, 1);
+
             // rtbResults
-            // 
+            rtbResults.Dock = DockStyle.Fill;
             rtbResults.Font = new Font("Consolas", 9F);
-            rtbResults.Location = new Point(480, 120);
-            rtbResults.Name = "rtbResults";
-            rtbResults.Size = new Size(470, 400);
-            rtbResults.TabIndex = 3;
-            rtbResults.Text = "";
-            // 
-            // btnGenerate
-            // 
-            btnGenerate.Location = new Point(480, 530);
-            btnGenerate.Name = "btnGenerate";
-            btnGenerate.Size = new Size(90, 32);
-            btnGenerate.TabIndex = 4;
-            btnGenerate.Text = "Generate";
-            btnGenerate.Click += btnGenerate_Click;
-            // 
-            // btnCopy
-            // 
-            btnCopy.Location = new Point(580, 530);
-            btnCopy.Name = "btnCopy";
-            btnCopy.Size = new Size(80, 32);
-            btnCopy.TabIndex = 5;
-            btnCopy.Text = "Copy";
-            btnCopy.Click += btnCopy_Click;
-            // 
-            // btnExport
-            // 
-            btnExport.Location = new Point(670, 530);
-            btnExport.Name = "btnExport";
-            btnExport.Size = new Size(90, 32);
-            btnExport.TabIndex = 6;
-            btnExport.Text = "Export...";
-            btnExport.Click += btnExport_Click;
-            // 
-            // btnClose
-            // 
-            btnClose.Location = new Point(860, 530);
-            btnClose.Name = "btnClose";
-            btnClose.Size = new Size(90, 32);
-            btnClose.TabIndex = 7;
-            btnClose.Text = "Close";
-            btnClose.Click += btnClose_Click;
-            // 
-            // DdlExporter
-            // 
+            rtbResults.Margin = new Padding(6);
+
+            // flowBottom
+            flowBottom.Dock = DockStyle.Fill;
+            flowBottom.FlowDirection = FlowDirection.RightToLeft;
+            flowBottom.Margin = new Padding(6);
+            btnClose.Text = "Close"; btnClose.Size = new Size(90, 32); btnClose.Click += btnClose_Click;
+            btnExport.Text = "Export..."; btnExport.Size = new Size(90, 32); btnExport.Click += btnExport_Click;
+            btnCopy.Text = "Copy"; btnCopy.Size = new Size(80, 32); btnCopy.Click += btnCopy_Click;
+            btnGenerate.Text = "Generate"; btnGenerate.Size = new Size(90, 32); btnGenerate.Click += btnGenerate_Click;
+            flowBottom.Controls.AddRange(new Control[] { btnClose, btnExport, btnCopy, btnGenerate });
+
+            // Add to tableRoot
+            tableRoot.Controls.Add(grpSource, 0, 0);
+            tableRoot.Controls.Add(flowOptions, 1, 0);
+            tableRoot.Controls.Add(grpObjects, 0, 1);
+            tableRoot.Controls.Add(rtbResults, 1, 1);
+            tableRoot.Controls.Add(flowBottom, 0, 2);
+            tableRoot.SetColumnSpan(flowBottom, 2);
+
+            // Form
             AutoScaleDimensions = new SizeF(144F, 144F);
-            AutoScaleMode = System.Windows.Forms.AutoScaleMode.Dpi;
-            ClientSize = new Size(1001, 667);
-            Controls.Add(grpSource);
-            Controls.Add(grpObjects);
-            Controls.Add(flowOptions);
-            Controls.Add(rtbResults);
-            Controls.Add(btnGenerate);
-            Controls.Add(btnCopy);
-            Controls.Add(btnExport);
-            Controls.Add(btnClose);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            ClientSize = new Size(1000, 680);
+            Controls.Add(tableRoot);
             Name = "DdlExporter";
             Text = "DDL Exporter";
-            grpSource.ResumeLayout(false);
-            grpObjects.ResumeLayout(false);
-            flowOptions.ResumeLayout(false);
-            flowOptions.PerformLayout();
+
             ResumeLayout(false);
         }
 
-        private System.Windows.Forms.GroupBox grpSource;
-        private System.Windows.Forms.ComboBox cmbSource;
-        private System.Windows.Forms.Button btnManageConnections;
-        private System.Windows.Forms.GroupBox grpObjects;
-        private System.Windows.Forms.ListView lvObjects;
-        private System.Windows.Forms.Button btnLoadObjects;
-        private System.Windows.Forms.Button btnSelectAll;
-        private System.Windows.Forms.Button btnUnselectAll;
-        private System.Windows.Forms.FlowLayoutPanel flowOptions;
-        private System.Windows.Forms.CheckBox chkIncludeIndexes;
-        private System.Windows.Forms.CheckBox chkIncludeFks;
-        private System.Windows.Forms.CheckBox chkUseGuards;
-        private System.Windows.Forms.RichTextBox rtbResults;
-        private System.Windows.Forms.Button btnGenerate;
-        private System.Windows.Forms.Button btnCopy;
-        private System.Windows.Forms.Button btnExport;
-        private System.Windows.Forms.Button btnClose;
+        private GroupBox grpSource;
+        private ComboBox cmbSource;
+        private Button btnManageConnections;
+        private FlowLayoutPanel flowOptions;
+        private CheckBox chkIncludeIndexes;
+        private CheckBox chkIncludeFks;
+        private CheckBox chkUseGuards;
+        private GroupBox grpObjects;
+        private ListView lvObjects;
+        private ColumnHeader colTable;
+        private Button btnLoadObjects;
+        private Button btnSelectAll;
+        private Button btnUnselectAll;
+        private RichTextBox rtbResults;
+        private Button btnGenerate;
+        private Button btnCopy;
+        private Button btnExport;
+        private Button btnClose;
+        private TableLayoutPanel tableRoot;
+        private TableLayoutPanel tlpLeft;
+        private FlowLayoutPanel flowLeftButtons;
+        private FlowLayoutPanel flowBottom;
     }
 }
