@@ -95,7 +95,7 @@ AND    i.indisprimary;");
                     rf.Name = drr["ColumnName"].ToString();
                     rf.IsKey = Convert.ToBoolean((drr["IsKey"] is DBNull ? false : drr["IsKey"])) || table.Keys.Contains(rf.Name);
 
-                    rf.DefinedSize = Convert.ToInt32(drr["ColumnSize"]);
+                    rf.DefinedSize = drr["ColumnSize"] is DBNull ? 0 : Convert.ToInt32(drr["ColumnSize"]);
                     if (drr["AllowDBNull"] is DBNull)
                     {
                         rf.AllowNull = true;
@@ -104,7 +104,8 @@ AND    i.indisprimary;");
                     {
                         rf.AllowNull = Convert.ToBoolean(drr["AllowDBNull"]);
                     }
-                    rf.TypeName = ((Type)drr["DataType"]).Name;
+                    var dataTypeObj = drr["DataType"];
+                    rf.TypeName = (dataTypeObj == null || dataTypeObj is DBNull) ? null : ((Type)dataTypeObj).Name;
                     rf.DbTypeName = drr["DataTypeName"] as string;
 
                     if (!(drr["NumericPrecision"] is DBNull))
@@ -116,7 +117,7 @@ AND    i.indisprimary;");
                         rf.Decimals = Convert.ToInt32(drr["NumericScale"]);
                     }
 
-                    rf.IsAutoIncrement = Convert.ToBoolean(drr["IsAutoIncrement"]);
+                    rf.IsAutoIncrement = !(drr["IsAutoIncrement"] is DBNull) && Convert.ToBoolean(drr["IsAutoIncrement"]);
 
                     if (rf.IsKey)
                     {

@@ -95,7 +95,23 @@ namespace SimpleDatabaseReplicator.UI
                     var srcSchema = DatabaseSchema.Load(srcDb, options.IncludePartitions);
                     var tgtSchema = DatabaseSchema.Load(tgtDb, options.IncludePartitions);
                     var diffs = SchemaComparer.Compare(srcSchema, tgtSchema, options);
-                    var ddl = DdlGenerator.Generate(srcSchema, tgtSchema, diffs, options);
+
+                    // Choose provider based on DB type; use new emitter where implemented
+                    string ddl;
+                    var ctx = new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlContext(srcDb.DbConnectionInfo.DbType, options.IncludeIndexes, options.IncludeForeignKeys, true, options.UseIfExistsGuards);
+                    if (srcDb.DbConnectionInfo.DbType is PostgresDbType)
+                    {
+                        ddl = SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlEmitter.EmitDiff(ctx, srcSchema, tgtSchema, diffs);
+                    }
+                    else if (srcDb.DbConnectionInfo.DbType is SqLiteDbType)
+                    {
+                        // For SQLite, reuse diff path through DdlEmitter (delegates to DdlGenerator for now)
+                        ddl = SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlEmitter.EmitDiff(ctx, srcSchema, tgtSchema, diffs);
+                    }
+                    else
+                    {
+                        ddl = DdlGenerator.Generate(srcSchema, tgtSchema, diffs, options);
+                    }
                     return (diffs, ddl);
                 });
 

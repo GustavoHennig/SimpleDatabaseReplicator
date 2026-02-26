@@ -66,7 +66,19 @@ namespace SimpleDatabaseReplicator.UI
                 string ddl;
                 if (db.DbConnectionInfo.DbType is PostgresDbType)
                 {
-                    ddl = GeneratePostgresDdl(db, selected, chkUseGuards.Checked);
+                    ddl = SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlEmitter.EmitCreateTables(
+                        new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlContext(db.DbConnectionInfo.DbType, chkIncludeIndexes.Checked, chkIncludeFks.Checked, true, chkUseGuards.Checked),
+                        SimpleDatabaseReplicator.DB.SchemaCompare.DatabaseSchema.Load(db, includePartitions:false),
+                        selected,
+                        new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.PostgresDdlProvider());
+                }
+                else if (db.DbConnectionInfo.DbType is SqLiteDbType)
+                {
+                    ddl = SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlEmitter.EmitCreateTables(
+                        new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlContext(db.DbConnectionInfo.DbType, chkIncludeIndexes.Checked, chkIncludeFks.Checked, true, chkUseGuards.Checked),
+                        SimpleDatabaseReplicator.DB.SchemaCompare.DatabaseSchema.Load(db, includePartitions:false),
+                        selected,
+                        new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.SqliteDdlProvider());
                 }
                 else
                 {
@@ -270,4 +282,5 @@ namespace SimpleDatabaseReplicator.UI
         }
     }
 }
+
 

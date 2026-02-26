@@ -150,7 +150,7 @@ namespace SimpleDatabaseReplicator.UI
         }
 
 
-
+        [DebuggerStepThrough]
         public void RefreshControls()
         {
             //foreach (ReplicatingThread rt in Preferences.ReplicatingThreads)
