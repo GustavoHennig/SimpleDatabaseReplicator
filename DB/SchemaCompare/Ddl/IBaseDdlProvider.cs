@@ -19,7 +19,7 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
         string UniqueInline(string name, IEnumerable<string> cols);
         string ForeignKeyInline(string name, IEnumerable<string> cols, string refSchema, string refTable, IEnumerable<string> refCols);
 
-        string CreateIndex(string name, string schema, string table, IEnumerable<string> cols, bool unique, bool guard);
+        string CreateIndex(string name, string schema, string table, IEnumerable<string> cols, bool unique, bool guard, string predicate);
         string CreateTableOpen(string schema, string table, bool guard);
         string CreateTableClose();
     }

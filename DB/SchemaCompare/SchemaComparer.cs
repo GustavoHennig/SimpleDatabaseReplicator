@@ -84,7 +84,10 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
                 {
                     foreach (var sidx in srcTable.Indexes)
                     {
-                        bool exists = tgtTable.Indexes.Any(tidx => tidx.IsUnique == sidx.IsUnique && ColumnsEqual(tidx.Columns, sidx.Columns));
+                        bool exists = tgtTable.Indexes.Any(tidx =>
+                            tidx.IsUnique == sidx.IsUnique &&
+                            ColumnsEqual(tidx.Columns, sidx.Columns) &&
+                            string.Equals(tidx.Predicate ?? string.Empty, sidx.Predicate ?? string.Empty, StringComparison.OrdinalIgnoreCase));
                         if (!exists)
                         {
                             diffs.Add(new DiffItem
@@ -92,7 +95,13 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
                                 Type = DiffType.AddIndex,
                                 Schema = srcTable.Schema,
                                 Table = srcTable.Name,
-                                Index = new SchemaIndex { IsUnique = sidx.IsUnique, Columns = sidx.Columns.ToList() }
+                                Index = new SchemaIndex
+                                {
+                                    Name = sidx.Name,
+                                    IsUnique = sidx.IsUnique,
+                                    Columns = sidx.Columns.ToList(),
+                                    Predicate = sidx.Predicate
+                                }
                             });
                         }
                     }

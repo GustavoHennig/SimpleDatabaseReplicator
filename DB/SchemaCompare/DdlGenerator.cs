@@ -74,12 +74,17 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
                             break;
                         case DiffType.AddIndex:
                             {
-                                var idxName = MakeIdentifier($"ix_{key.Table}_{string.Join("_", diff.Index.Columns)}");
+                                var idxName = !string.IsNullOrWhiteSpace(diff.Index?.Name)
+                                    ? diff.Index.Name
+                                    : MakeIdentifier($"ix_{key.Table}_{string.Join("_", diff.Index.Columns)}");
                                 var cols = string.Join(", ", diff.Index.Columns.Select(c => source.DbType.FormatDbObj(c)));
+                                var where = string.IsNullOrWhiteSpace(diff.Index?.Predicate)
+                                    ? string.Empty
+                                    : $" WHERE {diff.Index.Predicate.Trim()}";
                                 if (diff.Index.IsUnique)
-                                    sb.AppendLine($"CREATE UNIQUE INDEX {(options.UseIfExistsGuards ? "IF NOT EXISTS " : string.Empty)}{source.DbType.FormatDbObj(idxName)} ON {fq} ({cols});");
+                                    sb.AppendLine($"CREATE UNIQUE INDEX {(options.UseIfExistsGuards ? "IF NOT EXISTS " : string.Empty)}{source.DbType.FormatDbObj(idxName)} ON {fq} ({cols}){where};");
                                 else
-                                    sb.AppendLine($"CREATE INDEX {(options.UseIfExistsGuards ? "IF NOT EXISTS " : string.Empty)}{source.DbType.FormatDbObj(idxName)} ON {fq} ({cols});");
+                                    sb.AppendLine($"CREATE INDEX {(options.UseIfExistsGuards ? "IF NOT EXISTS " : string.Empty)}{source.DbType.FormatDbObj(idxName)} ON {fq} ({cols}){where};");
                             }
                             break;
                         case DiffType.AddForeignKey:

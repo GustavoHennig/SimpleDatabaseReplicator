@@ -24,8 +24,8 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
                 // UNIQUE constraints from Indexes (no names yet → pass null)
                 if (ctx.IncludeIndexes)
                 {
-                    foreach (var ix in t.Indexes.Where(i => i.IsUnique))
-                        lines.Add(provider.UniqueInline(null, ix.Columns));
+                    foreach (var ix in t.Indexes.Where(i => i.IsUnique && string.IsNullOrWhiteSpace(i.Predicate) && i.Columns.Count > 0))
+                        lines.Add(provider.UniqueInline(ix.Name, ix.Columns));
                 }
 
                 // FK constraints (if preloaded in schema)
@@ -42,8 +42,8 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
                 // Non-unique indexes
                 if (ctx.IncludeIndexes)
                 {
-                    foreach (var ix in t.Indexes.Where(i => !i.IsUnique))
-                        sb.AppendLine(provider.CreateIndex(null, t.Schema, t.Name, ix.Columns, false, ctx.UseIfExistsGuards && provider.SupportsIfExistsGuard));
+                    foreach (var ix in t.Indexes.Where(i => i.Columns.Count > 0 && (!i.IsUnique || !string.IsNullOrWhiteSpace(i.Predicate))))
+                        sb.AppendLine(provider.CreateIndex(ix.Name, t.Schema, t.Name, ix.Columns, ix.IsUnique, ctx.UseIfExistsGuards && provider.SupportsIfExistsGuard, ix.Predicate));
                 }
                 sb.AppendLine();
             }

@@ -15,7 +15,7 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
         public string PrimaryKeyInline(IEnumerable<string> cols) => throw new NotImplementedException();
         public string UniqueInline(string name, IEnumerable<string> cols) => throw new NotImplementedException();
         public string ForeignKeyInline(string name, IEnumerable<string> cols, string refSchema, string refTable, IEnumerable<string> refCols) => throw new NotImplementedException();
-        public string CreateIndex(string name, string schema, string table, IEnumerable<string> cols, bool unique, bool guard) => throw new NotImplementedException();
+        public string CreateIndex(string name, string schema, string table, IEnumerable<string> cols, bool unique, bool guard, string predicate) => throw new NotImplementedException();
         public string CreateTableOpen(string schema, string table, bool guard) => throw new NotImplementedException();
         public string CreateTableClose() => throw new NotImplementedException();
     }

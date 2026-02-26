@@ -67,11 +67,14 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
                 : $"  CONSTRAINT {QuoteIdent(name)} FOREIGN KEY ({colsExpr}) REFERENCES {refExpr} ({refColsExpr})";
         }
 
-        public string CreateIndex(string name, string schema, string table, IEnumerable<string> cols, bool unique, bool guard)
+        public string CreateIndex(string name, string schema, string table, IEnumerable<string> cols, bool unique, bool guard, string predicate)
         {
             var colsExpr = string.Join(", ", cols.Select(c => QuoteIdent(c)));
             var idxName = name ?? $"ix_{table}_{string.Join("_", cols)}";
-            return $"CREATE {(unique ? "UNIQUE " : string.Empty)}INDEX {(guard ? "IF NOT EXISTS " : string.Empty)}{QuoteIdent(idxName)} ON {Qualify(schema, table)} ({colsExpr});";
+            var sql = $"CREATE {(unique ? "UNIQUE " : string.Empty)}INDEX {(guard ? "IF NOT EXISTS " : string.Empty)}{QuoteIdent(idxName)} ON {Qualify(schema, table)} ({colsExpr})";
+            if (!string.IsNullOrWhiteSpace(predicate))
+                sql += " WHERE " + predicate.Trim();
+            return sql + ";";
         }
 
         public string CreateTableOpen(string schema, string table, bool guard)

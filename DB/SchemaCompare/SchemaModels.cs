@@ -64,7 +64,8 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
                 string sql = $@"
 SELECT i.relname AS index_name,
        ix.indisunique AS is_unique,
-       array_to_string(array_agg(a.attname ORDER BY k.ord), ',') AS cols
+       array_to_string(array_agg(a.attname ORDER BY k.ord), ',') AS cols,
+       pg_get_expr(ix.indpred, ix.indrelid) AS predicate
 FROM pg_index ix
 JOIN pg_class t ON t.oid = ix.indrelid
 JOIN pg_class i ON i.oid = ix.indexrelid
@@ -72,7 +73,7 @@ JOIN pg_namespace ns ON ns.oid = t.relnamespace
 JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
 JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
 WHERE ns.nspname = '{qSchema}' AND t.relname = '{qTable}' AND NOT ix.indisprimary
-GROUP BY i.relname, ix.indisunique";
+GROUP BY i.relname, ix.indisunique, ix.indpred, ix.indrelid";
 
                 using var dr = db.ExecuteDataReader(sql);
                 while (dr.Read())
@@ -80,7 +81,8 @@ GROUP BY i.relname, ix.indisunique";
                     string indexName = dr.IsDBNull(0) ? null : dr.GetString(0);
                     bool isUnique    = !dr.IsDBNull(1) && dr.GetBoolean(1);
                     string colsCsv   = dr.IsDBNull(2) ? string.Empty : dr.GetString(2);
-                    var idx = new SchemaIndex { IsUnique = isUnique, Name = indexName };
+                    string predicate = dr.IsDBNull(3) ? null : dr.GetString(3);
+                    var idx = new SchemaIndex { IsUnique = isUnique, Name = indexName, Predicate = predicate };
                     foreach (var c in colsCsv.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
                         idx.Columns.Add(c.Trim());
                     st.Indexes.Add(idx);
@@ -268,6 +270,7 @@ WHERE table_schema = '{qSchema}' AND table_name = '{qTable}'";
         public bool IsUnique { get; set; }
         public List<string> Columns { get; set; } = new();
         public string Name { get; set; }
+        public string Predicate { get; set; }
     }
 
     internal class SchemaForeignKey
