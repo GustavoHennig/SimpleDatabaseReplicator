@@ -10,6 +10,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using System.Collections;
 
 namespace SimpleDatabaseReplicator.UI
 {
@@ -59,6 +60,8 @@ namespace SimpleDatabaseReplicator.UI
                 cmbTables.Items.Add(item.FormattedTableName);
             }
 
+            if (cmbTables.Items.Count == 1)
+                cmbTables.SelectedIndex = 0;
         }
 
         private async void btnRunComparison_Click(object sender, EventArgs e)
@@ -201,14 +204,15 @@ namespace SimpleDatabaseReplicator.UI
                 {
                     foreach (string key in tableInfo.Keys)
                     {
-                        newRow[key] = row.Data[key].Value?.ToString() ?? "NULL";
+                        newRow[key] = FormatPreviewValue(row.Data[key].Value);
 
                         //newRow. todo color
                     }
                 }
                 else if (!string.IsNullOrEmpty(tableInfo.ColumnKeyName))
                 {
-                    newRow[tableInfo.ColumnKeyName] = row.Data[tableInfo.ColumnKeyName].Value?.ToString() ?? "NULL";
+                    newRow[tableInfo.ColumnKeyName] =
+                        FormatPreviewValue(row.Data[tableInfo.ColumnKeyName].Value);
                 }
 
                 // Set all other column values
@@ -216,7 +220,7 @@ namespace SimpleDatabaseReplicator.UI
                 {
                     if (resultsTable.Columns.Contains(columnName))
                     {
-                        newRow[columnName] = row.Data[columnName].Value?.ToString() ?? "NULL";
+                        newRow[columnName] = FormatPreviewValue(row.Data[columnName].Value);
                     }
                 }
 
@@ -245,6 +249,25 @@ namespace SimpleDatabaseReplicator.UI
 
             // If you have a status strip or label, update it here
             lblStatusBar.Text = $"{text}";
+        }
+
+        private static string FormatPreviewValue(object value)
+        {
+            if (value == null || value is DBNull)
+                return "NULL";
+            if (value is string text)
+                return text;
+            if (value is byte[] bytes)
+                return Convert.ToHexString(bytes);
+            if (value is IEnumerable values)
+            {
+                var formatted = new List<string>();
+                foreach (var item in values)
+                    formatted.Add(FormatPreviewValue(item));
+                return "{" + string.Join(", ", formatted) + "}";
+            }
+
+            return Convert.ToString(value);
         }
 
         private void LogError(string message)

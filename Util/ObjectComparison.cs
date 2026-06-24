@@ -21,6 +21,7 @@ using System.Resources;
 using System.Globalization;
 using System.Threading;
 using SimpleDatabaseReplicator.Util;
+using System.Collections;
 
 namespace SimpleDatabaseReplicator
 {
@@ -41,6 +42,19 @@ namespace SimpleDatabaseReplicator
             if (obj1 is DBNull || obj2 is DBNull)
             {
                 return (obj1 == obj2);
+            }
+
+            if (obj1 is Array array1 || obj2 is Array)
+            {
+                return obj1 is Array leftArray &&
+                       obj2 is Array rightArray &&
+                       EquivalentArray(leftArray, rightArray);
+            }
+
+            if (obj1 is IEnumerable enumerable1 && obj1 is not string &&
+                obj2 is IEnumerable enumerable2 && obj2 is not string)
+            {
+                return EquivalentEnumerable(enumerable1, enumerable2);
             }
 
             switch (obj1.GetType().Name)
@@ -75,6 +89,46 @@ namespace SimpleDatabaseReplicator
                     break;
             }
             return ret;
+        }
+
+        private static bool EquivalentArray(Array left, Array right)
+        {
+            if (left.Rank != right.Rank)
+                return false;
+
+            for (var dimension = 0; dimension < left.Rank; dimension++)
+            {
+                if (left.GetLength(dimension) != right.GetLength(dimension) ||
+                    left.GetLowerBound(dimension) != right.GetLowerBound(dimension))
+                    return false;
+            }
+
+            return EquivalentEnumerable(left, right);
+        }
+
+        private static bool EquivalentEnumerable(IEnumerable left, IEnumerable right)
+        {
+            var leftEnumerator = left.GetEnumerator();
+            var rightEnumerator = right.GetEnumerator();
+            try
+            {
+                while (true)
+                {
+                    var hasLeft = leftEnumerator.MoveNext();
+                    var hasRight = rightEnumerator.MoveNext();
+                    if (hasLeft != hasRight)
+                        return false;
+                    if (!hasLeft)
+                        return true;
+                    if (!EquivalentValue(leftEnumerator.Current, rightEnumerator.Current))
+                        return false;
+                }
+            }
+            finally
+            {
+                (leftEnumerator as IDisposable)?.Dispose();
+                (rightEnumerator as IDisposable)?.Dispose();
+            }
         }
     }
 

@@ -124,7 +124,12 @@ namespace SimpleDatabaseReplicator.DB
                         }
 
                         row.BuildCompositeKey(table.Keys, table.ColumnKeyName);
-                        tb.Data.Add(row.KeyValue, row);
+                        if (!tb.Data.TryAdd(row.KeyValue, row))
+                        {
+                            throw new InvalidOperationException(
+                                $"A tabela {table.FormattedTableName} retornou uma chave duplicada. " +
+                                $"Verifique se a chave configurada ({string.Join(", ", table.Keys)}) é realmente única.");
+                        }
 
                     }
 

@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using SimpleDatabaseReplicator.PgLogical;
 
 namespace SimpleDatabaseReplicator.Util
 {
@@ -32,7 +33,10 @@ namespace SimpleDatabaseReplicator.Util
                 return;
             }
 
-            Default = JsonSerializer.Deserialize<Settings>(File.ReadAllText(SettingsFile));
+            Default = JsonSerializer.Deserialize<Settings>(File.ReadAllText(SettingsFile)) ?? new Settings();
+            Default.ReplicationTasks ??= new List<ReplicationTaskInfo>();
+            Default.Connections ??= new List<StoredConnection>();
+            Default.PgLogicalConfigurations ??= new List<PgLogicalReplicationConfiguration>();
 
 
 
@@ -60,6 +64,7 @@ namespace SimpleDatabaseReplicator.Util
         }
         public List<ReplicationTaskInfo> ReplicationTasks { get; set; } = new List<ReplicationTaskInfo>();
         public List<StoredConnection> Connections { get; set; } = new List<StoredConnection>();
+        public List<PgLogicalReplicationConfiguration> PgLogicalConfigurations { get; set; } = new List<PgLogicalReplicationConfiguration>();
         public DateTime MinDateTime = new DateTime(1800, 1, 1);
 
         public int SplitterDistance { get; set; }

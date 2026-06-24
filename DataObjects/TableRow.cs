@@ -17,6 +17,7 @@ using SimpleDatabaseReplicator.DataObjects;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Text;
 using static Mysqlx.Expect.Open.Types.Condition.Types;
 
@@ -44,21 +45,29 @@ namespace SimpleDatabaseReplicator
         }
         public void BuildCompositeKey(List<string> keys, string manualDefinedKey)
         {
-            string key;
-            if (keys.Count == 0 && !string.IsNullOrEmpty(manualDefinedKey))
+            var effectiveKeys = keys?.Where(k => !string.IsNullOrWhiteSpace(k)).ToList()
+                ?? new List<string>();
+            if (effectiveKeys.Count == 0 && !string.IsNullOrWhiteSpace(manualDefinedKey))
             {
-                key = Convert.ToString(Data[manualDefinedKey].Value);
+                effectiveKeys.Add(manualDefinedKey);
             }
-            else
-            {
-                key = "";
-                foreach (string lkey in keys)
-                {
-                    key += Convert.ToString(Data[lkey].Value);
-                }
-            }
-            KeyValue = key;
 
+            if (effectiveKeys.Count == 0)
+                throw new InvalidOperationException(
+                    "A tabela não possui chave primária ou chave manual configurada.");
+
+            var key = new StringBuilder();
+            foreach (var keyName in effectiveKeys)
+            {
+                if (!Data.TryGetValue(keyName, out var cell))
+                    throw new InvalidOperationException(
+                        $"A coluna-chave '{keyName}' não foi encontrada no resultado da consulta.");
+
+                var value = Convert.ToString(cell.Value) ?? "";
+                key.Append(value.Length).Append(':').Append(value).Append('|');
+            }
+
+            KeyValue = key.ToString();
         }
     }
 }

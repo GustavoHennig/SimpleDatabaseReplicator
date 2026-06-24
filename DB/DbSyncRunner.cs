@@ -24,6 +24,7 @@ using SqlKata.Execution;
 using System.Diagnostics;
 using System.Threading;
 using Google.Protobuf.Collections;
+using Npgsql;
 
 namespace SimpleDatabaseReplicator.DB
 {
@@ -73,8 +74,7 @@ namespace SimpleDatabaseReplicator.DB
                 int max = l.Count(t => t.DifferentFromDestination);
                 int cntErrors = 0;
                 int cntSkipped = 0;
-                int batchSize = 800;
-
+                Exception firstError = null;
                 if (max == 0)
                 {
                     messageHandler.SendStatus($"Syncing {dest.TableInfo.TableName}: nothing different", null, true);
@@ -87,16 +87,27 @@ namespace SimpleDatabaseReplicator.DB
 
 
 
-                // First handle all NotExistsInDestination in batches
-                var inserts = l.Where(ri => ri.NotExistsInDestination && ri.DifferentFromDestination).ToList();
-                var columns = dest.TableInfo.Columns.Select(c => c.Name);
+                // First handle all NotExistsInDestination in batches.
+                // Keep every value explicitly aligned with the INSERT column list.
+                var inserts = l
+                    .Where(ri => ri.NotExistsInDestination && ri.DifferentFromDestination)
+                    .ToList();
+                var columns = dest.TableInfo.Columns
+                    .Select(c => c.Name)
+                    .Where(name => !string.IsNullOrWhiteSpace(name))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
 
+                if (columns.Count == 0 && inserts.Count > 0)
+                    throw new InvalidOperationException(
+                        $"Não foi possível determinar as colunas da tabela {dest.TableInfo.FormattedTableName}.");
 
-            var insertBatches = l
-                .Where(ri => ri.NotExistsInDestination && ri.DifferentFromDestination)
-                .Select((row, index) => new { row, index })
-                .GroupBy(x => x.index / batchSize)
-                .Select(g => g.Select(x => x.row).ToList());
+                const int safeParameterLimit = 30000;
+                var batchSize = Math.Max(1, Math.Min(200, safeParameterLimit / Math.Max(1, columns.Count)));
+                var insertBatches = inserts
+                    .Select((row, index) => new { row, index })
+                    .GroupBy(x => x.index / batchSize)
+                    .Select(g => g.Select(x => x.row).ToList());
 
                 
                 foreach (var batch in insertBatches)
@@ -104,8 +115,18 @@ namespace SimpleDatabaseReplicator.DB
                     cancellationToken.ThrowIfCancellationRequested();
 
                    
-                    var values = batch.Select(ri => ri.GetValues().Select(s => s.Value));
-                    //var valuesList = batch.Select(r => columns.Select(col => r.GetValues()[col]).ToList()).ToList();
+                    var values = batch.Select(row =>
+                        columns.Select(column =>
+                        {
+                            if (!row.Data.TryGetValue(column, out var cell))
+                            {
+                                throw new InvalidOperationException(
+                                    $"A coluna '{column}' não foi encontrada nos dados de origem da tabela " +
+                                    $"{dest.TableInfo.FormattedTableName}.");
+                            }
+
+                            return cell.Value;
+                        }).ToList());
 
 
                     try
@@ -124,8 +145,19 @@ namespace SimpleDatabaseReplicator.DB
 
 
 
-                        intAffected += db.Query(dest.TableInfo.FormattedTableName)
-                                        .Insert(columns, values);
+                        if (dbConnection.DB is NpgsqlConnection postgresConnection)
+                        {
+                            intAffected += ExecutePostgresInsertBatch(
+                                postgresConnection,
+                                dest.TableInfo,
+                                columns,
+                                values);
+                        }
+                        else
+                        {
+                            intAffected += db.Query(dest.TableInfo.FormattedTableName)
+                                .Insert(columns, values);
+                        }
 
                         nroRegs += batch.Count;
 
@@ -139,6 +171,7 @@ namespace SimpleDatabaseReplicator.DB
                     catch (Exception error)
                     {
                         cntErrors += batch.Count;
+                        firstError ??= error;
                         messageHandler.SendError(error.Message, null);
                     }
                 }
@@ -150,13 +183,23 @@ namespace SimpleDatabaseReplicator.DB
 
                     try
                     {
-                        var query = db.Query(dest.TableInfo.FormattedTableName);
-                        foreach (var key in dest.TableInfo.Keys)
+                        if (dbConnection.DB is NpgsqlConnection postgresConnection)
                         {
-                            query = query.Where(key, ri.Data[key].Value);
+                            intAffected += ExecutePostgresUpdate(
+                                postgresConnection,
+                                dest.TableInfo,
+                                ri);
                         }
+                        else
+                        {
+                            var query = db.Query(dest.TableInfo.FormattedTableName);
+                            foreach (var key in dest.TableInfo.Keys)
+                            {
+                                query = query.Where(key, ri.Data[key].Value);
+                            }
 
-                        intAffected += query.Update(ri.GetValues());
+                            intAffected += query.Update(ri.GetValues());
+                        }
                         // For debug:
                         //dbType.KataCompiler.Compile(db.Query(dest.TableInfo.TableName).Where(dest.TableInfo.ColumnKeyName, ri.Key).AsUpdate(ri.Data)).Sql.ToString();
 
@@ -169,6 +212,7 @@ namespace SimpleDatabaseReplicator.DB
                     catch (Exception error)
                     {
                         cntErrors++;
+                        firstError ??= error;
                         messageHandler.SendError(error.Message, null);
                     }
 
@@ -182,9 +226,13 @@ namespace SimpleDatabaseReplicator.DB
                     }
                 }
 
-
-
-
+                if (firstError != null && !dest.TableInfo.IgnoreConflictErrors)
+                {
+                    throw new InvalidOperationException(
+                        $"Falha ao sincronizar {dest.TableInfo.FormattedTableName}. " +
+                        $"{cntErrors} operação(ões) falharam. Primeiro erro: {firstError.Message}",
+                        firstError);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -193,7 +241,164 @@ namespace SimpleDatabaseReplicator.DB
             catch (Exception e)
             {
                 messageHandler.SendError(e.Message, null);
+                throw;
             }
+        }
+
+        private static int ExecutePostgresInsertBatch(
+            NpgsqlConnection connection,
+            TableInfo table,
+            IReadOnlyList<string> columns,
+            IEnumerable<IEnumerable<object>> rows)
+        {
+            var materializedRows = rows.Select(row => row.ToList()).ToList();
+            if (materializedRows.Count == 0)
+                return 0;
+
+            var sql = new StringBuilder();
+            sql.Append("INSERT INTO ")
+                .Append(QuotePostgresIdentifier(table.TableSchema))
+                .Append('.')
+                .Append(QuotePostgresIdentifier(table.TableName))
+                .Append(" (")
+                .Append(string.Join(", ", columns.Select(QuotePostgresIdentifier)))
+                .Append(") VALUES ");
+
+            using var command = connection.CreateCommand();
+            for (var rowIndex = 0; rowIndex < materializedRows.Count; rowIndex++)
+            {
+                var row = materializedRows[rowIndex];
+                if (row.Count != columns.Count)
+                {
+                    throw new InvalidOperationException(
+                        $"A linha {rowIndex + 1} possui {row.Count} valores, mas o INSERT espera " +
+                        $"{columns.Count} colunas.");
+                }
+
+                if (rowIndex > 0)
+                    sql.Append(", ");
+                sql.Append('(');
+
+                for (var columnIndex = 0; columnIndex < columns.Count; columnIndex++)
+                {
+                    if (columnIndex > 0)
+                        sql.Append(", ");
+
+                    var parameterName = $"p_{rowIndex}_{columnIndex}";
+                    sql.Append('@').Append(parameterName);
+                    command.Parameters.Add(new NpgsqlParameter(parameterName, row[columnIndex] ?? DBNull.Value));
+                }
+
+                sql.Append(')');
+            }
+
+            command.CommandText = sql.ToString();
+            try
+            {
+                return command.ExecuteNonQuery();
+            }
+            catch (PostgresException ex)
+            {
+                WritePostgresCommandDebug("INSERT", table, command, ex);
+                throw;
+            }
+        }
+
+        private static int ExecutePostgresUpdate(
+            NpgsqlConnection connection,
+            TableInfo table,
+            TableRow row)
+        {
+            var columns = row.Data.Keys
+                .Where(column => !string.IsNullOrWhiteSpace(column))
+                .ToList();
+            var keys = table.Keys
+                .Where(key => !string.IsNullOrWhiteSpace(key))
+                .ToList();
+            if (keys.Count == 0 && !string.IsNullOrWhiteSpace(table.ColumnKeyName))
+                keys.Add(table.ColumnKeyName);
+            if (keys.Count == 0)
+                throw new InvalidOperationException(
+                    $"A tabela {table.FormattedTableName} não possui chave configurada para UPDATE.");
+
+            var sql = new StringBuilder()
+                .Append("UPDATE ")
+                .Append(QuotePostgresIdentifier(table.TableSchema))
+                .Append('.')
+                .Append(QuotePostgresIdentifier(table.TableName))
+                .Append(" SET ");
+
+            using var command = connection.CreateCommand();
+            for (var index = 0; index < columns.Count; index++)
+            {
+                var column = columns[index];
+                if (index > 0)
+                    sql.Append(", ");
+                var parameterName = $"value_{index}";
+                sql.Append(QuotePostgresIdentifier(column))
+                    .Append(" = @")
+                    .Append(parameterName);
+                command.Parameters.Add(new NpgsqlParameter(
+                    parameterName,
+                    row.Data[column].Value ?? DBNull.Value));
+            }
+
+            sql.Append(" WHERE ");
+            for (var index = 0; index < keys.Count; index++)
+            {
+                var key = keys[index];
+                if (!row.Data.TryGetValue(key, out var cell))
+                    throw new InvalidOperationException(
+                        $"A coluna-chave '{key}' não está presente nos dados de {table.FormattedTableName}.");
+                if (index > 0)
+                    sql.Append(" AND ");
+                var parameterName = $"key_{index}";
+                sql.Append(QuotePostgresIdentifier(key))
+                    .Append(" = @")
+                    .Append(parameterName);
+                command.Parameters.Add(new NpgsqlParameter(
+                    parameterName,
+                    cell.Value ?? DBNull.Value));
+            }
+
+            command.CommandText = sql.ToString();
+            try
+            {
+                return command.ExecuteNonQuery();
+            }
+            catch (PostgresException ex)
+            {
+                WritePostgresCommandDebug("UPDATE", table, command, ex);
+                throw;
+            }
+        }
+
+        private static void WritePostgresCommandDebug(
+            string operation,
+            TableInfo table,
+            NpgsqlCommand command,
+            PostgresException exception)
+        {
+            Debug.WriteLine($"PostgreSQL {operation} em {table.FormattedTableName}");
+            Debug.WriteLine($"SQL ({command.CommandText.Length} caracteres, {command.Parameters.Count} parâmetros):");
+            Debug.WriteLine(command.CommandText);
+
+            if (exception.Position > 0)
+            {
+                var position = Math.Max(0, exception.Position - 1);
+                var start = Math.Max(0, position - 160);
+                var length = Math.Min(command.CommandText.Length - start, 320);
+                Debug.WriteLine($"Trecho próximo da posição {exception.Position}:");
+                Debug.WriteLine(command.CommandText.Substring(start, length));
+            }
+        }
+
+        private static string QuotePostgresIdentifier(string identifier)
+        {
+            if (string.IsNullOrWhiteSpace(identifier))
+                throw new InvalidOperationException("Schema ou nome de coluna PostgreSQL vazio.");
+
+            return $"\"{identifier.Replace("\"", "\"\"")}\"";
         }
 
     }

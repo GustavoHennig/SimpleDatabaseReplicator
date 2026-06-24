@@ -462,6 +462,19 @@ namespace SimpleDatabaseReplicator.UI
                 frm.ShowDialog(this);
             }
         }
+
+        private void btnPgLogical_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                var form = new PgLogicalReplicationManager();
+                form.Show(this);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message);
+            }
+        }
     }
 }
 
