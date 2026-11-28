@@ -1,36 +1,57 @@
-﻿using FirebirdSql.Data.FirebirdClient;
+using System;
+using FirebirdSql.Data.FirebirdClient;
 using Microsoft.Data.SqlClient;
 using MySql.Data.MySqlClient;
 using Npgsql;
 using SimpleDatabaseReplicator.DB;
 using SimpleDatabaseReplicator.SQL.Databases;
 using SimpleDatabaseReplicator.Util;
-using System;
 using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
 using System.Data.Common;
 using System.Data.SQLite;
-using System.Drawing;
 using System.Linq;
-using System.Reflection;
-using System.Text;
-using System.Threading.Tasks;
-using System.Windows.Forms;
+using Aprillz.MewUI;
+using Aprillz.MewUI.Controls;
 
 namespace SimpleDatabaseReplicator.UI
 {
-    public partial class ConnectionStringSetup : UserControl
+    /// <summary>
+    /// Composite editor for a database connection: saved-connection selector, provider selector,
+    /// host/port/user/password/database fields and the resulting connection string.
+    /// </summary>
+    public class ConnectionStringSetup : UserControl
     {
-        bool doNotUpdateConnectionString = false;
-        bool doNotChangeSavedSelection = false;
+        private bool doNotUpdateConnectionString = false;
+        private bool doNotChangeSavedSelection = false;
+
+        private readonly ComboBox cbSaved = new();
+        private readonly ComboBox cbProvider = new();
+        private readonly TextBox tbHost = new();
+        private readonly TextBox tbPort = new();
+        private readonly TextBox tbUsername = new();
+        private readonly TextBox tbPassword = new();
+        private readonly TextBox tbDatabase = new();
+        private readonly TextBox tbConnectionString = new();
+        private readonly Button btnManage = new();
+
+        private sealed class SavedConnectionItem
+        {
+            public Guid Id;
+            public string Text;
+
+            public SavedConnectionItem(Guid id, string text)
+            {
+                Id = id;
+                Text = text;
+            }
+        }
 
         public Guid? SelectedConnectionGuid { get; private set; }
-        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+
         public bool ShowManageButton
         {
-            get => btnManage.Visible;
-            set => btnManage.Visible = value;
+            get => btnManage.IsVisible;
+            set => btnManage.IsVisible(value);
         }
 
         public void SetSelectedConnection(Guid? id)
@@ -41,25 +62,64 @@ namespace SimpleDatabaseReplicator.UI
 
         public ConnectionStringSetup()
         {
-            InitializeComponent();
-            if (LicenseManager.UsageMode == LicenseUsageMode.Designtime)
-            {
-                return;
-            }
+            cbProvider.StretchHorizontal()
+                .OnSelectionChanged(_ => CbProvider_SelectedIndexChanged());
+            cbSaved.StretchHorizontal()
+                .OnSelectionChanged(_ => CbSaved_SelectedIndexChanged());
+
+            tbHost.StretchHorizontal().OnTextChanged(_ => UpdateConnectionString());
+            tbPort.StretchHorizontal().OnTextChanged(_ => UpdateConnectionString());
+            tbUsername.StretchHorizontal().OnTextChanged(_ => UpdateConnectionString());
+            tbPassword.StretchHorizontal().OnTextChanged(_ => UpdateConnectionString());
+            tbDatabase.StretchHorizontal().OnTextChanged(_ => UpdateConnectionString());
+            tbConnectionString.StretchHorizontal();
+
+            btnManage.Content("_Manage connections...")
+                .OnClick(BtnManage_Click);
+
             InitializeProviders();
-            InitializeSavedConnections();
-            tbHost.TextChanged += UpdateConnectionString;
-            tbPort.TextChanged += UpdateConnectionString;
-            tbUsername.TextChanged += UpdateConnectionString;
-            tbPassword.TextChanged += UpdateConnectionString;
-            tbDatabase.TextChanged += UpdateConnectionString;
-            cbSaved.SelectedIndexChanged += CbSaved_SelectedIndexChanged;
-            btnManage.Click += BtnManage_Click;
+            ReloadSavedConnections();
+
+            Content = BuildLayout();
         }
 
-        private void InitializeSavedConnections()
+        private UIElement BuildLayout()
         {
-            ReloadSavedConnections();
+            return new Grid()
+                .Columns("Auto,*")
+                .Rows("Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*")
+                .Spacing(6)
+                .Padding(8)
+                .Children(
+                    new Label().Text("Saved:").GridPosition(0, 0).CenterVertical(),
+                    new DockPanel().Spacing(6).GridPosition(0, 1)
+                        .Children(cbSaved, btnManage.DockRight()),
+
+                    new Label().Text("Provider:").GridPosition(1, 0).CenterVertical(),
+                    cbProvider.GridPosition(1, 1),
+
+                    new Label().Text("Host:").GridPosition(2, 0).CenterVertical(),
+                    tbHost.GridPosition(2, 1),
+
+                    new Label().Text("Port:").GridPosition(3, 0).CenterVertical(),
+                    tbPort.GridPosition(3, 1),
+
+                    new Label().Text("Username:").GridPosition(4, 0).CenterVertical(),
+                    tbUsername.GridPosition(4, 1),
+
+                    new Label().Text("Password:").GridPosition(5, 0).CenterVertical(),
+                    tbPassword.GridPosition(5, 1),
+
+                    new Label().Text("Database:").GridPosition(6, 0).CenterVertical(),
+                    tbDatabase.GridPosition(6, 1),
+
+                    new Label().Text("Connection string:").GridPosition(7, 0).CenterVertical(),
+                    tbConnectionString.GridPosition(7, 1),
+
+                    new Button().Content("_Test connection")
+                        .GridPosition(8, 0, 1, 2)
+                        .OnClick(BtnTest_Click)
+                );
         }
 
         public void ReloadSavedConnections()
@@ -67,23 +127,30 @@ namespace SimpleDatabaseReplicator.UI
             doNotChangeSavedSelection = true;
             try
             {
-                var items = new List<object>();
-                items.Add(new ComboBoxItem { Id = Guid.Empty, Text = "Custom" });
+                var items = new List<SavedConnectionItem>
+                {
+                    new(Guid.Empty, "Custom")
+                };
                 items.AddRange(Settings.Default.Connections
                     .OrderBy(c => c.Name)
-                    .Select(c => new ComboBoxItem { Id = c.Id, Text = c.Name })
-                    .Cast<object>());
-                cbSaved.DataSource = items;
-                cbSaved.DisplayMember = nameof(ComboBoxItem.Text);
-                cbSaved.ValueMember = nameof(ComboBoxItem.Id);
+                    .Select(c => new SavedConnectionItem(c.Id, c.Name)));
+
+                cbSaved.ItemsSource = ItemsView.Create(items, i => i.Text);
 
                 if (SelectedConnectionGuid.HasValue)
                 {
-                    cbSaved.SelectedValue = SelectedConnectionGuid.Value;
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        if (items[i].Id == SelectedConnectionGuid.Value)
+                        {
+                            cbSaved.SelectedIndex = i;
+                            break;
+                        }
+                    }
                 }
                 else
                 {
-                    cbSaved.SelectedIndex = 0;
+                    cbSaved.SelectedIndex = items.Count > 0 ? 0 : -1;
                 }
             }
             finally
@@ -92,28 +159,18 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-        private class ComboBoxItem
+        private void BtnManage_Click()
         {
-            public Guid Id { get; set; }
-            public string Text { get; set; }
-            public override string ToString() => Text;
-        }
-
-        private void BtnManage_Click(object sender, EventArgs e)
-        {
-            using (var frm = new ConnectionsManager())
-            {
-                frm.StartPosition = FormStartPosition.CenterParent;
-                frm.ShowDialog(this);
-            }
+            var frm = new ConnectionsManager();
+            frm.ShowDialog(Dialogs.ActiveWindow());
             ReloadSavedConnections();
         }
 
-        private void CbSaved_SelectedIndexChanged(object sender, EventArgs e)
+        private void CbSaved_SelectedIndexChanged()
         {
             if (doNotChangeSavedSelection) return;
 
-            if (cbSaved.SelectedItem is ComboBoxItem item)
+            if (cbSaved.SelectedItem is SavedConnectionItem item)
             {
                 if (item.Id == Guid.Empty)
                 {
@@ -141,20 +198,17 @@ namespace SimpleDatabaseReplicator.UI
 
         private void InitializeProviders()
         {
-            cbProvider.Items.AddRange(DbTypeEnum.ListSorted.ToArray());
-            //cbProvider.SelectedIndex = 0;
+            cbProvider.ItemsSource = ItemsView.Create(DbTypeEnum.ListSorted.ToList(), d => d.ToString());
         }
 
-
-        private void cbProvider_SelectedIndexChanged(object sender, EventArgs e)
+        private void CbProvider_SelectedIndexChanged()
         {
             UpdateConnectionString();
-
         }
+
         private void UpdateConnectionString(object sender = null, EventArgs e = null)
         {
-
-            if(doNotUpdateConnectionString)
+            if (doNotUpdateConnectionString)
                 return;
 
             DbTypeEnum dbType = cbProvider.SelectedItem as DbTypeEnum;
@@ -164,13 +218,10 @@ namespace SimpleDatabaseReplicator.UI
                 return;
             }
 
-            if (int.TryParse(tbPort.Text, out int port))
+            int port = 0;
+            if (int.TryParse(tbPort.Text, out int parsedPort))
             {
-                tbPort.Text = port.ToString();
-            }
-            else
-            {
-                tbPort.Text = "";
+                port = parsedPort;
             }
 
             var builder = dbType.DbConnectionStringFactory.Invoke();
@@ -196,7 +247,6 @@ namespace SimpleDatabaseReplicator.UI
                 csb3.Password = tbPassword.Text;
                 csb3.Database = tbDatabase.Text;
                 csb3.Port = port > 0 ? port : 3050;
-
             }
             else if (builder is MySqlConnectionStringBuilder csb4)
             {
@@ -215,20 +265,16 @@ namespace SimpleDatabaseReplicator.UI
                 throw new NotImplementedException("Provider not implemented");
             }
 
-
-
             tbConnectionString.Text = builder.ConnectionString;
             if (!doNotChangeSavedSelection)
             {
                 SelectedConnectionGuid = null;
-                if (cbSaved.Items.Count > 0)
+                if (cbSaved.SelectedIndex != 0 && cbSaved.SelectedIndex >= 0)
                     cbSaved.SelectedIndex = 0;
             }
         }
 
-
-
-        private void btnTest_Click(object sender, EventArgs e)
+        private void BtnTest_Click()
         {
             try
             {
@@ -238,7 +284,6 @@ namespace SimpleDatabaseReplicator.UI
                 using (DbCon db = TestCreatingDbConnection(ConnectionString, cbProvider.SelectedItem as DbTypeEnum))
                 {
                     Dialogs.Show("Connected successfully");
-
                 }
             }
             catch (Exception ex)
@@ -247,7 +292,6 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public string ConnectionString
         {
             get
@@ -261,14 +305,20 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public DbTypeEnum DbProvider
         {
             get { return cbProvider.SelectedItem as DbTypeEnum; }
             set
             {
-                cbProvider.SelectedItem = value;
-
+                var list = DbTypeEnum.ListSorted.ToList();
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (ReferenceEquals(list[i], value))
+                    {
+                        cbProvider.SelectedIndex = i;
+                        return;
+                    }
+                }
             }
         }
 
@@ -276,6 +326,7 @@ namespace SimpleDatabaseReplicator.UI
         {
             return DbCon.Create(connString, dbTypeSupported);
         }
+
         private void ParseConnectionString(string connectionString)
         {
             try
@@ -334,14 +385,12 @@ namespace SimpleDatabaseReplicator.UI
             }
             catch (Exception ex)
             {
-
                 Dialogs.ShowError(ex);
             }
             finally
             {
                 doNotUpdateConnectionString = false;
             }
-
         }
     }
 }
