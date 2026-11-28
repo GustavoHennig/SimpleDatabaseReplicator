@@ -1,46 +1,80 @@
-using SimpleDatabaseReplicator.UI.Base;
 using System;
-using System.Windows.Forms;
+using System.Linq;
 using System.Threading.Tasks;
+using Aprillz.MewUI;
+using Aprillz.MewUI.Controls;
 using SimpleDatabaseReplicator.DB;
 using SimpleDatabaseReplicator.DB.SchemaCompare;
 using SimpleDatabaseReplicator.SQL.Databases;
-using System.Linq;
+using SimpleDatabaseReplicator.Util;
 
 namespace SimpleDatabaseReplicator.UI
 {
-    public partial class SchemaCompare : BaseForm
+    /// <summary>
+    /// Compares two database schemas (same engine) and generates DDL to align the target.
+    /// </summary>
+    public class SchemaCompare : Window
     {
-        private ComboBox cmbSource;
-        private ComboBox cmbTarget;
-        private Button btnManageConnections;
+        private readonly ComboBox cmbSource = new();
+        private readonly ComboBox cmbTarget = new();
+        private readonly CheckBox chkIncludePartitions = new();
+        private readonly CheckBox chkIncludeIndexes = new();
+        private readonly CheckBox chkIncludeFks = new();
+        private readonly CheckBox chkUseGuards = new();
+        private readonly MultiLineTextBox rtbResults = new();
+        private readonly Button btnCompare;
+        private readonly Button btnExport = new();
+        private readonly Button btnClose = new();
+        private readonly Label lblStatus = new();
+
         public SchemaCompare()
         {
-            InitializeComponent();
-            // Replace embedded editors with dropdowns
-            try
-            {
-                if (connSource != null) connSource.Visible = false;
-                if (connTarget != null) connTarget.Visible = false;
-            }
-            catch { }
+            btnCompare = new Button().Content("_Compare").Width(110).OnClick(() => _ = BtnCompare_Click());
+            btnExport.Content("_Export...").Width(110).OnClick(BtnExport_Click);
+            btnClose.Content("_Close").Width(96).OnClick(BtnClose_Click);
 
-            cmbSource = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, Name = "cmbSource" };
-            cmbTarget = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top, Name = "cmbTarget" };
-            btnManageConnections = new Button { Text = "Manage connections...", Dock = DockStyle.Top, Height = 28 };
-            btnManageConnections.Click += (s, e) =>
-            {
-                using (var frm = new ConnectionsManager())
-                {
-                    frm.StartPosition = FormStartPosition.CenterParent;
-                    frm.ShowDialog(this);
-                }
-                ReloadCombos();
-            };
+            chkIncludePartitions.Content("Include partitions");
+            chkIncludeIndexes.Content("Include indexes").Check();
+            chkIncludeFks.Content("Include foreign keys").Check();
+            chkUseGuards.Content("Use IF EXISTS guards").Check();
 
-            try { grpSource.Controls.Add(cmbSource); } catch { }
-            try { grpTarget.Controls.Add(cmbTarget); } catch { }
-            try { flowOptions.Controls.Add(btnManageConnections); } catch { }
+            rtbResults.IsReadOnly().AcceptTab(false).Height(320);
+
+            lblStatus.Text = "Ready";
+
+            this.Title("Schema Compare")
+                .Resizable(820, 640, 620, 480)
+                .StartCenterScreen()
+                .Content(
+                    new DockPanel()
+                        .Padding(12)
+                        .Spacing(8)
+                        .LastChildFill()
+                        .Children(
+                            BuildButtonRow().DockBottom(),
+
+                            lblStatus.DockBottom(),
+
+                            new Grid()
+                                .Columns("Auto,*,Auto,*,Auto")
+                                .Rows("Auto,Auto,Auto,Auto,Auto,*")
+                                .Spacing(8)
+                                .Children(
+                                    new Label().Text("Source:").GridPosition(0, 0).CenterVertical(),
+                                    cmbSource.StretchHorizontal().GridPosition(0, 1),
+                                    new Label().Text("Target:").GridPosition(0, 2).CenterVertical(),
+                                    cmbTarget.StretchHorizontal().GridPosition(0, 3),
+                                    new Button().Content("_Manage connections...").GridPosition(0, 4)
+                                        .OnClick(BtnManageConnections_Click),
+
+                                    chkIncludePartitions.GridPosition(1, 0, 1, 2),
+                                    chkIncludeIndexes.GridPosition(1, 2, 1, 2),
+                                    chkIncludeFks.GridPosition(2, 0, 1, 2),
+                                    chkUseGuards.GridPosition(2, 2, 1, 2),
+
+                                    btnCompare.GridPosition(3, 0),
+
+                                    rtbResults.GridPosition(4, 0, 1, 5))));
 
             ReloadCombos();
             try
@@ -53,39 +87,49 @@ namespace SimpleDatabaseReplicator.UI
             catch { }
         }
 
-        private void btnClose_Click(object sender, EventArgs e)
+        private Element BuildButtonRow()
+        {
+            return new StackPanel()
+                .Horizontal()
+                .Spacing(8)
+                .CenterHorizontal()
+                .Children(
+                    btnExport,
+                    btnClose);
+        }
+
+        private void BtnClose_Click()
         {
             Close();
         }
 
-        private async void btnCompare_Click(object sender, EventArgs e)
+        private async Task BtnCompare_Click()
         {
-            rtbResults.Clear();
+            rtbResults.Text = "";
             try
             {
                 var src = GetSelected(cmbSource);
                 var tgt = GetSelected(cmbTarget);
                 if (src is null || tgt is null)
                 {
-                    MessageBox.Show("Select connections for Source and Target.");
+                    Dialogs.Show("Select connections for Source and Target.");
                     return;
                 }
                 if (src.DbProvider != tgt.DbProvider)
                 {
-                    MessageBox.Show("For now, only same-engine comparison is supported.");
+                    Dialogs.Show("For now, only same-engine comparison is supported.");
                     return;
                 }
                 var options = new CompareOptions
                 {
-                    IncludePartitions = chkIncludePartitions.Checked,
-                    IncludeIndexes = chkIncludeIndexes.Checked,
-                    IncludeForeignKeys = chkIncludeFks.Checked,
-                    UseIfExistsGuards = chkUseGuards.Checked
+                    IncludePartitions = chkIncludePartitions.IsChecked == true,
+                    IncludeIndexes = chkIncludeIndexes.IsChecked == true,
+                    IncludeForeignKeys = chkIncludeFks.IsChecked == true,
+                    UseIfExistsGuards = chkUseGuards.IsChecked == true
                 };
 
                 ToggleUi(false);
                 lblStatus.Text = "Comparing...";
-                Cursor = Cursors.WaitCursor;
 
                 var result = await Task.Run(() =>
                 {
@@ -121,84 +165,75 @@ namespace SimpleDatabaseReplicator.UI
 
                 if (result.diffs.Count == 0)
                 {
-                    rtbResults.AppendText("No differences found.\n");
-                    btnExport.Enabled = false;
+                    rtbResults.Text = "No differences found.\n";
+                    btnExport.Disable();
                 }
                 else
                 {
-                    rtbResults.AppendText("-- Generated DDL to align Target to Source\n");
-                    rtbResults.AppendText(result.ddl);
-                    btnExport.Enabled = true;
+                    rtbResults.Text = "-- Generated DDL to align Target to Source\n" + result.ddl;
+                    btnExport.Enable();
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Dialogs.ShowError(ex);
             }
             finally
             {
                 lblStatus.Text = "Ready";
-                Cursor = Cursors.Default;
                 ToggleUi(true);
             }
         }
 
         private void ToggleUi(bool enabled)
         {
-            grpSource.Enabled = enabled;
-            grpTarget.Enabled = enabled;
-            flowOptions.Enabled = enabled;
-            btnCompare.Enabled = enabled;
-            btnExport.Enabled = enabled && !string.IsNullOrEmpty(rtbResults.Text);
-            btnClose.Enabled = enabled;
+            cmbSource.IsEnabled(enabled);
+            cmbTarget.IsEnabled(enabled);
+            chkIncludePartitions.IsEnabled(enabled);
+            chkIncludeIndexes.IsEnabled(enabled);
+            chkIncludeFks.IsEnabled(enabled);
+            chkUseGuards.IsEnabled(enabled);
+            btnCompare.IsEnabled(enabled);
+            btnExport.IsEnabled(enabled && !string.IsNullOrEmpty(rtbResults.Text));
+            btnClose.IsEnabled(enabled);
         }
 
-        private void btnCopy_Click(object sender, EventArgs e)
+        private void BtnExport_Click()
         {
-            try
+            var file = FileDialog.SaveFile(new SaveFileDialogOptions
             {
-                if (!string.IsNullOrEmpty(rtbResults.Text))
-                {
-                    Clipboard.SetText(rtbResults.Text);
-                }
-            }
-            catch (Exception ex)
+                Title = "Save DDL Script",
+                Filters = new[] { new FileFilter("SQL Files (*.sql)", "*.sql"), new FileFilter("All Files (*.*)", "*.*") }
+            });
+            if (file != null && !string.IsNullOrEmpty(rtbResults.Text))
             {
-                MessageBox.Show(ex.Message);
+                System.IO.File.WriteAllText(file, rtbResults.Text);
             }
         }
 
-        private void btnExport_Click(object sender, EventArgs e)
+        private void BtnManageConnections_Click()
         {
-            // Placeholder: will export generated DDL script
-            using SaveFileDialog sfd = new SaveFileDialog();
-            sfd.Title = "Save DDL Script";
-            sfd.Filter = "SQL Files (*.sql)|*.sql|All Files (*.*)|*.*";
-            if (sfd.ShowDialog(this) == DialogResult.OK)
-            {
-                System.IO.File.WriteAllText(sfd.FileName, rtbResults.Text);
-            }
+            var frm = new ConnectionsManager();
+            frm.ShowDialog(Dialogs.ActiveWindow());
+            ReloadCombos();
         }
 
         private void ReloadCombos()
         {
             var list = Util.Settings.Default.Connections.OrderBy(c => c.Name).ToList();
-            cmbSource.DataSource = list.ToList();
-            cmbSource.DisplayMember = nameof(Util.StoredConnection.Name);
-            cmbSource.ValueMember = nameof(Util.StoredConnection.Id);
-
-            cmbTarget.DataSource = list.ToList();
-            cmbTarget.DisplayMember = nameof(Util.StoredConnection.Name);
-            cmbTarget.ValueMember = nameof(Util.StoredConnection.Id);
+            cmbSource.ItemsSource = ItemsView.Create(list, c => c.Name);
+            cmbTarget.ItemsSource = ItemsView.Create(list, c => c.Name);
         }
 
         private Util.StoredConnection GetSelected(ComboBox combo) => combo.SelectedItem as Util.StoredConnection;
 
         private void SelectComboById(ComboBox combo, Guid id)
         {
-            for (int i = 0; i < combo.Items.Count; i++)
+            var view = combo.ItemsSource as IItemsView;
+            if (view == null) return;
+            for (int i = 0; i < view.Count; i++)
             {
-                if (combo.Items[i] is Util.StoredConnection sc && sc.Id == id)
+                if (view.GetItem(i) is Util.StoredConnection sc && sc.Id == id)
                 {
                     combo.SelectedIndex = i;
                     return;

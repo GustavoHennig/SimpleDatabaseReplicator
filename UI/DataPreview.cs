@@ -1,51 +1,126 @@
-﻿using SimpleDatabaseReplicator.DB;
 using System;
+using System.Collections;
 using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
-using System.Drawing;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
-using System.Collections;
+using Aprillz.MewUI;
+using Aprillz.MewUI.Controls;
+using SimpleDatabaseReplicator.DB;
 
 namespace SimpleDatabaseReplicator.UI
 {
-    public partial class DataPreview : Form
+    /// <summary>
+    /// Previews the differences between the source and destination table and optionally
+    /// applies them to the destination database.
+    /// </summary>
+    public class DataPreview : Window
     {
-        ReplicationTaskInfo replicationTaskInfo;
-        SynchronizationContext windowsFormsContext;
+        private ReplicationTaskInfo replicationTaskInfo;
         private List<TableRow> currentModifiedRows;
-        private CancellationTokenSource cancellationTokenSource;
-        private CancellationToken cancellationToken;
 
-        Replicator replicator;
-        ReplicationPreviewResult previewResult;
-        MessageHandler messageHandler;
+        private Replicator replicator;
+        private ReplicationPreviewResult previewResult;
+        private MessageHandler messageHandler;
+
+        private CancellationTokenSource cancellationTokenSource;
+
+        private readonly ComboBox cmbTables = new();
+        private readonly ComboBox cmbFilterFields = new();
+        private readonly TextBox txtFilterMin = new();
+        private readonly TextBox txtFilterMax = new();
+        private readonly Button btnRunComparison;
+        private readonly Button btnApplyChangesToDB;
+        private readonly Button btnAbort = new();
+        private readonly Label lblStatusBar = new();
+        private GridView grid;
+
+        /// <summary>Normal text color from the active theme (captured via WithTheme).</summary>
+        private Color normalTextColor = Color.FromRgb(0x20, 0x20, 0x20);
+
         public DataPreview()
         {
-            InitializeComponent();
-            windowsFormsContext = SynchronizationContext.Current;
-            dataGridView1.CellFormatting += this.DataGridView1_CellFormatting;
-            messageHandler = new MessageHandler(windowsFormsContext, LogStatus, LogError);
+            messageHandler = new MessageHandler(marshal => MarshalToUi(marshal), LogStatus, LogError);
             replicator = new Replicator(messageHandler);
 
+            btnRunComparison = new Button().Content("_Run Comparison").OnClick(() => _ = RunComparison_Click());
+            btnApplyChangesToDB = new Button().Content("_Apply Changes To DB").OnClick(() => _ = ApplyChangesToDB_Click());
+            btnAbort.Content("_Abort").OnClick(BtnAbort_Click);
+
+            grid = new GridView();
+
+            cmbTables.StretchHorizontal().OnSelectionChanged(_ => CmbTables_SelectedIndexChanged());
+            cmbFilterFields.StretchHorizontal();
+            txtFilterMin.Width(80);
+            txtFilterMax.Width(80);
+
+            this.Title("Data Preview")
+                .Resizable(900, 620, 640, 420)
+                .StartCenterScreen()
+                .Content(
+                    new DockPanel()
+                        .LastChildFill()
+                        .Children(
+                            BuildStatusBar().DockBottom(),
+
+                            new DockPanel()
+                                .Spacing(8)
+                                .Padding(8)
+                                .Children(
+                                    BuildToolbar().DockTop(),
+                                    BuildFilterBar().DockTop(),
+                                    grid.StretchHorizontal())));
+
+            this.WithTheme((theme, _) => normalTextColor = theme.Palette.WindowText);
+
+            // Placeholder so the grid renders before the first preview.
+            grid.ItemsSource = ItemsView.Create(new List<object[]>());
         }
 
-        private void DataGridView1_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
+        private Element BuildToolbar()
         {
-            if (currentModifiedRows == null || e.RowIndex >= currentModifiedRows.Count)
-                return;
+            return new StackPanel()
+                .Horizontal()
+                .Spacing(8)
+                .Children(
+                    btnRunComparison,
+                    btnApplyChangesToDB,
+                    btnAbort);
+        }
 
-            var tableRow = currentModifiedRows[e.RowIndex];
-            var columnName = dataGridView1.Columns[e.ColumnIndex].Name;
+        private Element BuildFilterBar()
+        {
+            return new StackPanel()
+                .Horizontal()
+                .Spacing(8)
+                .Children(
+                    new Label().Text("Table:").CenterVertical(),
+                    cmbTables.Width(220),
+                    new Label().Text("Key:").CenterVertical(),
+                    cmbFilterFields.Width(160),
+                    new Label().Text("Min:").CenterVertical(),
+                    txtFilterMin,
+                    new Label().Text("Max:").CenterVertical(),
+                    txtFilterMax);
+        }
 
-            if (tableRow.Data.TryGetValue(columnName, out var cellValue) && cellValue.IsDifferent)
+        private Element BuildStatusBar()
+        {
+            return new StackPanel()
+                .Horizontal()
+                .Padding(8, 4)
+                .Children(lblStatusBar);
+        }
+
+        private static void MarshalToUi(Action action)
+        {
+            if (Application.IsRunning)
             {
-                //e.CellStyle.BackColor = Color.Red;
-                e.CellStyle.ForeColor = Color.Red; // optional for readability
+                Application.Current.Dispatcher?.BeginInvoke(action);
+            }
+            else
+            {
+                action();
             }
         }
 
@@ -53,33 +128,27 @@ namespace SimpleDatabaseReplicator.UI
         {
             this.replicationTaskInfo = replicationTaskInfo;
 
-            cmbTables.Items.Clear();
-            foreach (var item in replicationTaskInfo.SourceTables.Where(t => t.Checked))
-            {
-                cmbTables.Items.Add(item.FormattedTableName);
-            }
+            var tableNames = replicationTaskInfo.SourceTables
+                .Where(t => t.Checked)
+                .Select(t => t.FormattedTableName)
+                .ToList();
+            cmbTables.ItemsSource = ItemsView.Create(tableNames);
 
-            if (cmbTables.Items.Count == 1)
+            if (tableNames.Count == 1)
                 cmbTables.SelectedIndex = 0;
         }
 
-        private async void btnRunComparison_Click(object sender, EventArgs e)
-        {
-
-            await RunPreview(replicationTaskInfo);
-        }
-        private async Task RunPreview(ReplicationTaskInfo job)
+        private async Task RunComparison_Click()
         {
             // Create a new CancellationTokenSource for each preview run
             cancellationTokenSource = new CancellationTokenSource();
-            cancellationToken = cancellationTokenSource.Token;
+            var cancellationToken = cancellationTokenSource.Token;
 
             // Check if a table is selected
-            if (cmbTables.Text == "toolStripDropDownButton1" ||
-                string.IsNullOrEmpty(cmbTables.Text))
+            var selectedTableName = Convert.ToString(cmbTables.SelectedItem);
+            if (string.IsNullOrEmpty(selectedTableName))
             {
-                MessageBox.Show("Please select a table first", "Table Selection",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Dialogs.ShowInfo("Please select a table first", "Table Selection");
                 return;
             }
 
@@ -88,15 +157,14 @@ namespace SimpleDatabaseReplicator.UI
 
             if (selectedTable == null)
             {
-                MessageBox.Show("Selected table not found", "Error",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Dialogs.ShowError("Selected table not found");
                 return;
             }
 
             // Set the selected table as checked for preview
             selectedTable.Checked = true;
 
-            if(!int.TryParse(txtFilterMin.Text, out int min))
+            if (!int.TryParse(txtFilterMin.Text, out int min))
             {
                 min = -1;
             }
@@ -106,31 +174,31 @@ namespace SimpleDatabaseReplicator.UI
             {
                 CurMaxId = max,
                 CurMinId = min,
-                KeyField = cmbFilterFields.Text
+                KeyField = Convert.ToString(cmbFilterFields.SelectedItem)
             };
 
             try
             {
-                btnRunComparison.Enabled = false;
-                btnAbort.Enabled = true;
-                previewResult = await Task.Run(() => replicator.Preview(job, selectedTable, syncParameters, cancellationToken));
+                btnRunComparison.Disable();
+                btnAbort.Enable();
+                previewResult = await Task.Run(() => replicator.Preview(replicationTaskInfo, selectedTable, syncParameters, cancellationToken));
 
                 DisplayPreviewResults(selectedTable);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Dialogs.ShowError(ex.Message);
             }
             finally
             {
-                btnRunComparison.Enabled = true;
-                btnAbort.Enabled = false;
+                btnRunComparison.Enable();
+                btnAbort.Disable();
             }
         }
 
         public TableInfo GetSelectedTableInfo()
         {
-            string selectedTableName = cmbTables.Text;
+            string selectedTableName = Convert.ToString(cmbTables.SelectedItem);
 
             // Find the selected table info
             TableInfo selectedTable = replicationTaskInfo.SourceTables.FirstOrDefault(t =>
@@ -141,113 +209,115 @@ namespace SimpleDatabaseReplicator.UI
 
         private void DisplayPreviewResults(TableInfo tableInfo)
         {
-            // Clear the DataGridView
-            dataGridView1.DataSource = null;
-            dataGridView1.Columns.Clear();
-
             List<TableRow> modifiedRows = previewResult?.ModifiedRows;
 
             if (modifiedRows == null || modifiedRows.Count == 0)
             {
                 // No differences found
-                MessageBox.Show("No differences found between source and destination",
-                    "Preview Results", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Notify(
+                    "No differences found between source and destination",
+                    PromptIconKind.Info, "Preview Results");
                 return;
             }
 
             currentModifiedRows = modifiedRows;
 
-            // Create a DataTable to hold the preview results
-            DataTable resultsTable = new DataTable();
+            // Build the dynamic column list: Operation + key column(s) + all data columns.
+            var columnNames = new List<string> { "Operation" };
 
-            // Add operation type column
-            resultsTable.Columns.Add("Operation", typeof(string));
-
-            // Add key column(s)
             if (tableInfo.Keys.Count > 0)
             {
                 foreach (string key in tableInfo.Keys)
                 {
-                    resultsTable.Columns.Add(key, typeof(string));
+                    if (!columnNames.Contains(key))
+                    {
+                        columnNames.Add(key);
+                    }
                 }
             }
             else if (!string.IsNullOrEmpty(tableInfo.ColumnKeyName))
             {
-                resultsTable.Columns.Add(tableInfo.ColumnKeyName, typeof(string));
+                if (!columnNames.Contains(tableInfo.ColumnKeyName))
+                {
+                    columnNames.Add(tableInfo.ColumnKeyName);
+                }
             }
 
-            // Get all column names from the first row
             if (modifiedRows.Count > 0)
             {
-                var firstRow = modifiedRows[0].GetValues();
-                foreach (var cell in firstRow)
+                foreach (var cell in modifiedRows[0].GetValues())
                 {
-                    // Skip columns already added (keys)
-                    if (!resultsTable.Columns.Contains(cell.Key))
+                    if (!columnNames.Contains(cell.Key))
                     {
-                        resultsTable.Columns.Add(cell.Key, typeof(string));
+                        columnNames.Add(cell.Key);
                     }
                 }
             }
 
-            // Add rows to the DataTable
+            // One row (object[]) per difference; index i aligns with currentModifiedRows[i].
+            var rows = new List<object[]>();
             foreach (TableRow row in modifiedRows)
             {
-                DataRow newRow = resultsTable.NewRow();
+                var values = new object[columnNames.Count];
+                values[0] = row.NotExistsInDestination ? "INSERT" : "UPDATE";
 
-                // Set operation type
-                newRow["Operation"] = row.NotExistsInDestination ? "INSERT" : "UPDATE";
-
-                // Set key values
-                if (tableInfo.Keys.Count > 0)
+                for (int c = 1; c < columnNames.Count; c++)
                 {
-                    foreach (string key in tableInfo.Keys)
-                    {
-                        newRow[key] = FormatPreviewValue(row.Data[key].Value);
-
-                        //newRow. todo color
-                    }
+                    var columnName = columnNames[c];
+                    values[c] = row.Data.TryGetValue(columnName, out var cell)
+                        ? FormatPreviewValue(cell.Value)
+                        : "";
                 }
-                else if (!string.IsNullOrEmpty(tableInfo.ColumnKeyName))
-                {
-                    newRow[tableInfo.ColumnKeyName] =
-                        FormatPreviewValue(row.Data[tableInfo.ColumnKeyName].Value);
-                }
-
-                // Set all other column values
-                foreach (string columnName in row.Data.Keys)
-                {
-                    if (resultsTable.Columns.Contains(columnName))
-                    {
-                        newRow[columnName] = FormatPreviewValue(row.Data[columnName].Value);
-                    }
-                }
-
-                resultsTable.Rows.Add(newRow);
+                rows.Add(values);
             }
 
-            // Set the DataGridView data source
-            dataGridView1.DataSource = resultsTable;
-
-            // Format the DataGridView
-            dataGridView1.AutoResizeColumns(DataGridViewAutoSizeColumnsMode.AllCells);
-            dataGridView1.Refresh();
+            BuildGridColumns(columnNames);
+            grid.ItemsSource = ItemsView.Create(rows);
 
             // Display summary in status bar
-            LogStatus($"Preview results: {modifiedRows.Count} differences found ({modifiedRows.Count(r => r.NotExistsInDestination)} inserts, {modifiedRows.Count(r => !r.NotExistsInDestination)} updates)");
+            LogStatus($"Preview results: {modifiedRows.Count} differences found " +
+                $"({modifiedRows.Count(r => r.NotExistsInDestination)} inserts, " +
+                $"{modifiedRows.Count(r => !r.NotExistsInDestination)} updates)");
         }
 
+        private void BuildGridColumns(List<string> columnNames)
+        {
+            var columns = new List<GridViewColumn<object[]>>();
+
+            for (int c = 0; c < columnNames.Count; c++)
+            {
+                int columnIndex = c;
+                columns.Add(
+                    new GridViewColumn<object[]>()
+                        .Header(columnNames[c])
+                        .StarWidth()
+                        .Template(
+                            (ctx) => new TextBlock(),
+                            (TextBlock block, object[] row, int rowIdx, TemplateContext tctx) =>
+                            {
+                                block.Text(row[columnIndex] as string ?? Convert.ToString(row[columnIndex]));
+                                var tableRow = currentModifiedRows != null && rowIdx < currentModifiedRows.Count
+                                    ? currentModifiedRows[rowIdx]
+                                    : null;
+                                if (tableRow != null &&
+                                    tableRow.Data.TryGetValue(columnNames[columnIndex], out var cell) &&
+                                    cell.IsDifferent)
+                                {
+                                    block.Foreground(Color.FromRgb(0xc0, 0x30, 0x30));
+                                }
+                                else
+                                {
+                                    block.Foreground(normalTextColor);
+                                }
+                            }));
+            }
+
+            grid.Columns(columns.ToArray());
+        }
 
         private void LogStatus(string text)
         {
-            if (InvokeRequired)
-            {
-                Invoke(new Action<string>(LogStatus), text);
-                return;
-            }
-
-            // If you have a status strip or label, update it here
-            lblStatusBar.Text = $"{text}";
+            MarshalToUi(() => lblStatusBar.Text = text);
         }
 
         private static string FormatPreviewValue(object value)
@@ -271,35 +341,41 @@ namespace SimpleDatabaseReplicator.UI
 
         private void LogError(string message)
         {
-            if (InvokeRequired)
-            {
-                Invoke(new Action<string>(LogError), message);
-                return;
-            }
-
-            MessageBox.Show(message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MarshalToUi(() => Dialogs.ShowError(message));
         }
 
-        private void cmbTables_SelectedIndexChanged(object sender, EventArgs e)
+        private void CmbTables_SelectedIndexChanged()
         {
             var tableInfo = GetSelectedTableInfo();
+            if (tableInfo == null)
+                return;
 
-            cmbFilterFields.Items.Clear();
-            cmbFilterFields.Items.AddRange(tableInfo.Columns.Select(c => c.Name).ToArray());
-            cmbFilterFields.SelectedIndex = cmbFilterFields.Items.IndexOf(tableInfo.ColumnKeyName);
+            cmbFilterFields.ItemsSource = ItemsView.Create(
+                tableInfo.Columns.Select(c => c.Name).ToList());
 
+            int keyIndex = -1;
+            var items = tableInfo.Columns.Select(c => c.Name).ToList();
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i] == tableInfo.ColumnKeyName)
+                {
+                    keyIndex = i;
+                    break;
+                }
+            }
+            cmbFilterFields.SelectedIndex = keyIndex;
         }
 
-        private async void btnApplyChangesToDB_Click(object sender, EventArgs e)
+        private async Task ApplyChangesToDB_Click()
         {
             try
             {
                 // Disable the button during execution
-                btnApplyChangesToDB.Enabled = false;
-                btnAbort.Enabled = true;
+                btnApplyChangesToDB.Disable();
+                btnAbort.Enable();
 
                 cancellationTokenSource = new CancellationTokenSource();
-                cancellationToken = cancellationTokenSource.Token;
+                var cancellationToken = cancellationTokenSource.Token;
 
                 DbConnectionInfo destinationConnectionInfo = new DbConnectionInfo(replicationTaskInfo.ConnectionStringDestination, replicationTaskInfo.DbProviderDestination);
 
@@ -309,27 +385,26 @@ namespace SimpleDatabaseReplicator.UI
                 DbSyncRunner dbSyncRunner = new DbSyncRunner(dbDest, messageHandler);
                 dbSyncRunner.OnProgress = delegate (double v, double max)
                 {
-                    //job.OnProgress(CalcProgress(curMinId, curMaxId, maxId, v, max), 100);
                 };
 
                 // Run the sync operation asynchronously
                 await Task.Run(() => dbSyncRunner.ExecuteSyncIntoTable(previewResult.ModifiedRows, previewResult.TableDestination, cancellationToken, null));
 
-                MessageBox.Show("Sync complete", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Dialogs.ShowInfo("Sync complete", "Success");
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"An error occurred: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Dialogs.ShowError($"An error occurred: {ex.Message}");
             }
             finally
             {
                 // Re-enable the button when done
-                btnApplyChangesToDB.Enabled = true;
-                btnAbort.Enabled = false;
+                btnApplyChangesToDB.Enable();
+                btnAbort.Disable();
             }
         }
 
-        private void btnAbort_Click(object sender, EventArgs e)
+        private void BtnAbort_Click()
         {
             if (cancellationTokenSource != null)
             {
