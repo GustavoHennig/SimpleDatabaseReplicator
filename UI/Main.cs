@@ -397,6 +397,18 @@ namespace SimpleDatabaseReplicator.UI
             new SettingsForm().ShowDialog();
         }
 
+        private void exportSettingsToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            new SettingsExportImportDialog(isExport: true).ShowDialog(this);
+        }
+
+        private void importSettingsToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            using var dialog = new SettingsExportImportDialog(isExport: false);
+            if (dialog.ShowDialog(this) == DialogResult.OK)
+                LoadData();
+        }
+
         private void splitContainer1_SplitterMoved(object sender, SplitterEventArgs e)
         {
             Settings.Default.SplitterDistance = splitContainer1.SplitterDistance;

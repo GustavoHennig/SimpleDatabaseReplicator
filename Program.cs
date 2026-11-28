@@ -37,28 +37,6 @@ namespace SimpleDatabaseReplicator
 
             Settings.Load();
 
-            if (args.Length > 0)
-            {
-                //Command line example: SimpleDatabaseReplicator.exe "sqlserver to postgres"
-                var job = Settings.Default.ReplicationTasks.FirstOrDefault(w => w.JobName == args[0]);
-                if (job != null)
-                {
-                    SynchronousSynchronizationContext sync = new SynchronousSynchronizationContext();
-                    Replicator r = new Replicator(new MessageHandler(
-                        sync,
-                        msg => Console.WriteLine(msg), msg => Console.WriteLine(msg)
-                        ));
-                    r.Replicate(job, CancellationToken.None);
-                    return;
-                }
-                else
-                {
-                    MessageBox.Show("Replication task not found");
-
-                }
-            }
-
-
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2); // .NET Core 3.1+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -78,7 +56,78 @@ namespace SimpleDatabaseReplicator
                 }
                 catch { }
             };
+
+            if (args.Length > 0)
+            {
+                //Command line example: SimpleDatabaseReplicator.exe "sqlserver to postgres"
+                if (!UnlockSecretsForCommandLine())
+                    return;
+                var job = Settings.Default.ReplicationTasks.FirstOrDefault(w => w.JobName == args[0]);
+                if (job != null)
+                {
+                    SynchronousSynchronizationContext sync = new SynchronousSynchronizationContext();
+                    Replicator r = new Replicator(new MessageHandler(
+                        sync,
+                        msg => Console.WriteLine(msg), msg => Console.WriteLine(msg)
+                        ));
+                    r.Replicate(job, CancellationToken.None);
+                    return;
+                }
+                else
+                {
+                    MessageBox.Show("Replication task not found");
+
+                }
+                return;
+            }
+
+            if (!UnlockSecretsForUi())
+                return;
+
             Application.Run(new Main());
+        }
+
+        /// <summary>
+        /// Command line jobs unlock automatically only when the settings use the saved
+        /// auto-unlock key (OS protected). A master password requested on startup cannot be
+        /// typed here.
+        /// </summary>
+        private static bool UnlockSecretsForCommandLine()
+        {
+            if (!Settings.Default.IsCryptoConfigured())
+                return true;
+
+            if (string.Equals(Settings.Default.Crypto!.ProtectionMode, SettingsProtectionMode.SavedAutoUnlock, StringComparison.Ordinal) &&
+                MasterPasswordBootstrapService.TryAutoUnlock(out _))
+                return true;
+
+            MessageBox.Show(
+                "The settings secrets are protected with a master password, which cannot be entered in command line mode. " +
+                "Open the application once to configure the remembered auto-unlock, or run the task from the UI.",
+                "Master password", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+
+        private static bool UnlockSecretsForUi()
+        {
+            var state = MasterPasswordBootstrapService.GetState();
+
+            if (!state.IsConfigured || state.RequiresPasswordOnStartup)
+            {
+                using var window = new MasterPasswordWindow(isFirstRun: !state.IsConfigured);
+                window.ShowDialog();
+                return window.IsUnlocked;
+            }
+
+            if (MasterPasswordBootstrapService.TryAutoUnlock(out var error))
+                return true;
+
+            MessageBox.Show(
+                "Failed to recover the saved auto-unlock key. The encrypted secrets cannot be opened." +
+                Environment.NewLine + Environment.NewLine +
+                "Details: " + (string.IsNullOrWhiteSpace(error) ? "unknown error" : error),
+                "Security failure", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
         }
 
 
