@@ -1,0 +1,71 @@
+name: Release
+
+# Builds the Windows installer and publishes a GitHub Release when a version
+# tag (vX.Y.Z) is pushed. Also runnable manually from the Actions tab
+# (manual runs only produce a build artifact, not a release).
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-installer:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Determine version from tag
+        id: version
+        shell: bash
+        run: |
+          REF="${GITHUB_REF_NAME}"
+          if [[ "$REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            VERSION="${REF#v}"
+            # AssemblyVersion must be numeric: strip any -prerelease/+build suffix
+            ASMVER="${VERSION%%-*}"
+            ASMVER="${ASMVER%%+*}"
+          else
+            VERSION="0.0.0-manual"
+            ASMVER="0.0.0"
+          fi
+          echo "version=$VERSION"   >> "$GITHUB_OUTPUT"
+          echo "asmver=$ASMVER"     >> "$GITHUB_OUTPUT"
+          echo "Release version: $VERSION (assembly: $ASMVER)"
+
+      - name: Publish (self-contained, win-x64)
+        run: >
+          dotnet publish SimpleDatabaseReplicator.csproj
+          -c Release -r win-x64 --self-contained true -o publish
+          -p:Version=${{ steps.version.outputs.version }}
+          -p:AssemblyVersion=${{ steps.version.outputs.asmver }}
+          -p:FileVersion=${{ steps.version.outputs.version }}
+
+      - name: Install Inno Setup
+        uses: jrsoftware/setup-iscc@v1
+
+      - name: Build installer
+        run: iscc "/DAppVersion=${{ steps.version.outputs.version }}" "Install Script.iss"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: Output/*.exe
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Output/*.exe
+          generate_release_notes: true

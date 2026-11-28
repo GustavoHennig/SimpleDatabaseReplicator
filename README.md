@@ -7,6 +7,35 @@ This project was created in 2006 to resolve a database benchmarking problem, the
 
 > Since this is a very old project, it was created by an inexperienced developer, so don't expect good code quality. I am trying to fix it, but it is a slow process.
 
+## Download & Install
+
+Installers are generated automatically for every release tag:
+
+1. Go to the [Releases](https://github.com/GustavoHennig/SimpleDatabaseReplicator/releases) page.
+2. Download `SimpleDatabaseReplicator-Setup-<version>.exe`.
+3. Run it — no .NET runtime installation is required (the app ships self-contained, win-x64, Windows 10+).
+
+## Release automation
+
+Creating a release is fully automated through GitHub Actions (`.github/workflows/release.yml`):
+
+```bash
+git tag v0.3.1
+git push origin v0.3.1
+```
+
+That single push triggers the pipeline: publish (self-contained win-x64), Inno Setup installer build, and a GitHub Release with the setup attached and auto-generated release notes.
+
+To build the installer locally:
+
+```bash
+dotnet publish SimpleDatabaseReplicator.csproj -c Release -r win-x64 --self-contained true -o publish
+iscc /DAppVersion=0.3.1 "Install Script.iss"   ; requires Inno Setup 6
+```
+
+The installer output lands in `Output\`.
+
+
 ## Replication Purpose
  - It is a one-way data synchronizer.
  - Database agnostic: it should work with any database with some adjustments (well tested with SQL Server, Firebird, SQLite, MySQL, and Postgres).

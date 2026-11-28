@@ -31,6 +31,7 @@ namespace SimpleDatabaseReplicator.UI
             InitializeComponent();
         }
 
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public string Texto
         {
             get

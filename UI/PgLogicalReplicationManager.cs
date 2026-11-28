@@ -13,30 +13,9 @@ using System.Windows.Forms;
 
 namespace SimpleDatabaseReplicator.UI
 {
-    public class PgLogicalReplicationManager : BaseForm
+    public partial class PgLogicalReplicationManager : BaseForm
     {
         private readonly PgLogicalService service = new PgLogicalService();
-        private readonly ComboBox cmbConfiguration = new ComboBox();
-        private readonly TextBox txtName = new TextBox();
-        private readonly ComboBox cmbConnectionA = new ComboBox();
-        private readonly ComboBox cmbConnectionB = new ComboBox();
-        private readonly ComboBox cmbSetA = new ComboBox();
-        private readonly ComboBox cmbSetB = new ComboBox();
-        private readonly TextBox txtFilter = new TextBox();
-        private readonly ComboBox cmbFilter = new ComboBox();
-        private readonly DataGridView grid = new DataGridView();
-        private readonly Label lblStatusA = new Label();
-        private readonly Label lblStatusB = new Label();
-        private readonly Label lblSummary = new Label();
-        private readonly Button btnSave = new Button();
-        private readonly Button btnDelete = new Button();
-        private readonly Button btnRefresh = new Button();
-        private readonly Button btnRefreshSets = new Button();
-        private readonly Button btnLoadA = new Button();
-        private readonly Button btnLoadB = new Button();
-        private readonly Button btnApply = new Button();
-        private readonly ContextMenuStrip previewShortcutMenu = new ContextMenuStrip();
-
         private List<PgLogicalTableRow> allRows = new List<PgLogicalTableRow>();
         private PgLogicalNodeSnapshot snapshotA;
         private PgLogicalNodeSnapshot snapshotB;
@@ -49,15 +28,14 @@ namespace SimpleDatabaseReplicator.UI
 
         public PgLogicalReplicationManager()
         {
-            Text = "Gestão de replicação PostgreSQL (pglogical)";
-            StartPosition = FormStartPosition.CenterParent;
-            MinimumSize = new Size(1050, 650);
-            Size = new Size(1280, 780);
-            AutoScaleMode = AutoScaleMode.Dpi;
-
-            BuildUi();
+            InitializeComponent();
             ReloadConnections();
             ReloadConfigurations();
+            WireEventHandlers();
+        }
+
+        private void WireEventHandlers()
+        {
             Shown += async (_, __) =>
             {
                 if (cmbConfiguration.SelectedItem != null)
@@ -65,108 +43,6 @@ namespace SimpleDatabaseReplicator.UI
                 else
                     StartNewConfiguration();
             };
-        }
-
-        protected override void OnFormClosed(FormClosedEventArgs e)
-        {
-            loadCancellation?.Cancel();
-            loadCancellation?.Dispose();
-            base.OnFormClosed(e);
-        }
-
-        private void BuildUi()
-        {
-            var root = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 1,
-                RowCount = 5,
-                Padding = new Padding(8)
-            };
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            Controls.Add(root);
-
-            var configBar = CreateFlowPanel();
-            cmbConfiguration.DropDownStyle = ComboBoxStyle.DropDownList;
-            cmbConfiguration.Width = 230;
-            txtName.Width = 220;
-            btnSave.Text = "Salvar configuração";
-            btnDelete.Text = "Excluir";
-            ConfigureButton(btnSave);
-            ConfigureButton(btnDelete);
-            var btnNew = CreateButton("Nova");
-            var btnConnections = CreateButton("Conexões...");
-            configBar.Controls.AddRange(new Control[]
-            {
-                CreateLabel("Configuração:"), cmbConfiguration,
-                CreateLabel("Nome:"), txtName,
-                btnNew, btnSave, btnDelete, btnConnections
-            });
-            root.Controls.Add(configBar, 0, 0);
-
-            var sides = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 1,
-                RowCount = 2,
-                Padding = new Padding(0, 4, 0, 4)
-            };
-            sides.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            sides.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            sides.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            sides.Controls.Add(CreateSidePanel("Servidor A", cmbConnectionA, cmbSetA, btnLoadA, lblStatusA), 0, 0);
-            sides.Controls.Add(CreateSidePanel("Servidor B", cmbConnectionB, cmbSetB, btnLoadB, lblStatusB), 0, 1);
-            root.Controls.Add(sides, 0, 1);
-
-            var filterBar = CreateFlowPanel();
-            txtFilter.Width = 260;
-            txtFilter.PlaceholderText = "Filtrar por schema ou tabela...";
-            cmbFilter.DropDownStyle = ComboBoxStyle.DropDownList;
-            cmbFilter.Items.AddRange(new object[]
-            {
-                "Todas",
-                "Com alguma replicação",
-                "Não replicadas",
-                "Somente A → B",
-                "Somente B → A",
-                "Bidirecionais",
-                "Existe somente em um lado",
-                "Alterações pendentes"
-            });
-            cmbFilter.SelectedIndex = 0;
-            btnRefresh.Text = "Atualizar tudo";
-            btnRefreshSets.Text = "Atualizar sets";
-            btnLoadA.Text = "Carregar servidor A";
-            btnLoadB.Text = "Carregar servidor B";
-            btnApply.Text = "Aplicar alterações";
-            ConfigureButton(btnRefresh);
-            ConfigureButton(btnRefreshSets);
-            ConfigureButton(btnLoadA);
-            ConfigureButton(btnLoadB);
-            ConfigureButton(btnApply);
-            btnApply.Enabled = false;
-            filterBar.Controls.AddRange(new Control[]
-            {
-                CreateLabel("Tabelas:"), txtFilter,
-                CreateLabel("Exibir:"), cmbFilter,
-                btnRefresh, btnRefreshSets, btnApply
-            });
-            root.Controls.Add(filterBar, 0, 2);
-
-            ConfigureGrid();
-            root.Controls.Add(grid, 0, 3);
-
-            lblSummary.AutoSize = true;
-            lblSummary.Padding = new Padding(2, 6, 2, 2);
-            lblSummary.Text = "Selecione duas conexões PostgreSQL e clique em Atualizar.";
-            root.Controls.Add(lblSummary, 0, 4);
-
             cmbConfiguration.SelectedIndexChanged += async (_, __) => await LoadSelectedConfigurationAsync();
             btnNew.Click += (_, __) => StartNewConfiguration();
             btnSave.Click += (_, __) => SaveConfiguration();
@@ -184,8 +60,6 @@ namespace SimpleDatabaseReplicator.UI
             cmbSetA.SelectedIndexChanged += (_, __) => ReplicationSetChanged();
             cmbSetB.SelectedIndexChanged += (_, __) => ReplicationSetChanged();
 
-            var menuAToB = previewShortcutMenu.Items.Add("DataPreview A → B");
-            var menuBToA = previewShortcutMenu.Items.Add("DataPreview B → A");
             menuAToB.Click += (_, __) => OpenDataPreview(true);
             menuBToA.Click += (_, __) => OpenDataPreview(false);
             previewShortcutMenu.Opening += (_, __) =>
@@ -194,194 +68,6 @@ namespace SimpleDatabaseReplicator.UI
                 menuAToB.Enabled = enabled;
                 menuBToA.Enabled = enabled;
             };
-        }
-
-        private static FlowLayoutPanel CreateFlowPanel()
-        {
-            return new FlowLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false,
-                Padding = new Padding(0, 3, 0, 3)
-            };
-        }
-
-        private static Button CreateButton(string text)
-        {
-            var button = new Button { Text = text };
-            ConfigureButton(button);
-            return button;
-        }
-
-        private static void ConfigureButton(Button button)
-        {
-            button.AutoSize = true;
-            button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            button.MinimumSize = new Size(0, 30);
-            button.Padding = new Padding(8, 2, 8, 2);
-            button.Margin = new Padding(3);
-            button.UseVisualStyleBackColor = true;
-        }
-
-        private static Label CreateLabel(string text)
-        {
-            return new Label
-            {
-                Text = text,
-                AutoSize = true,
-                Margin = new Padding(8, 7, 3, 0)
-            };
-        }
-
-        private static Control CreateSidePanel(
-            string title,
-            ComboBox connection,
-            ComboBox replicationSet,
-            Button loadButton,
-            Label status)
-        {
-            connection.DropDownStyle = ComboBoxStyle.DropDownList;
-            connection.Width = 235;
-            replicationSet.DropDownStyle = ComboBoxStyle.DropDownList;
-            replicationSet.Width = 185;
-            replicationSet.Enabled = false;
-            status.AutoSize = false;
-            status.Dock = DockStyle.Fill;
-            status.ForeColor = Color.DimGray;
-            status.Margin = new Padding(8, 4, 3, 3);
-            status.MinimumSize = new Size(120, 38);
-            status.TextAlign = ContentAlignment.MiddleLeft;
-
-            var group = new GroupBox
-            {
-                Text = title,
-                Dock = DockStyle.Fill,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Margin = new Padding(0, 3, 0, 3),
-                Padding = new Padding(8, 8, 8, 6)
-            };
-            var layout = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                ColumnCount = 6,
-                RowCount = 1,
-                Margin = Padding.Empty,
-                Padding = Padding.Empty
-            };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 235));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 185));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-
-            connection.Dock = DockStyle.Fill;
-            replicationSet.Dock = DockStyle.Fill;
-            loadButton.Anchor = AnchorStyles.Left | AnchorStyles.Top;
-            layout.Controls.Add(CreateLabel("Conexão:"), 0, 0);
-            layout.Controls.Add(connection, 1, 0);
-            layout.Controls.Add(CreateLabel("Replication set:"), 2, 0);
-            layout.Controls.Add(replicationSet, 3, 0);
-            layout.Controls.Add(loadButton, 4, 0);
-            layout.Controls.Add(status, 5, 0);
-            group.Controls.Add(layout);
-            return group;
-        }
-
-        private void ConfigureGrid()
-        {
-            grid.Dock = DockStyle.Fill;
-            grid.AllowUserToAddRows = false;
-            grid.AllowUserToDeleteRows = false;
-            grid.AllowUserToResizeRows = false;
-            grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
-            grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None;
-            grid.BackgroundColor = SystemColors.Window;
-            grid.BorderStyle = BorderStyle.Fixed3D;
-            grid.MinimumSize = new Size(0, 0);
-            grid.MultiSelect = false;
-            grid.RowHeadersVisible = false;
-            grid.ScrollBars = ScrollBars.Both;
-            grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-            grid.EditMode = DataGridViewEditMode.EditOnEnter;
-
-            grid.Columns.Add(new DataGridViewTextBoxColumn
-            {
-                Name = "Schema",
-                HeaderText = "Schema",
-                Width = 145,
-                SortMode = DataGridViewColumnSortMode.Programmatic
-            });
-            grid.Columns.Add(new DataGridViewTextBoxColumn
-            {
-                Name = "Table",
-                HeaderText = "Tabela",
-                Width = 260,
-                SortMode = DataGridViewColumnSortMode.Programmatic
-            });
-            grid.Columns.Add(new DataGridViewTextBoxColumn
-            {
-                Name = "ExistsA",
-                HeaderText = "Em A",
-                Width = 52,
-                ReadOnly = true,
-                SortMode = DataGridViewColumnSortMode.Programmatic
-            });
-            grid.Columns.Add(new DataGridViewTextBoxColumn
-            {
-                Name = "ExistsB",
-                HeaderText = "Em B",
-                Width = 52,
-                ReadOnly = true,
-                SortMode = DataGridViewColumnSortMode.Programmatic
-            });
-            grid.Columns.Add(new DataGridViewCheckBoxColumn
-            {
-                Name = "SyncAToB",
-                HeaderText = "Sync A → B",
-                Width = 85,
-                SortMode = DataGridViewColumnSortMode.Programmatic
-            });
-            grid.Columns.Add(new DataGridViewCheckBoxColumn
-            {
-                Name = "SyncBToA",
-                HeaderText = "Sync B → A",
-                Width = 85,
-                SortMode = DataGridViewColumnSortMode.Programmatic
-            });
-            grid.Columns.Add(new DataGridViewTextBoxColumn
-            {
-                Name = "SetsA",
-                HeaderText = "Sets em A",
-                Width = 170,
-                ReadOnly = true,
-                SortMode = DataGridViewColumnSortMode.Programmatic
-            });
-            grid.Columns.Add(new DataGridViewTextBoxColumn
-            {
-                Name = "SetsB",
-                HeaderText = "Sets em B",
-                Width = 170,
-                ReadOnly = true,
-                SortMode = DataGridViewColumnSortMode.Programmatic
-            });
-            grid.Columns.Add(new DataGridViewLinkColumn
-            {
-                Name = "DataSync",
-                HeaderText = "Dados",
-                Text = "Abrir...",
-                UseColumnTextForLinkValue = true,
-                Width = 75,
-                ReadOnly = true,
-                SortMode = DataGridViewColumnSortMode.NotSortable
-            });
 
             grid.CurrentCellDirtyStateChanged += (_, __) =>
             {
@@ -392,6 +78,13 @@ namespace SimpleDatabaseReplicator.UI
             grid.CellContentClick += Grid_CellContentClick;
             grid.ColumnHeaderMouseClick += Grid_ColumnHeaderMouseClick;
             grid.CellFormatting += Grid_CellFormatting;
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            loadCancellation?.Cancel();
+            loadCancellation?.Dispose();
+            base.OnFormClosed(e);
         }
 
         private void ReloadConnections()
@@ -776,8 +469,8 @@ namespace SimpleDatabaseReplicator.UI
                     row.SetsB,
                     "Abrir...");
                 grid.Rows[index].Tag = row;
-                grid.Rows[index].Cells["SyncAToB"].ReadOnly = !row.ExistsA;
-                grid.Rows[index].Cells["SyncBToA"].ReadOnly = !row.ExistsB;
+                grid.Rows[index].Cells[colSyncAToB.Index].ReadOnly = !row.ExistsA;
+                grid.Rows[index].Cells[colSyncBToA.Index].ReadOnly = !row.ExistsB;
             }
 
             UpdateSummary();
@@ -806,9 +499,9 @@ namespace SimpleDatabaseReplicator.UI
                 grid.Rows[e.RowIndex].Tag is not PgLogicalTableRow row)
                 return;
 
-            if (grid.Columns[e.ColumnIndex].Name == "SyncAToB")
+            if (e.ColumnIndex == colSyncAToB.Index)
                 row.SyncAToB = Convert.ToBoolean(grid.Rows[e.RowIndex].Cells[e.ColumnIndex].Value);
-            else if (grid.Columns[e.ColumnIndex].Name == "SyncBToA")
+            else if (e.ColumnIndex == colSyncBToA.Index)
                 row.SyncBToA = Convert.ToBoolean(grid.Rows[e.RowIndex].Cells[e.ColumnIndex].Value);
             else
                 return;
@@ -819,7 +512,7 @@ namespace SimpleDatabaseReplicator.UI
 
         private void Grid_CellContentClick(object sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex < 0 || grid.Columns[e.ColumnIndex].Name != "DataSync")
+            if (e.RowIndex < 0 || e.ColumnIndex != colDataSync.Index)
                 return;
 
             shortcutRow = grid.Rows[e.RowIndex].Tag as PgLogicalTableRow;
@@ -830,8 +523,8 @@ namespace SimpleDatabaseReplicator.UI
         private void Grid_ColumnHeaderMouseClick(object sender, DataGridViewCellMouseEventArgs e)
         {
             var column = grid.Columns[e.ColumnIndex];
-            var property = column.Name;
-            if (property == "DataSync")
+            var property = column.DataPropertyName;
+            if (string.IsNullOrEmpty(property))
                 return;
 
             sortAscending = sortProperty == property ? !sortAscending : true;

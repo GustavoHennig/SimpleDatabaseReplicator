@@ -1,6 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
-		<TargetFramework>net8.0-windows</TargetFramework>
+		<TargetFramework>net11.0-windows</TargetFramework>
 		<OutputType>WinExe</OutputType>
 		<StartupObject>SimpleDatabaseReplicator.Program</StartupObject>
 		<ApplicationIcon>logo.ico</ApplicationIcon>
@@ -52,17 +52,15 @@
 		<PackageReference Include="Ardalis.SmartEnum.SystemTextJson" Version="8.1.0" />
 		<PackageReference Include="SqlKata" Version="2.4.0" />
 		<PackageReference Include="SqlKata.Execution" Version="2.4.0" />
-		<PackageReference Include="System.ComponentModel.Annotations" Version="5.0.0" />
+		<PackageReference Include="Dapper" Version="2.1.100" />
 	</ItemGroup>
 	<ItemGroup>
 		<PackageReference Include="FirebirdSql.Data.FirebirdClient" Version="10.3.1" />
-		<PackageReference Include="Microsoft.Bcl.Build" Version="1.0.21" />
 		<PackageReference Include="MySql.Data" Version="9.0.0" />
 		<PackageReference Include="Npgsql" Version="8.0.4" />
 		<PackageReference Include="System.Data.OleDb" Version="8.0.1" />
-		<PackageReference Include="System.Data.SQLite" Version="1.0.119" />
+		<PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
 		<PackageReference Include="System.Data.SQLite.Core" Version="1.0.119" />
-		<PackageReference Include="System.Text.Json" Version="8.0.5" />
 	</ItemGroup>
 	<ItemGroup>
 		<Content Include="logo.ico" />

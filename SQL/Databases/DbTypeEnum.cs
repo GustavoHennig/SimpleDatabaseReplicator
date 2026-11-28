@@ -1,12 +1,12 @@
 ﻿using Ardalis.SmartEnum;
 using FirebirdSql.Data.FirebirdClient;
+using Microsoft.Data.SqlClient;
 using MySql.Data.MySqlClient;
 using Npgsql;
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Data.OleDb;
-using System.Data.SqlClient;
 using System.Data.SQLite;
 using System.Linq;
 using System.Text;

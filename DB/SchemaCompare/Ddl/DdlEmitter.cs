@@ -21,7 +21,7 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
                 if (t.PrimaryKey.Count > 0)
                     lines.Add(provider.PrimaryKeyInline(t.PrimaryKey));
 
-                // UNIQUE constraints from Indexes (no names yet → pass null)
+                // UNIQUE constraints from indexes.
                 if (ctx.IncludeIndexes)
                 {
                     foreach (var ix in t.Indexes.Where(i => i.IsUnique && string.IsNullOrWhiteSpace(i.Predicate) && i.Columns.Count > 0))
@@ -32,7 +32,7 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
                 if (ctx.IncludeForeignKeys)
                 {
                     foreach (var fk in t.ForeignKeys)
-                        lines.Add(provider.ForeignKeyInline(null, fk.Columns, fk.RefSchema, fk.RefTable, fk.RefColumns));
+                        lines.Add(provider.ForeignKeyInline(fk.Name, fk.Columns, fk.RefSchema, fk.RefTable, fk.RefColumns));
                 }
 
                 sb.AppendLine(provider.CreateTableOpen(t.Schema, t.Name, ctx.UseIfExistsGuards && provider.SupportsIfExistsGuard));

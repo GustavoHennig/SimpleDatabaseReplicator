@@ -553,21 +553,6 @@
   <data name="tableLayoutPanel1.TabIndex" type="System.Int32, mscorlib">
     <value>8</value>
   </data>
-  <data name="&gt;&gt;tableLayoutPanel1.Name" xml:space="preserve">
-    <value>tableLayoutPanel1</value>
-  </data>
-  <data name="&gt;&gt;tableLayoutPanel1.Type" xml:space="preserve">
-    <value>System.Windows.Forms.TableLayoutPanel, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;tableLayoutPanel1.Parent" xml:space="preserve">
-    <value>tabConnections</value>
-  </data>
-  <data name="&gt;&gt;tableLayoutPanel1.ZOrder" xml:space="preserve">
-    <value>0</value>
-  </data>
-  <data name="tableLayoutPanel1.LayoutSettings" type="System.Windows.Forms.TableLayoutSettings, System.Windows.Forms">
-    <value>&lt;?xml version="1.0" encoding="utf-16"?&gt;&lt;TableLayoutSettings&gt;&lt;Controls&gt;&lt;Control Name="grpOrigem" Row="0" RowSpan="1" Column="0" ColumnSpan="1" /&gt;&lt;Control Name="grpDestination" Row="1" RowSpan="1" Column="0" ColumnSpan="1" /&gt;&lt;Control Name="linkLabel1" Row="2" RowSpan="1" Column="0" ColumnSpan="1" /&gt;&lt;/Controls&gt;&lt;Columns Styles="Percent,100" /&gt;&lt;Rows Styles="AutoSize,0,AutoSize,0,Percent,100" /&gt;&lt;/TableLayoutSettings&gt;</value>
-  </data>
   <data name="grpOrigem.Anchor" type="System.Windows.Forms.AnchorStyles, System.Windows.Forms">
     <value>Top, Left, Right</value>
   </data>
@@ -604,18 +589,6 @@
   <data name="grpOrigem.Text" xml:space="preserve">
     <value>Source</value>
   </data>
-  <data name="&gt;&gt;grpOrigem.Name" xml:space="preserve">
-    <value>grpOrigem</value>
-  </data>
-  <data name="&gt;&gt;grpOrigem.Type" xml:space="preserve">
-    <value>System.Windows.Forms.GroupBox, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;grpOrigem.Parent" xml:space="preserve">
-    <value>tableLayoutPanel1</value>
-  </data>
-  <data name="&gt;&gt;grpOrigem.ZOrder" xml:space="preserve">
-    <value>0</value>
-  </data>
   <data name="connectionStringSetupSource.Dock" type="System.Windows.Forms.DockStyle, System.Windows.Forms">
     <value>Fill</value>
   </data>
@@ -627,18 +600,6 @@
   </data>
   <data name="connectionStringSetupSource.TabIndex" type="System.Int32, mscorlib">
     <value>6</value>
-  </data>
-  <data name="&gt;&gt;connectionStringSetupSource.Name" xml:space="preserve">
-    <value>connectionStringSetupSource</value>
-  </data>
-  <data name="&gt;&gt;connectionStringSetupSource.Type" xml:space="preserve">
-    <value>SimpleDatabaseReplicator.UI.ConnectionStringSetup, SimpleDatabaseReplicator, Culture=neutral, PublicKeyToken=null</value>
-  </data>
-  <data name="&gt;&gt;connectionStringSetupSource.Parent" xml:space="preserve">
-    <value>grpOrigem</value>
-  </data>
-  <data name="&gt;&gt;connectionStringSetupSource.ZOrder" xml:space="preserve">
-    <value>0</value>
   </data>
   <data name="grpDestination.Anchor" type="System.Windows.Forms.AnchorStyles, System.Windows.Forms">
     <value>Top, Left, Right</value>
@@ -676,18 +637,6 @@
   <data name="grpDestination.Text" xml:space="preserve">
     <value>Destination</value>
   </data>
-  <data name="&gt;&gt;grpDestination.Name" xml:space="preserve">
-    <value>grpDestination</value>
-  </data>
-  <data name="&gt;&gt;grpDestination.Type" xml:space="preserve">
-    <value>System.Windows.Forms.GroupBox, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;grpDestination.Parent" xml:space="preserve">
-    <value>tableLayoutPanel1</value>
-  </data>
-  <data name="&gt;&gt;grpDestination.ZOrder" xml:space="preserve">
-    <value>1</value>
-  </data>
   <data name="linkLabel1.AutoSize" type="System.Boolean, mscorlib">
     <value>True</value>
   </data>
@@ -705,18 +654,6 @@
   </data>
   <data name="linkLabel1.Text" xml:space="preserve">
     <value>?</value>
-  </data>
-  <data name="&gt;&gt;linkLabel1.Name" xml:space="preserve">
-    <value>linkLabel1</value>
-  </data>
-  <data name="&gt;&gt;linkLabel1.Type" xml:space="preserve">
-    <value>System.Windows.Forms.LinkLabel, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;linkLabel1.Parent" xml:space="preserve">
-    <value>tableLayoutPanel1</value>
-  </data>
-  <data name="&gt;&gt;linkLabel1.ZOrder" xml:space="preserve">
-    <value>2</value>
   </data>
   <data name="tableLayoutPanel3.ColumnCount" type="System.Int32, mscorlib">
     <value>3</value>
@@ -868,21 +805,6 @@
   <data name="tableLayoutPanel3.TabIndex" type="System.Int32, mscorlib">
     <value>19</value>
   </data>
-  <data name="&gt;&gt;tableLayoutPanel3.Name" xml:space="preserve">
-    <value>tableLayoutPanel3</value>
-  </data>
-  <data name="&gt;&gt;tableLayoutPanel3.Type" xml:space="preserve">
-    <value>System.Windows.Forms.TableLayoutPanel, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;tableLayoutPanel3.Parent" xml:space="preserve">
-    <value>tabTables</value>
-  </data>
-  <data name="&gt;&gt;tableLayoutPanel3.ZOrder" xml:space="preserve">
-    <value>0</value>
-  </data>
-  <data name="tableLayoutPanel3.LayoutSettings" type="System.Windows.Forms.TableLayoutSettings, System.Windows.Forms">
-    <value>&lt;?xml version="1.0" encoding="utf-16"?&gt;&lt;TableLayoutSettings&gt;&lt;Controls&gt;&lt;Control Name="lnkRetrieveTables" Row="0" RowSpan="1" Column="2" ColumnSpan="1" /&gt;&lt;Control Name="btnSelectAll" Row="1" RowSpan="1" Column="2" ColumnSpan="1" /&gt;&lt;Control Name="btnMoveDown" Row="7" RowSpan="1" Column="2" ColumnSpan="1" /&gt;&lt;Control Name="btnUnselect" Row="2" RowSpan="1" Column="2" ColumnSpan="1" /&gt;&lt;Control Name="btnMoveUp" Row="6" RowSpan="1" Column="2" ColumnSpan="1" /&gt;&lt;Control Name="btnAdd" Row="3" RowSpan="1" Column="2" ColumnSpan="1" /&gt;&lt;Control Name="btnRemove" Row="5" RowSpan="1" Column="2" ColumnSpan="1" /&gt;&lt;Control Name="btnGraphMapping" Row="4" RowSpan="1" Column="2" ColumnSpan="1" /&gt;&lt;Control Name="txtTableFilter" Row="0" RowSpan="1" Column="1" ColumnSpan="1" /&gt;&lt;Control Name="lblTableFilter" Row="0" RowSpan="1" Column="0" ColumnSpan="1" /&gt;&lt;Control Name="lstTables" Row="1" RowSpan="7" Column="0" ColumnSpan="2" /&gt;&lt;/Controls&gt;&lt;Columns Styles="Percent,100,AutoSize,100,AutoSize,0" /&gt;&lt;Rows Styles="AutoSize,0,AutoSize,0,AutoSize,0,AutoSize,0,AutoSize,0,AutoSize,0,AutoSize,0,Percent,100" /&gt;&lt;/TableLayoutSettings&gt;</value>
-  </data>
   <data name="lnkRetrieveTables.AutoSize" type="System.Boolean, mscorlib">
     <value>True</value>
   </data>
@@ -901,18 +823,6 @@
   <data name="lnkRetrieveTables.Text" xml:space="preserve">
     <value>Refresh Tables from DB</value>
   </data>
-  <data name="&gt;&gt;lnkRetrieveTables.Name" xml:space="preserve">
-    <value>lnkRetrieveTables</value>
-  </data>
-  <data name="&gt;&gt;lnkRetrieveTables.Type" xml:space="preserve">
-    <value>System.Windows.Forms.LinkLabel, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;lnkRetrieveTables.Parent" xml:space="preserve">
-    <value>tableLayoutPanel3</value>
-  </data>
-  <data name="&gt;&gt;lnkRetrieveTables.ZOrder" xml:space="preserve">
-    <value>0</value>
-  </data>
   <data name="btnSelectAll.Location" type="System.Drawing.Point, System.Drawing">
     <value>842, 43</value>
   </data>
@@ -927,18 +837,6 @@
   </data>
   <data name="btnSelectAll.Text" xml:space="preserve">
     <value>Check All</value>
-  </data>
-  <data name="&gt;&gt;btnSelectAll.Name" xml:space="preserve">
-    <value>btnSelectAll</value>
-  </data>
-  <data name="&gt;&gt;btnSelectAll.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Button, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;btnSelectAll.Parent" xml:space="preserve">
-    <value>tableLayoutPanel3</value>
-  </data>
-  <data name="&gt;&gt;btnSelectAll.ZOrder" xml:space="preserve">
-    <value>1</value>
   </data>
   <data name="btnMoveDown.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>
@@ -958,18 +856,6 @@
   <data name="btnMoveDown.Text" xml:space="preserve">
     <value>Down</value>
   </data>
-  <data name="&gt;&gt;btnMoveDown.Name" xml:space="preserve">
-    <value>btnMoveDown</value>
-  </data>
-  <data name="&gt;&gt;btnMoveDown.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Button, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;btnMoveDown.Parent" xml:space="preserve">
-    <value>tableLayoutPanel3</value>
-  </data>
-  <data name="&gt;&gt;btnMoveDown.ZOrder" xml:space="preserve">
-    <value>2</value>
-  </data>
   <data name="btnUnselect.Location" type="System.Drawing.Point, System.Drawing">
     <value>842, 115</value>
   </data>
@@ -984,18 +870,6 @@
   </data>
   <data name="btnUnselect.Text" xml:space="preserve">
     <value>Uncheck All</value>
-  </data>
-  <data name="&gt;&gt;btnUnselect.Name" xml:space="preserve">
-    <value>btnUnselect</value>
-  </data>
-  <data name="&gt;&gt;btnUnselect.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Button, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;btnUnselect.Parent" xml:space="preserve">
-    <value>tableLayoutPanel3</value>
-  </data>
-  <data name="&gt;&gt;btnUnselect.ZOrder" xml:space="preserve">
-    <value>3</value>
   </data>
   <data name="btnMoveUp.Location" type="System.Drawing.Point, System.Drawing">
     <value>840, 399</value>
@@ -1012,18 +886,6 @@
   <data name="btnMoveUp.Text" xml:space="preserve">
     <value>Up</value>
   </data>
-  <data name="&gt;&gt;btnMoveUp.Name" xml:space="preserve">
-    <value>btnMoveUp</value>
-  </data>
-  <data name="&gt;&gt;btnMoveUp.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Button, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;btnMoveUp.Parent" xml:space="preserve">
-    <value>tableLayoutPanel3</value>
-  </data>
-  <data name="&gt;&gt;btnMoveUp.ZOrder" xml:space="preserve">
-    <value>4</value>
-  </data>
   <data name="btnAdd.Location" type="System.Drawing.Point, System.Drawing">
     <value>842, 187</value>
   </data>
@@ -1038,18 +900,6 @@
   </data>
   <data name="btnAdd.Text" xml:space="preserve">
     <value>Add...</value>
-  </data>
-  <data name="&gt;&gt;btnAdd.Name" xml:space="preserve">
-    <value>btnAdd</value>
-  </data>
-  <data name="&gt;&gt;btnAdd.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Button, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;btnAdd.Parent" xml:space="preserve">
-    <value>tableLayoutPanel3</value>
-  </data>
-  <data name="&gt;&gt;btnAdd.ZOrder" xml:space="preserve">
-    <value>5</value>
   </data>
   <data name="btnRemove.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>
@@ -1069,18 +919,6 @@
   <data name="btnRemove.Text" xml:space="preserve">
     <value>Remove</value>
   </data>
-  <data name="&gt;&gt;btnRemove.Name" xml:space="preserve">
-    <value>btnRemove</value>
-  </data>
-  <data name="&gt;&gt;btnRemove.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Button, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;btnRemove.Parent" xml:space="preserve">
-    <value>tableLayoutPanel3</value>
-  </data>
-  <data name="&gt;&gt;btnRemove.ZOrder" xml:space="preserve">
-    <value>6</value>
-  </data>
   <data name="btnGraphMapping.Location" type="System.Drawing.Point, System.Drawing">
     <value>842, 259</value>
   </data>
@@ -1096,18 +934,6 @@
   <data name="btnGraphMapping.Text" xml:space="preserve">
     <value>Edit...</value>
   </data>
-  <data name="&gt;&gt;btnGraphMapping.Name" xml:space="preserve">
-    <value>btnGraphMapping</value>
-  </data>
-  <data name="&gt;&gt;btnGraphMapping.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Button, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;btnGraphMapping.Parent" xml:space="preserve">
-    <value>tableLayoutPanel3</value>
-  </data>
-  <data name="&gt;&gt;btnGraphMapping.ZOrder" xml:space="preserve">
-    <value>7</value>
-  </data>
   <data name="txtTableFilter.Anchor" type="System.Windows.Forms.AnchorStyles, System.Windows.Forms">
     <value>Top, Bottom, Right</value>
   </data>
@@ -1119,18 +945,6 @@
   </data>
   <data name="txtTableFilter.TabIndex" type="System.Int32, mscorlib">
     <value>19</value>
-  </data>
-  <data name="&gt;&gt;txtTableFilter.Name" xml:space="preserve">
-    <value>txtTableFilter</value>
-  </data>
-  <data name="&gt;&gt;txtTableFilter.Type" xml:space="preserve">
-    <value>System.Windows.Forms.TextBox, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;txtTableFilter.Parent" xml:space="preserve">
-    <value>tableLayoutPanel3</value>
-  </data>
-  <data name="&gt;&gt;txtTableFilter.ZOrder" xml:space="preserve">
-    <value>8</value>
   </data>
   <data name="lblTableFilter.Anchor" type="System.Windows.Forms.AnchorStyles, System.Windows.Forms">
     <value>Top, Bottom, Right</value>
@@ -1153,18 +967,6 @@
   <data name="lblTableFilter.TextAlign" type="System.Drawing.ContentAlignment, System.Drawing">
     <value>MiddleCenter</value>
   </data>
-  <data name="&gt;&gt;lblTableFilter.Name" xml:space="preserve">
-    <value>lblTableFilter</value>
-  </data>
-  <data name="&gt;&gt;lblTableFilter.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Label, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;lblTableFilter.Parent" xml:space="preserve">
-    <value>tableLayoutPanel3</value>
-  </data>
-  <data name="&gt;&gt;lblTableFilter.ZOrder" xml:space="preserve">
-    <value>9</value>
-  </data>
   <data name="lstTables.Anchor" type="System.Windows.Forms.AnchorStyles, System.Windows.Forms">
     <value>Top, Bottom, Left, Right</value>
   </data>
@@ -1179,18 +981,6 @@
   </data>
   <data name="lstTables.TabIndex" type="System.Int32, mscorlib">
     <value>11</value>
-  </data>
-  <data name="&gt;&gt;lstTables.Name" xml:space="preserve">
-    <value>lstTables</value>
-  </data>
-  <data name="&gt;&gt;lstTables.Type" xml:space="preserve">
-    <value>System.Windows.Forms.ListView, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;lstTables.Parent" xml:space="preserve">
-    <value>tableLayoutPanel3</value>
-  </data>
-  <data name="&gt;&gt;lstTables.ZOrder" xml:space="preserve">
-    <value>10</value>
   </data>
   <data name="columnTableSource.Text" xml:space="preserve">
     <value>Source table</value>
@@ -1273,18 +1063,6 @@
   <data name="grp.Text" xml:space="preserve">
     <value>IgnoreFields</value>
   </data>
-  <data name="&gt;&gt;grp.Name" xml:space="preserve">
-    <value>grp</value>
-  </data>
-  <data name="&gt;&gt;grp.Type" xml:space="preserve">
-    <value>System.Windows.Forms.GroupBox, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;grp.Parent" xml:space="preserve">
-    <value>tabExceptions</value>
-  </data>
-  <data name="&gt;&gt;grp.ZOrder" xml:space="preserve">
-    <value>0</value>
-  </data>
   <data name="btnRemoveField.Location" type="System.Drawing.Point, System.Drawing">
     <value>40, 148</value>
   </data>
@@ -1299,18 +1077,6 @@
   </data>
   <data name="btnRemoveField.Text" xml:space="preserve">
     <value>Remove</value>
-  </data>
-  <data name="&gt;&gt;btnRemoveField.Name" xml:space="preserve">
-    <value>btnRemoveField</value>
-  </data>
-  <data name="&gt;&gt;btnRemoveField.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Button, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;btnRemoveField.Parent" xml:space="preserve">
-    <value>grp</value>
-  </data>
-  <data name="&gt;&gt;btnRemoveField.ZOrder" xml:space="preserve">
-    <value>0</value>
   </data>
   <data name="btnAddField.Location" type="System.Drawing.Point, System.Drawing">
     <value>38, 92</value>
@@ -1327,18 +1093,6 @@
   <data name="btnAddField.Text" xml:space="preserve">
     <value>Add</value>
   </data>
-  <data name="&gt;&gt;btnAddField.Name" xml:space="preserve">
-    <value>btnAddField</value>
-  </data>
-  <data name="&gt;&gt;btnAddField.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Button, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;btnAddField.Parent" xml:space="preserve">
-    <value>grp</value>
-  </data>
-  <data name="&gt;&gt;btnAddField.ZOrder" xml:space="preserve">
-    <value>1</value>
-  </data>
   <data name="txtEditField.Location" type="System.Drawing.Point, System.Drawing">
     <value>38, 42</value>
   </data>
@@ -1350,18 +1104,6 @@
   </data>
   <data name="txtEditField.TabIndex" type="System.Int32, mscorlib">
     <value>4</value>
-  </data>
-  <data name="&gt;&gt;txtEditField.Name" xml:space="preserve">
-    <value>txtEditField</value>
-  </data>
-  <data name="&gt;&gt;txtEditField.Type" xml:space="preserve">
-    <value>System.Windows.Forms.TextBox, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;txtEditField.Parent" xml:space="preserve">
-    <value>grp</value>
-  </data>
-  <data name="&gt;&gt;txtEditField.ZOrder" xml:space="preserve">
-    <value>2</value>
   </data>
   <data name="lstExFields.Anchor" type="System.Windows.Forms.AnchorStyles, System.Windows.Forms">
     <value>Top, Bottom, Left, Right</value>
@@ -1381,18 +1123,6 @@
   <data name="lstExFields.TabIndex" type="System.Int32, mscorlib">
     <value>0</value>
   </data>
-  <data name="&gt;&gt;lstExFields.Name" xml:space="preserve">
-    <value>lstExFields</value>
-  </data>
-  <data name="&gt;&gt;lstExFields.Type" xml:space="preserve">
-    <value>System.Windows.Forms.ListBox, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;lstExFields.Parent" xml:space="preserve">
-    <value>grp</value>
-  </data>
-  <data name="&gt;&gt;lstExFields.ZOrder" xml:space="preserve">
-    <value>3</value>
-  </data>
   <data name="btnLimparErros.Anchor" type="System.Windows.Forms.AnchorStyles, System.Windows.Forms">
     <value>Bottom, Right</value>
   </data>
@@ -1410,18 +1140,6 @@
   </data>
   <data name="btnLimparErros.Text" xml:space="preserve">
     <value>Clear Errors</value>
-  </data>
-  <data name="&gt;&gt;btnLimparErros.Name" xml:space="preserve">
-    <value>btnLimparErros</value>
-  </data>
-  <data name="&gt;&gt;btnLimparErros.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Button, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;btnLimparErros.Parent" xml:space="preserve">
-    <value>tabErrors</value>
-  </data>
-  <data name="&gt;&gt;btnLimparErros.ZOrder" xml:space="preserve">
-    <value>0</value>
   </data>
   <data name="lstErros.Anchor" type="System.Windows.Forms.AnchorStyles, System.Windows.Forms">
     <value>Top, Bottom, Left, Right</value>
@@ -1447,18 +1165,6 @@
   <data name="lstErros.TabIndex" type="System.Int32, mscorlib">
     <value>0</value>
   </data>
-  <data name="&gt;&gt;lstErros.Name" xml:space="preserve">
-    <value>lstErros</value>
-  </data>
-  <data name="&gt;&gt;lstErros.Type" xml:space="preserve">
-    <value>System.Windows.Forms.ListBox, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;lstErros.Parent" xml:space="preserve">
-    <value>tabErrors</value>
-  </data>
-  <data name="&gt;&gt;lstErros.ZOrder" xml:space="preserve">
-    <value>1</value>
-  </data>
   <data name="label5.AutoSize" type="System.Boolean, mscorlib">
     <value>True</value>
   </data>
@@ -1477,18 +1183,6 @@
   <data name="label5.Text" xml:space="preserve">
     <value>PostUpdate</value>
   </data>
-  <data name="&gt;&gt;label5.Name" xml:space="preserve">
-    <value>label5</value>
-  </data>
-  <data name="&gt;&gt;label5.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Label, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;label5.Parent" xml:space="preserve">
-    <value>tabOthers</value>
-  </data>
-  <data name="&gt;&gt;label5.ZOrder" xml:space="preserve">
-    <value>0</value>
-  </data>
   <data name="label6.AutoSize" type="System.Boolean, mscorlib">
     <value>True</value>
   </data>
@@ -1506,18 +1200,6 @@
   </data>
   <data name="label6.Text" xml:space="preserve">
     <value>RetrieveDataCond</value>
-  </data>
-  <data name="&gt;&gt;label6.Name" xml:space="preserve">
-    <value>label6</value>
-  </data>
-  <data name="&gt;&gt;label6.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Label, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;label6.Parent" xml:space="preserve">
-    <value>tabOthers</value>
-  </data>
-  <data name="&gt;&gt;label6.ZOrder" xml:space="preserve">
-    <value>1</value>
   </data>
   <metadata name="toolTips.TrayLocation" type="System.Drawing.Point, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
     <value>17, 17</value>
@@ -1543,18 +1225,6 @@
   <data name="txtPostUpdate.ToolTip" xml:space="preserve">
     <value>TTPostUpdate</value>
   </data>
-  <data name="&gt;&gt;txtPostUpdate.Name" xml:space="preserve">
-    <value>txtPostUpdate</value>
-  </data>
-  <data name="&gt;&gt;txtPostUpdate.Type" xml:space="preserve">
-    <value>System.Windows.Forms.TextBox, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;txtPostUpdate.Parent" xml:space="preserve">
-    <value>tabOthers</value>
-  </data>
-  <data name="&gt;&gt;txtPostUpdate.ZOrder" xml:space="preserve">
-    <value>2</value>
-  </data>
   <data name="txtIgnoreCondition.Anchor" type="System.Windows.Forms.AnchorStyles, System.Windows.Forms">
     <value>Top, Left, Right</value>
   </data>
@@ -1576,18 +1246,6 @@
   <data name="txtIgnoreCondition.ToolTip" xml:space="preserve">
     <value>TTRetrieveCond</value>
   </data>
-  <data name="&gt;&gt;txtIgnoreCondition.Name" xml:space="preserve">
-    <value>txtIgnoreCondition</value>
-  </data>
-  <data name="&gt;&gt;txtIgnoreCondition.Type" xml:space="preserve">
-    <value>System.Windows.Forms.TextBox, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;txtIgnoreCondition.Parent" xml:space="preserve">
-    <value>tabOthers</value>
-  </data>
-  <data name="&gt;&gt;txtIgnoreCondition.ZOrder" xml:space="preserve">
-    <value>3</value>
-  </data>
   <data name="btnOk.Anchor" type="System.Windows.Forms.AnchorStyles, System.Windows.Forms">
     <value>Bottom, Right</value>
   </data>
@@ -1605,18 +1263,6 @@
   </data>
   <data name="btnOk.Text" xml:space="preserve">
     <value>&amp;OK</value>
-  </data>
-  <data name="&gt;&gt;btnOk.Name" xml:space="preserve">
-    <value>btnOk</value>
-  </data>
-  <data name="&gt;&gt;btnOk.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Button, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;btnOk.Parent" xml:space="preserve">
-    <value>tableLayoutPanel2</value>
-  </data>
-  <data name="&gt;&gt;btnOk.ZOrder" xml:space="preserve">
-    <value>0</value>
   </data>
   <data name="btnCancelar.Anchor" type="System.Windows.Forms.AnchorStyles, System.Windows.Forms">
     <value>Bottom, Right</value>
@@ -1636,18 +1282,6 @@
   <data name="btnCancelar.Text" xml:space="preserve">
     <value>Cancel</value>
   </data>
-  <data name="&gt;&gt;btnCancelar.Name" xml:space="preserve">
-    <value>btnCancelar</value>
-  </data>
-  <data name="&gt;&gt;btnCancelar.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Button, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;btnCancelar.Parent" xml:space="preserve">
-    <value>tableLayoutPanel2</value>
-  </data>
-  <data name="&gt;&gt;btnCancelar.ZOrder" xml:space="preserve">
-    <value>2</value>
-  </data>
   <data name="txtJobName.Location" type="System.Drawing.Point, System.Drawing">
     <value>148, 19</value>
   </data>
@@ -1659,18 +1293,6 @@
   </data>
   <data name="txtJobName.TabIndex" type="System.Int32, mscorlib">
     <value>4</value>
-  </data>
-  <data name="&gt;&gt;txtJobName.Name" xml:space="preserve">
-    <value>txtJobName</value>
-  </data>
-  <data name="&gt;&gt;txtJobName.Type" xml:space="preserve">
-    <value>System.Windows.Forms.TextBox, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;txtJobName.Parent" xml:space="preserve">
-    <value>tableLayoutPanel2</value>
-  </data>
-  <data name="&gt;&gt;txtJobName.ZOrder" xml:space="preserve">
-    <value>3</value>
   </data>
   <data name="lblJobName.AutoSize" type="System.Boolean, mscorlib">
     <value>True</value>
@@ -1693,18 +1315,6 @@
   <data name="lblJobName.TextAlign" type="System.Drawing.ContentAlignment, System.Drawing">
     <value>MiddleRight</value>
   </data>
-  <data name="&gt;&gt;lblJobName.Name" xml:space="preserve">
-    <value>lblJobName</value>
-  </data>
-  <data name="&gt;&gt;lblJobName.Type" xml:space="preserve">
-    <value>System.Windows.Forms.Label, System.Windows.Forms, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
-  </data>
-  <data name="&gt;&gt;lblJobName.Parent" xml:space="preserve">
-    <value>tableLayoutPanel2</value>
-  </data>
-  <data name="&gt;&gt;lblJobName.ZOrder" xml:space="preserve">
-    <value>1</value>
-  </data>
   <metadata name="toolTips.TrayLocation" type="System.Drawing.Point, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a">
     <value>17, 17</value>
   </metadata>
@@ -1719,18 +1329,6 @@
   </data>
   <data name="connectionStringSetupDestination.TabIndex" type="System.Int32, mscorlib">
     <value>7</value>
-  </data>
-  <data name="&gt;&gt;connectionStringSetupDestination.Name" xml:space="preserve">
-    <value>connectionStringSetupDestination</value>
-  </data>
-  <data name="&gt;&gt;connectionStringSetupDestination.Type" xml:space="preserve">
-    <value>SimpleDatabaseReplicator.UI.ConnectionStringSetup, SimpleDatabaseReplicator, Culture=neutral, PublicKeyToken=null</value>
-  </data>
-  <data name="&gt;&gt;connectionStringSetupDestination.Parent" xml:space="preserve">
-    <value>grpDestination</value>
-  </data>
-  <data name="&gt;&gt;connectionStringSetupDestination.ZOrder" xml:space="preserve">
-    <value>0</value>
   </data>
   <metadata name="$this.Localizable" type="System.Boolean, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089">
     <value>True</value>

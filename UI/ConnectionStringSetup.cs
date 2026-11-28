@@ -1,4 +1,5 @@
 ﻿using FirebirdSql.Data.FirebirdClient;
+using Microsoft.Data.SqlClient;
 using MySql.Data.MySqlClient;
 using Npgsql;
 using SimpleDatabaseReplicator.DB;
@@ -9,7 +10,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
 using System.Data.Common;
-using System.Data.SqlClient;
 using System.Data.SQLite;
 using System.Drawing;
 using System.Linq;
@@ -26,6 +26,7 @@ namespace SimpleDatabaseReplicator.UI
         bool doNotChangeSavedSelection = false;
 
         public Guid? SelectedConnectionGuid { get; private set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public bool ShowManageButton
         {
             get => btnManage.Visible;
@@ -246,6 +247,7 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public string ConnectionString
         {
             get
@@ -259,6 +261,7 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public DbTypeEnum DbProvider
         {
             get { return cbProvider.SelectedItem as DbTypeEnum; }
