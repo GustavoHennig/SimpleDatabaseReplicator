@@ -18,7 +18,6 @@ using System.Data;
 using System.Collections.Generic;
 using System;
 using SimpleDatabaseReplicator.SQL;
-using System.Windows.Forms;
 using FirebirdSql.Data.FirebirdClient;
 using System.Threading;
 using SimpleDatabaseReplicator.SQL.Databases;

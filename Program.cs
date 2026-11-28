@@ -1,12 +1,12 @@
-﻿/**
+/**
  * Copyright 2006-2018 Gustavo Augusto Hennig
- * 
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  * http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -14,14 +14,11 @@
  * limitations under the License.
  **/
 using System;
-using System.Collections.Generic;
-using System.Text;
-using System.IO;
-using System.Windows.Forms;
-using SimpleDatabaseReplicator.UI;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading;
+using Aprillz.MewUI;
+using Aprillz.MewUI.Controls;
+using SimpleDatabaseReplicator.UI;
 using SimpleDatabaseReplicator.Util;
 
 namespace SimpleDatabaseReplicator
@@ -30,32 +27,18 @@ namespace SimpleDatabaseReplicator
     {
         static void Main(string[] args)
         {
-
-            TimeZoneInfo tzi = TimeZoneInfo.FindSystemTimeZoneById("E. South America Standard Time");
-
-            tzi.GetAdjustmentRules();
+            // Force the time zone rules to load eagerly (kept from the legacy bootstrap).
+            try
+            {
+                TimeZoneInfo tzi = TimeZoneInfo.FindSystemTimeZoneById("E. South America Standard Time");
+                tzi.GetAdjustmentRules();
+            }
+            catch (TimeZoneNotFoundException)
+            {
+                // Non-Windows systems may not have this Windows time zone id; harmless.
+            }
 
             Settings.Load();
-
-            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2); // .NET Core 3.1+
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            // Global exception handling for WinForms
-            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-            Application.ThreadException += (s, exArgs) =>
-            {
-                try { MessageBox.Show(exArgs.Exception.Message, "Unexpected Error", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-                catch { }
-            };
-            AppDomain.CurrentDomain.UnhandledException += (s, exArgs) =>
-            {
-                try
-                {
-                    var ex = exArgs.ExceptionObject as Exception;
-                    MessageBox.Show(ex?.Message ?? exArgs.ExceptionObject.ToString(), "Unexpected Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-                catch { }
-            };
 
             if (args.Length > 0)
             {
@@ -65,26 +48,52 @@ namespace SimpleDatabaseReplicator
                 var job = Settings.Default.ReplicationTasks.FirstOrDefault(w => w.JobName == args[0]);
                 if (job != null)
                 {
-                    SynchronousSynchronizationContext sync = new SynchronousSynchronizationContext();
                     Replicator r = new Replicator(new MessageHandler(
-                        sync,
+                        action => action(),
                         msg => Console.WriteLine(msg), msg => Console.WriteLine(msg)
-                        ));
+                    ));
                     r.Replicate(job, CancellationToken.None);
                     return;
                 }
                 else
                 {
-                    MessageBox.Show("Replication task not found");
-
+                    Console.WriteLine("Replication task not found");
+                    return;
                 }
-                return;
             }
 
-            if (!UnlockSecretsForUi())
-                return;
+            // Cross-platform MewUI host: register the platform and rendering backend for the
+            // current operating system. The application code itself is host-agnostic.
+            if (OperatingSystem.IsWindows())
+            {
+                Win32Platform.Register();
+                Direct2DBackend.Register();
+            }
+            else if (OperatingSystem.IsLinux())
+            {
+                X11Platform.Register();
+                MewVGX11Backend.Register();
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                MacOSPlatform.Register();
+                MewVGMacOSBackend.Register();
+            }
+            else
+            {
+                throw new PlatformNotSupportedException(
+                    "No MewUI platform host is available for this operating system.");
+            }
 
-            Application.Run(new Main());
+            var mainWindow = new Main();
+
+            Application.Run(mainWindow, () =>
+            {
+                if (!UnlockSecretsForUi())
+                {
+                    Application.Shutdown();
+                }
+            });
         }
 
         /// <summary>
@@ -101,10 +110,9 @@ namespace SimpleDatabaseReplicator
                 MasterPasswordBootstrapService.TryAutoUnlock(out _))
                 return true;
 
-            MessageBox.Show(
+            Console.WriteLine(
                 "The settings secrets are protected with a master password, which cannot be entered in command line mode. " +
-                "Open the application once to configure the remembered auto-unlock, or run the task from the UI.",
-                "Master password", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                "Open the application once to configure the remembered auto-unlock, or run the task from the UI.");
             return false;
         }
 
@@ -114,7 +122,7 @@ namespace SimpleDatabaseReplicator
 
             if (!state.IsConfigured || state.RequiresPasswordOnStartup)
             {
-                using var window = new MasterPasswordWindow(isFirstRun: !state.IsConfigured);
+                var window = new MasterPasswordWindow(isFirstRun: !state.IsConfigured);
                 window.ShowDialog();
                 return window.IsUnlocked;
             }
@@ -122,24 +130,13 @@ namespace SimpleDatabaseReplicator
             if (MasterPasswordBootstrapService.TryAutoUnlock(out var error))
                 return true;
 
-            MessageBox.Show(
+            MessageBox.Notify(
                 "Failed to recover the saved auto-unlock key. The encrypted secrets cannot be opened." +
                 Environment.NewLine + Environment.NewLine +
                 "Details: " + (string.IsNullOrWhiteSpace(error) ? "unknown error" : error),
-                "Security failure", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                PromptIconKind.Error,
+                "Security failure");
             return false;
-        }
-
-
-
-
-        class SynchronousSynchronizationContext : SynchronizationContext
-        {
-            public override void Post(SendOrPostCallback d, object state)
-            {
-                this.Send(d, state);
-            }
         }
     }
 }
-
