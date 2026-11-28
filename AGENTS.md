@@ -12,7 +12,7 @@ Do not add new comments, documentation, or identifiers in Portuguese or any othe
 
 ## Project
 
-C# WinForms application (`SimpleDatabaseReplicator.sln` / `SimpleDatabaseReplicator.csproj`) for replicating data between databases (SQL Server, PostgreSQL, SQLite, Oracle).
+C# application (`SimpleDatabaseReplicator.sln` / `SimpleDatabaseReplicator.csproj`) for replicating data between databases (SQL Server, PostgreSQL, SQLite, Oracle). The UI is built with [MewUI](https://github.com/aprillz/MewUI) (cross-platform, code-first C# markup) — do not reintroduce Windows Forms or Windows-specific UI dependencies.
 
 ## Database Safety
 

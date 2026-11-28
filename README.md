@@ -64,6 +64,10 @@ Originally, this program had a simple schema migration function, but it was remo
 
 Since this code is old, created in 2006 using .NET Framework 2.0 (now migrated to ~~.NET 4.5~~ .NET 8), some parts of the code could be simpler with some refactoring.
 
+## UI framework
+
+The UI is built with [MewUI](https://github.com/aprillz/MewUI) — a cross-platform, code-first .NET GUI framework (Windows, Linux/X11, macOS). The application no longer depends on Windows Forms or the `net11.0-windows` target: the project targets plain `net11.0` and registers the platform host + rendering backend at startup (Win32 + Direct2D on Windows, X11 + MewVG on Linux, AppKit + MewVG on macOS). See `docs/mewui-migration-study.md` for the migration rationale and control mapping.
+
 Please, feel free to contribute with Pull Requests ;)
 
 ## New: Schema Compare & DDL Exporter (Work in Progress)

@@ -1,12 +1,12 @@
-﻿/**
+/**
  * Copyright 2006-2018 Gustavo Augusto Hennig
- * 
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  * http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -15,100 +15,276 @@
  **/
 using System;
 using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
-using System.Drawing;
-using System.Text;
-using System.Windows.Forms;
-using SimpleDatabaseReplicator.SQL;
+using System.Linq;
 using System.Reflection;
-using SimpleDatabaseReplicator.DB;
 using System.Threading;
-using SimpleDatabaseReplicator.UI.Base;
-using SimpleDatabaseReplicator.Properties;
-using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using Aprillz.MewUI;
+using Aprillz.MewUI.Controls;
+using SimpleDatabaseReplicator.DB;
 using SimpleDatabaseReplicator.Util;
-using System.Diagnostics;
 
 namespace SimpleDatabaseReplicator.UI
 {
-
-
-    public partial class Main : BaseForm
+    /// <summary>
+    /// Main window: replication job list, colored operation log and the command toolbar.
+    /// </summary>
+    public class Main : Window
     {
-
-        SynchronizationContext windowsFormsContext;
         private CancellationTokenSource cancellationTokenSource;
 
-        [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        private static extern int SendMessage(IntPtr hWnd, int wMsg, IntPtr wParam, IntPtr lParam);
+        private readonly LogView richTextBoxLog = new();
+        private GridView lvwJobs;
+        private readonly List<JobRow> jobRows = new();
 
-        private const int WM_VSCROLL = 277;
-        private const int SB_PAGEBOTTOM = 7;
+        private SplitPanel splitContainer1;
 
+        /// <summary>Row view for the job list.</summary>
+        private sealed class JobRow
+        {
+            public ReplicationTaskInfo Job;
+            public string StatusText = "";
+            public string ProgressText = "0";
 
-        private int Mx, My;
+            /// <summary>Checkbox state, a UI-only concern like the legacy ListView check.</summary>
+            public bool IsChecked;
+        }
+
         public Main()
         {
-            windowsFormsContext = SynchronizationContext.Current;
-            InitializeComponent();
+            lvwJobs = BuildJobsGrid();
 
-            LoadData();
+            var version = Assembly.GetExecutingAssembly().GetName().Version.ToString();
 
-            timer1.Enabled = true;
+            this.Title($"{SimpleDatabaseReplicatorTitle} {version}")
+                .Resizable(900, 640, 640, 460)
+                .StartCenterScreen()
+                .Content(
+                    new DockPanel()
+                        .LastChildFill()
+                        .Children(
+                            BuildToolbar().DockTop(),
 
+                            splitContainer1 = new SplitPanel()
+                                .First(BuildJobsPanel())
+                                .Second(richTextBoxLog.StretchHorizontal())));
+
+            this.OnLoaded(() =>
+            {
+                LoadData();
+
+                double distance = Settings.Default.SplitterDistance;
+                if (distance > 0)
+                {
+                    splitContainer1.FirstLength = GridLength.Pixels(distance);
+                }
+            });
+
+            this.OnClosing(e =>
+            {
+                if (cancellationTokenSource != null)
+                {
+                    cancellationTokenSource.Cancel();
+                }
+                SavePersistedLayout();
+                Settings.Save();
+            });
+
+            StartRefreshTimer();
         }
 
-        private void Main_Load(object sender, EventArgs e)
+        private static string SimpleDatabaseReplicatorTitle => "Simple Database Replicator";
+
+        private void SavePersistedLayout()
         {
-            Text = $"{Text} {Assembly.GetExecutingAssembly().GetName().Version.ToString()}";
+            if (splitContainer1?.FirstLength.GridUnitType == GridUnitType.Pixel)
+            {
+                Settings.Default.SplitterDistance = (int)splitContainer1.FirstLength.Value;
+            }
+
+            var widths = Settings.Default.ReplicationTasksColumnWidths;
+            widths.Clear();
+            for (int i = 0; i < lvwJobsColumns.Count; i++)
+            {
+                var length = lvwJobsColumns[i].Width;
+                if (length.GridUnitType == GridUnitType.Pixel)
+                {
+                    widths[i] = (int)length.Value;
+                }
+            }
         }
 
-        private void btnReplica_Click(object sender, EventArgs e)
+        private List<GridViewColumn<JobRow>> lvwJobsColumns;
+
+        private GridView BuildJobsGrid()
         {
-            Replicate(SelectetJob);
+            lvwJobsColumns = new List<GridViewColumn<JobRow>>
+            {
+                new GridViewColumn<JobRow>()
+                    .Header("")
+                    .Width(34)
+                    .Template(
+                        (ctx) => new CheckBox(),
+                        (CheckBox cb, JobRow row, int idx, TemplateContext tctx) =>
+                        {
+                            // Checked state lives only on the row view (UI concern), like the
+                            // legacy ListView checkbox column.
+                            cb.IsChecked(row.IsChecked);
+                            Action<bool?> handler = v => row.IsChecked = v == true;
+                            cb.Tag = handler;
+                            cb.OnCheckStateChanged(handler);
+                        },
+                        (CheckBox cb, JobRow row, int idx, TemplateContext tctx) =>
+                        {
+                            if (cb.Tag is Action<bool?> handler)
+                            {
+                                cb.CheckedChanged -= handler;
+                                cb.Tag = null;
+                            }
+                        }),
+                new GridViewColumn<JobRow>()
+                    .Header("Name")
+                    .StarWidth(2)
+                    .Text(r => r.Job.JobName),
+                new GridViewColumn<JobRow>()
+                    .Header("Status")
+                    .StarWidth(1)
+                    .Text(r => r.StatusText),
+                new GridViewColumn<JobRow>()
+                    .Header("Progress")
+                    .Width(90)
+                    .Text(r => r.ProgressText)
+            };
+
+            var grid = new GridView()
+                .Columns(lvwJobsColumns.ToArray())
+                .OnSelectionChanged(_ => { });
+            grid.ItemDoubleClicked += _ => EditSelectedItem();
+
+            // Context menu with the same actions as the legacy ContextMenuStrip.
+            var cmdAdd = new Command("main.add", "_Add");
+            var cmdEdit = new Command("main.edit", "_Edit");
+            var cmdDuplicate = new Command("main.duplicate", "_Duplicate");
+            var cmdDelete = new Command("main.delete", "_Delete");
+
+            var rowMenu = new ContextMenu()
+                .Item(cmdAdd)
+                .Item(cmdEdit)
+                .Separator()
+                .Item(cmdDuplicate)
+                .Item(cmdDelete);
+
+            grid.PrepareContainer<JobRow>((container, row, index, context) => container.ContextMenu = rowMenu);
+
+            grid.Commands.Register(cmdAdd, () => AddJob());
+            grid.Commands.Register(cmdEdit, (JobRow row) => EditSelectedItem());
+            grid.Commands.Register(cmdDuplicate, (JobRow row) => mniDuplicate_Click(row));
+            grid.Commands.Register(cmdDelete, (JobRow row) => DeleteJob(row));
+
+            return grid;
         }
-        /*
-        void r_erros(string msg)
+
+        private UIElement BuildJobsPanel()
         {
-            lstErros.Items.Add(msg);
+            return lvwJobs.StretchHorizontal();
         }
 
-        void r_statuspgb(int pos, int max)
+        private UIElement BuildToolbar()
         {
+            var optionsMenu = new Menu()
+                .Item("Settings", OptionsCommand())
+                .Separator()
+                .Item("Export settings...", ExportCommand())
+                .Item("Import settings...", ImportCommand())
+                .Separator()
+                .Item("Web site", WebsiteCommand())
+                .Item("About", AboutCommand());
 
-            pbar.Maximum = max;
-            pbar.Value = pos;
-            Application.DoEvents();
-            statusBar.Refresh();
-
+            return new StackPanel()
+                .Horizontal()
+                .Spacing(6)
+                .Padding(6)
+                .Children(
+                    new Button().Content("_New")
+                        .ToolTip("New replication task")
+                        .OnClick(tbtnNewJob_Click),
+                    new Button().Content("_Edit")
+                        .ToolTip("Edit selected task")
+                        .OnClick(btnEdit_Click),
+                    new Separator(),
+                    new Button().Content("_Run Checked")
+                        .ToolTip("Run all checked replication tasks")
+                        .OnClick(btnReplicateAll_Click),
+                    new Button().Content("_Abort")
+                        .ToolTip("Abort the running replication")
+                        .OnClick(btnAbort_Click),
+                    new Separator(),
+                    new Button().Content("_Preview Diff Changes")
+                        .ToolTip("Preview the differences for the selected task")
+                        .OnClick(btnPreview_Click),
+                    new Button().Content("_Schema Compare")
+                        .OnClick(btnSchemaCompare_Click),
+                    new Button().Content("_DDL Exporter")
+                        .OnClick(btnDdlExporter_Click),
+                    new Button().Content("_Manage connections...")
+                        .OnClick(btnManageConnections_Click),
+                    new Button().Content("_pglogical")
+                        .ToolTip("Gerenciar replicação bidirecional PostgreSQL com pglogical")
+                        .OnClick(btnPgLogical_Click),
+                    new DropDownButton()
+                        .Content("_Options")
+                        .DropDownMenu(optionsMenu));
         }
 
-        void r_status(string msg)
+        private Command OptionsCommand()
         {
-            Status = msg;
-            Application.DoEvents();
-            statusBar.Refresh();
+            var cmd = new Command("main.options", "Settings");
+            this.Commands.Register(cmd, optionsToolStripMenuItem_Click);
+            return cmd;
         }
-        */
 
-
-
-
-
-        private void btnExit_Click(object sender, EventArgs e)
+        private Command ExportCommand()
         {
-            this.Close();
-            Application.Exit();
+            var cmd = new Command("main.exportSettings", "Export settings...");
+            this.Commands.Register(cmd, exportSettingsToolStripMenuItem_Click);
+            return cmd;
         }
 
+        private Command ImportCommand()
+        {
+            var cmd = new Command("main.importSettings", "Import settings...");
+            this.Commands.Register(cmd, importSettingsToolStripMenuItem_Click);
+            return cmd;
+        }
+
+        private Command WebsiteCommand()
+        {
+            var cmd = new Command("main.website", "Web site");
+            this.Commands.Register(cmd, homepageToolStripMenuItem1_Click);
+            return cmd;
+        }
+
+        private Command AboutCommand()
+        {
+            var cmd = new Command("main.about", "About");
+            this.Commands.Register(cmd, aboutToolStripMenuItem1_Click);
+            return cmd;
+        }
+
+        private DispatcherTimer refreshTimer;
+
+        private void StartRefreshTimer()
+        {
+            refreshTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(1000));
+            refreshTimer.Tick += () => RefreshControls();
+            refreshTimer.Start();
+        }
 
         private void AddJob()
         {
-
             ReplicationTaskInfo rti = new ReplicationTaskInfo("");
             ReplicationTaskEdit ej = new ReplicationTaskEdit(rti);
-            ej.ShowDialog();
+            ej.ShowDialog(Dialogs.ActiveWindow());
 
             if (rti != null)
             {
@@ -116,331 +292,240 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-
         private void Replicate(ReplicationTaskInfo job)
         {
             cancellationTokenSource = new CancellationTokenSource();
             CancellationToken cancellationToken = cancellationTokenSource.Token;
 
-            btnAbort.Enabled = true;
             Thread thread = new Thread(() =>
             {
                 Replicator rt = new Replicator(new MessageHandler(
-                    windowsFormsContext, LogStatus, LogError
-                    ));
+                    MarshalToUi, LogStatus, LogError
+                ));
                 rt.Replicate(job, cancellationToken);
-                windowsFormsContext.Post((object state) =>
-                {
-                    btnAbort.Enabled = false;
-                }, null);
-
+                MarshalToUi(() => { });
             });
             thread.Name = "Replicator";
             thread.Start();
         }
 
+        private static void MarshalToUi(Action action)
+        {
+            if (Application.IsRunning)
+            {
+                Application.Current.Dispatcher?.BeginInvoke(action);
+            }
+            else
+            {
+                action();
+            }
+        }
+
         private void LogError(string message)
         {
-            AppendToRtb(message + "\n", Color.Red);
+            MarshalToUi(() => richTextBoxLog.AppendError(message + "\n"));
         }
 
         private void LogStatus(string text)
         {
-            AppendToRtb(text, Color.Blue);
+            MarshalToUi(() => richTextBoxLog.AppendStatus(text));
         }
 
-
-        [DebuggerStepThrough]
         public void RefreshControls()
         {
-            //foreach (ReplicatingThread rt in Preferences.ReplicatingThreads)
+            bool changed = false;
             foreach (ReplicationTaskInfo job in Settings.Default.ReplicationTasks)
             {
-                ListViewItem item;
-                if (lvwJobs.Items.ContainsKey(job.Uid))
+                var row = jobRows.FirstOrDefault(r => ReferenceEquals(r.Job, job))
+                    ?? jobRows.FirstOrDefault(r => r.Job.Uid == job.Uid);
+                if (row == null)
                 {
-                    item = lvwJobs.Items[job.Uid];
+                    row = new JobRow { Job = job };
+                    jobRows.Add(row);
+                    changed = true;
                 }
-                else
-                {
-                    item = lvwJobs.Items.Add(job.Uid, job.JobName, 0);
-                    item.SubItems.Add(job.Status);
-                    item.SubItems.Add(job.PbValue.ToString());
-                    /*
-                    ListViewBoundPanel xPanel = new ListViewBoundPanel();
-                    ProgressBar xProgress = new ProgressBar();
 
-                    xProgress.Dock = DockStyle.Fill;
-                    xProgress.Maximum = Convert.ToInt32( rt.PbMax+20);
-                    xProgress.Value = Convert.ToInt32( rt.PbValue+10);
-                    lvwLog.Controls.Add(xPanel);
-                    xPanel.Controls.Add(xProgress);
-                    xPanel.OwnerListItem = item;
-                    xPanel.CollumnNumber = 1;
-                    */
-                }
-                if (item.SubItems[1].Text != job.Status)
+                var status = job.Status ?? "";
+                var progress = job.IsRunning
+                    ? Convert.ToDouble(job.PbValue * 100 / (job.PbMax + 0.1)).ToString("0.00")
+                    : " -- ";
+
+                if (row.StatusText != status || row.ProgressText != progress)
                 {
-                    item.SubItems[1].Text = job.Status;
-                }
-                if (job.IsRunning)
-                {
-                    item.SubItems[2].Text = Convert.ToDouble(job.PbValue * 100 / (job.PbMax + 0.1)).ToString("0.00");
-                }
-                else if (item.SubItems[2].Text != " -- ")
-                {
-                    item.SubItems[2].Text = " -- ";
+                    row.StatusText = status;
+                    row.ProgressText = progress;
+                    changed = true;
                 }
             }
 
-            /*
-            for (int i = lvwLog.Items.Count - 1; i >= 0; i--)
+            // Remove rows whose job disappeared
+            for (int i = jobRows.Count - 1; i >= 0; i--)
             {
-                if (!Preferences.ReplicatingThreads.IsRunnig(lvwLog.Items[i].Text))
+                var job = Settings.Default.ReplicationTasks.FirstOrDefault(j => j.Uid == jobRows[i].Job.Uid);
+                if (job == null)
                 {
-                    lvwLog.Items[i].SubItems[1].Text = "Stopped";
+                    jobRows.RemoveAt(i);
+                    changed = true;
                 }
             }
-            */
 
-
+            if (changed)
+            {
+                lvwJobs.ItemsSource = ItemsView.Create(jobRows.ToList());
+            }
         }
 
         private void EditSelectedItem()
         {
-            if (lvwJobs.SelectedItems.Count == 1)
+            var selected = lvwJobs.SelectedItem as JobRow;
+            if (selected != null)
             {
-                //Job job = (Job)lvwLog.SelectedItems[0].Tag;
-                ReplicationTaskEdit ej = new ReplicationTaskEdit(SelectetJob);
-                ej.ShowDialog();
-                lvwJobs.SelectedItems[0].Text = SelectetJob.JobName;
+                ReplicationTaskEdit ej = new ReplicationTaskEdit(selected.Job);
+                ej.ShowDialog(Dialogs.ActiveWindow());
+                RefreshControls();
             }
         }
 
         private void LoadData()
         {
-            lvwJobs.Items.Clear();
+            jobRows.Clear();
 
             foreach (ReplicationTaskInfo job in Settings.Default.ReplicationTasks)
             {
                 AddJobToTheList(job);
             }
 
-            if (Settings.Default.SplitterDistance > 0)
-                splitContainer1.SplitterDistance = Settings.Default.SplitterDistance;
+            lvwJobs.ItemsSource = ItemsView.Create(jobRows.ToList());
 
-            foreach (var item in Settings.Default.ReplicationTasksColumnWidths)
+            // Restore persisted column widths
+            var widths = Settings.Default.ReplicationTasksColumnWidths;
+            for (int i = 0; i < lvwJobsColumns.Count && i < widths.Count; i++)
             {
-                lvwJobs.Columns[item.Key].Width = item.Value;
+                if (widths.TryGetValue(i, out int width) && width > 0)
+                {
+                    lvwJobsColumns[i].Width = GridLength.Pixels(width);
+                }
             }
-
         }
 
         private void AddJobToTheList(ReplicationTaskInfo job)
         {
-
-            ListViewItem item = lvwJobs.Items.Add(job.Uid, job.JobName, 0);
-            item.Tag = job;
-            item.SubItems.Add("");
-            item.SubItems.Add("0");
-            /*
-            item.SubItems[1].Text = rt.Status;
-            item.SubItems[2].Text = Convert.ToDouble(rt.PbValue * 100 / (rt.PbMax + 0.1)).ToString("0.00");
-            */
+            jobRows.Add(new JobRow { Job = job });
         }
 
-        private ReplicationTaskInfo SelectetJob
+        private ReplicationTaskInfo SelectedJob
         {
             get
             {
-                if (lvwJobs.SelectedItems.Count > 0)
+                var selected = lvwJobs.SelectedItem as JobRow;
+                if (selected != null)
                 {
-                    return (ReplicationTaskInfo)lvwJobs.SelectedItems[0].Tag;
+                    return selected.Job;
                 }
-                else
-                {
-                    throw new Exception("No item selected");
-                }
+                throw new Exception("No item selected");
             }
         }
 
-        private void lvwLog_MouseMove(object sender, MouseEventArgs e)
-        {
-            Mx = e.X;
-            My = e.Y;
-        }
-
-        private void Main_FormClosing(object sender, FormClosingEventArgs e)
-        {
-            if (cancellationTokenSource != null)
-            {
-                cancellationTokenSource.Cancel();
-            }
-            Settings.Save();
-        }
-
-        private void toolStripButton1_Click(object sender, EventArgs e)
-        {
-            EditSelectedItem();
-        }
-
-        private void homepageToolStripMenuItem1_Click(object sender, EventArgs e)
+        private void homepageToolStripMenuItem1_Click()
         {
             try
             {
-                System.Diagnostics.Process.Start("https://github.com/GustavoHennig/SimpleDatabaseReplicator");
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                    "https://github.com/GustavoHennig/SimpleDatabaseReplicator")
+                {
+                    UseShellExecute = true
+                });
             }
             catch (Exception)
             {
             }
         }
 
-        private void tbtnNewJob_Click(object sender, EventArgs e)
-        {
-            AddJob();
-        }
+        private void tbtnNewJob_Click() => AddJob();
 
-        private void btnEdit_Click(object sender, EventArgs e)
-        {
-            EditSelectedItem();
-        }
+        private void btnEdit_Click() => EditSelectedItem();
 
-        private void btnReplicateAll_Click(object sender, EventArgs e)
+        private void btnReplicateAll_Click()
         {
-            foreach (ListViewItem lvw in lvwJobs.CheckedItems)
+            foreach (var row in jobRows.Where(r => r.IsChecked))
             {
-                ReplicationTaskInfo job = lvw.Tag as ReplicationTaskInfo;
-                Replicate(job);
+                Replicate(row.Job);
             }
         }
 
-        [DebuggerStepThrough]
-        [DebuggerHidden]
-        private void timer1_Tick(object sender, EventArgs e)
-        {
-            RefreshControls();
-        }
-
-        private void btnAbort_Click(object sender, EventArgs e)
+        private void btnAbort_Click()
         {
             if (cancellationTokenSource != null)
             {
                 cancellationTokenSource.Cancel();
-                btnAbort.Enabled = false;
             }
-
         }
 
-        private void aboutToolStripMenuItem1_Click(object sender, EventArgs e)
+        private void aboutToolStripMenuItem1_Click()
         {
             AboutBox ab = new AboutBox();
-            ab.ShowDialog();
+            ab.ShowDialog(Dialogs.ActiveWindow());
         }
 
-        private void AppendToRtb(string text, Color color)
+        private void mniDuplicate_Click(JobRow row)
         {
-            try
-            {
+            if (row?.Job == null)
+                return;
 
-                richTextBoxLog.SelectionStart = richTextBoxLog.TextLength;
-                richTextBoxLog.SelectionLength = 0;
-
-                richTextBoxLog.SelectionColor = color;
-                richTextBoxLog.AppendText(text);
-                richTextBoxLog.SelectionColor = richTextBoxLog.ForeColor;
-                ScrollToBottom(richTextBoxLog);
-
-                if (richTextBoxLog.TextLength > 32000)
-                    richTextBoxLog.Text = richTextBoxLog.Text.Substring(10000);
-
-
-            }
-            catch (Exception)
-            {
-            }
-        }
-
-        private void mniDuplicate_Click(object sender, EventArgs e)
-        {
-            if (lvwJobs.SelectedItems.Count == 1)
-            {
-                ListViewItem lvi = lvwJobs.SelectedItems[0].Clone() as ListViewItem;
-                lvi.Tag = (lvi.Tag as ReplicationTaskInfo).Clone();
-                lvi.Name = (lvi.Tag as ReplicationTaskInfo).Uid;
-                lvwJobs.Items.Add(lvi);
-                Settings.Default.ReplicationTasks.Add(lvi.Tag as ReplicationTaskInfo);
-            }
-
+            var clone = (ReplicationTaskInfo)row.Job.Clone();
+            Settings.Default.ReplicationTasks.Add(clone);
+            jobRows.Add(new JobRow { Job = clone });
+            lvwJobs.ItemsSource = ItemsView.Create(jobRows.ToList());
             Settings.Save();
         }
 
-        private void mniDelete_Click(object sender, EventArgs e)
+        private void DeleteJob(JobRow row)
         {
+            if (row?.Job == null)
+                return;
 
-            for (int i = lvwJobs.SelectedItems.Count - 1; i >= 0; i--)
-            {
-                var lvi = lvwJobs.SelectedItems[i];
-                lvwJobs.Items.Remove(lvi);
-                Settings.Default.ReplicationTasks.Remove(lvi.Tag as ReplicationTaskInfo);
-            }
-
+            Settings.Default.ReplicationTasks.Remove(row.Job);
+            jobRows.Remove(row);
+            lvwJobs.ItemsSource = ItemsView.Create(jobRows.ToList());
             Settings.Save();
         }
 
-        public static void ScrollToBottom(RichTextBox MyRichTextBox)
+        private void optionsToolStripMenuItem_Click()
         {
-            SendMessage(MyRichTextBox.Handle, WM_VSCROLL, (IntPtr)SB_PAGEBOTTOM, IntPtr.Zero);
+            new SettingsForm().ShowDialog(Dialogs.ActiveWindow());
         }
 
-        private void optionsToolStripMenuItem_Click(object sender, EventArgs e)
+        private void exportSettingsToolStripMenuItem_Click()
         {
-            new SettingsForm().ShowDialog();
+            new SettingsExportImportDialog(isExport: true).ShowDialog(Dialogs.ActiveWindow());
         }
 
-        private void exportSettingsToolStripMenuItem_Click(object sender, EventArgs e)
+        private void importSettingsToolStripMenuItem_Click()
         {
-            new SettingsExportImportDialog(isExport: true).ShowDialog(this);
-        }
-
-        private void importSettingsToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            using var dialog = new SettingsExportImportDialog(isExport: false);
-            if (dialog.ShowDialog(this) == DialogResult.OK)
+            var dialog = new SettingsExportImportDialog(isExport: false);
+            dialog.ShowDialog(Dialogs.ActiveWindow());
+            if (dialog.Completed)
                 LoadData();
         }
 
-        private void splitContainer1_SplitterMoved(object sender, SplitterEventArgs e)
-        {
-            Settings.Default.SplitterDistance = splitContainer1.SplitterDistance;
-        }
+        private void lvwJobs_MouseDoubleClick() => EditSelectedItem();
 
-        private void lvwJobs_ColumnWidthChanged(object sender, ColumnWidthChangedEventArgs e)
-        {
-            Settings.Default.ReplicationTasksColumnWidths[e.ColumnIndex] = lvwJobs.Columns[e.ColumnIndex].Width;
-        }
-
-        private void lvwJobs_MouseDoubleClick(object sender, MouseEventArgs e)
-        {
-            EditSelectedItem();
-
-        }
-
-        private void btnPreview_Click(object sender, EventArgs e)
+        private void btnPreview_Click()
         {
             try
             {
-            DataPreview dataPreview = new DataPreview();
-            ListViewItem lvw = lvwJobs.SelectedItems[0];
-            dataPreview.SetData(lvw.Tag as ReplicationTaskInfo);
-            dataPreview.Show();
-                    }
+                DataPreview dataPreview = new DataPreview();
+                var selected = lvwJobs.SelectedItem as JobRow;
+                dataPreview.SetData(selected.Job);
+                dataPreview.Show(this);
+            }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Dialogs.Show(ex.Message);
             }
         }
-        
-        private void btnSchemaCompare_Click(object sender, EventArgs e)
+
+        private void btnSchemaCompare_Click()
         {
             try
             {
@@ -449,11 +534,11 @@ namespace SimpleDatabaseReplicator.UI
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Dialogs.Show(ex.Message);
             }
         }
 
-        private void btnDdlExporter_Click(object sender, EventArgs e)
+        private void btnDdlExporter_Click()
         {
             try
             {
@@ -462,20 +547,17 @@ namespace SimpleDatabaseReplicator.UI
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Dialogs.Show(ex.Message);
             }
         }
 
-        private void btnManageConnections_Click(object sender, EventArgs e)
+        private void btnManageConnections_Click()
         {
-            using (var frm = new ConnectionsManager())
-            {
-                frm.StartPosition = FormStartPosition.CenterParent;
-                frm.ShowDialog(this);
-            }
+            var frm = new ConnectionsManager();
+            frm.ShowDialog(this);
         }
 
-        private void btnPgLogical_Click(object sender, EventArgs e)
+        private void btnPgLogical_Click()
         {
             try
             {
@@ -484,12 +566,8 @@ namespace SimpleDatabaseReplicator.UI
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message);
+                Dialogs.Show(ex.Message);
             }
         }
     }
 }
-
-
-
-

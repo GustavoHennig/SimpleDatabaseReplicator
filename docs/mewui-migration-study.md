@@ -93,11 +93,19 @@ addressed in section 4. No insurmountable blocker was found.
 ## 6. Known trade-offs
 
 - The WinForms visual designer files are not ported; UI is defined in fluent C# code (project policy).
-- Per-form `.resx` strings/layout are dropped; English text is in code. `Languages.resx` and
-  `Properties/Resources(.pt).resx` are kept intact (per repository policy).
+- Per-form `.resx` strings/layout are dropped; English text is in code. `Languages.resx` remains
+  untouched (per repository policy). `Properties/Resources.*` (unused, WinForms-typed entries) were
+  removed because they cannot compile without the Windows Desktop SDK.
 - `ReplicationTableEdit` no longer shows a generic PropertyGrid; all edited properties have
   dedicated editors (same fields the form already had).
 - Column-width persistence now happens at window close instead of on every width change.
-- `System.Data.OleDb` (Access) remains a Windows-only dependency inside the engine layer; the UI
-  layer itself is now cross-platform. Dropping Access support is out of scope for this migration.
+- The jobs-list right-click menu is command-based (`CommandScope`); `Duplicate`/`Delete` operate on
+  the row the menu opened over.
+- MewUI 0.22.1 (shipped NuGet) has no delegate-based `ItemTemplate` for plain `ItemsControl`;
+  the colored log view uses `ListBox` instead (an `ItemsControl` overload exists on the repo's
+  main branch and can be adopted when a newer package is pinned).
+- Windows-only **engine-layer** dependencies remain and now surface as CA1416 warnings on the
+  cross-platform target: `System.Data.OleDb` (Access support) and DPAPI `ProtectedData`
+  (master-password auto-unlock key storage). These are pre-existing engine behaviors, not UI
+  concerns; replacing them (e.g. SQLite-backed key storage or OS keyrings) is future work.
 - MewUI is pre-1.0; the exact package version is pinned in the `.csproj`.
