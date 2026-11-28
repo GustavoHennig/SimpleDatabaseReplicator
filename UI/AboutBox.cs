@@ -1,12 +1,12 @@
 /**
  * Copyright 2006-2018 Gustavo Augusto Hennig
- * 
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  * http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -14,32 +14,77 @@
  * limitations under the License.
  **/
 using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Drawing;
-using System.Windows.Forms;
 using System.Reflection;
-using SimpleDatabaseReplicator.UI.Base;
+using Aprillz.MewUI;
+using Aprillz.MewUI.Controls;
+using SimpleDatabaseReplicator.Util;
 
 namespace SimpleDatabaseReplicator.UI
 {
-    partial class AboutBox : BaseForm
+    partial class AboutBox : Window
     {
         public AboutBox()
         {
-            InitializeComponent();
+            this.Title($"About {AssemblyTitle}")
+                .Fixed(420, 260)
+                .StartCenterScreen();
 
-            //  Initialize the AboutBox to display the product information from the assembly information.
-            //  Change assembly information settings for your application through either:
-            //  - Project->Properties->Application->Assembly Information
-            //  - AssemblyInfo.cs
-            this.Text = String.Format("About {0}", AssemblyTitle);
-            this.labelProductName.Text = AssemblyProduct;
-            this.labelVersion.Text = String.Format("Version {0}", AssemblyVersion);
-            this.labelCopyright.Text = AssemblyCopyright;
-            this.labelCompanyName.Text = AssemblyCompany;
-           // this.textBoxDescription.Text = AssemblyDescription;
+            this.Content(
+                new DockPanel()
+                    .Padding(16)
+                    .Spacing(12)
+                    .LastChildFill()
+                    .Children(
+                        new Button().Content("_OK")
+                            .Width(96)
+                            .DockBottom()
+                            .CenterHorizontal()
+                            .OnClick(Close),
+
+                        new StackPanel()
+                            .Vertical()
+                            .Spacing(6)
+                            .Children(
+                                new Label()
+                                    .Text(AssemblyProduct)
+                                    .Bold()
+                                    .FontSize(18d),
+
+                                new Label().Text($"Version {AssemblyVersion}"),
+                                new Label().Text(AssemblyCopyright),
+                                new Label().Text(AssemblyCompany),
+
+                                new Label()
+                                    .Text(ProjectUrl)
+                                    .Foreground(Color.FromRgb(0x30, 0x70, 0xc0))
+                                    .Cursor(CursorType.Hand)
+                                    .OnMouseUp(_ => OpenProjectUrl()),
+
+                                new TextBlock()
+                                    .Text(
+                                        "SimpleDatabaseReplicator replicates data between databases " +
+                                        "(SQL Server, PostgreSQL, SQLite, Oracle, MySQL, Firebird).")
+                                    .TextWrapping(TextWrapping.Wrap)
+                                    .MaxWidth(380)
+                            )
+                    ));
         }
+
+        private void OpenProjectUrl()
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ProjectUrl)
+                {
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        private static string ProjectUrl => "https://github.com/GustavoHennig/SimpleDatabaseReplicator";
 
         #region Assembly Attribute Accessors
 
@@ -127,17 +172,5 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
         #endregion
-
-
-
-        private void tableLayoutPanel2_Paint(object sender, PaintEventArgs e)
-        {
-
-        }
-
-        private void linkLabel2_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
-        {
-            System.Diagnostics.Process.Start(linkLabel2.Text);
-        }
     }
 }

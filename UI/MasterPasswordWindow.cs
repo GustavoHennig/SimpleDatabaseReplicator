@@ -1,26 +1,70 @@
-using SimpleDatabaseReplicator.UI.Base;
-using SimpleDatabaseReplicator.Util;
 using System;
-using System.ComponentModel;
-using System.Windows.Forms;
+using Aprillz.MewUI;
+using Aprillz.MewUI.Controls;
+using SimpleDatabaseReplicator.Util;
 
 namespace SimpleDatabaseReplicator.UI
 {
     /// <summary>
     /// Master password setup (first use) and unlock window, mirroring the ImapSync UX.
     /// </summary>
-    public partial class MasterPasswordWindow : BaseForm
+    public class MasterPasswordWindow : Window
     {
         private readonly bool isFirstRun;
+        private readonly Label lblTitle;
+        private readonly TextBlock lblDescription;
+        private readonly PasswordBox txtMasterPassword;
+        private readonly CheckBox chkRememberPassword;
+        private readonly Button btnConfirm;
+        private readonly Label lblError;
 
-        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public bool IsUnlocked { get; private set; }
 
         public MasterPasswordWindow(bool isFirstRun)
         {
             this.isFirstRun = isFirstRun;
-            InitializeComponent();
+
+            lblTitle = new Label().Bold().FontSize(16d);
+            lblDescription = new TextBlock().TextWrapping(TextWrapping.Wrap).MaxWidth(440);
+            txtMasterPassword = new PasswordBox();
+            chkRememberPassword = new CheckBox()
+                .Content("Do not ask again on this device (stores an OS-protected auto-unlock key)");
+            btnConfirm = new Button().Width(150).OnClick(btnConfirm_Click);
+            lblError = new Label().Foreground(Color.FromRgb(0xc0, 0x30, 0x30)).TextWrapping(TextWrapping.Wrap);
+
+            this.Title("Master password")
+                .Fixed(480, 300)
+                .StartCenterScreen()
+                .Content(
+                    new DockPanel()
+                        .Padding(16)
+                        .Spacing(10)
+                        .LastChildFill()
+                        .Children(
+                            new StackPanel()
+                                .Horizontal()
+                                .Spacing(8)
+                                .DockBottom()
+                                .CenterHorizontal()
+                                .Children(
+                                    btnConfirm,
+                                    new Button().Content("_Cancel").Width(96).OnClick(btnCancel_Click)),
+
+                            new StackPanel()
+                                .Vertical()
+                                .Spacing(8)
+                                .Children(
+                                    lblTitle,
+                                    lblDescription,
+                                    new Label().Text("Master password:"),
+                                    txtMasterPassword.StretchHorizontal(),
+                                    chkRememberPassword,
+                                    lblError
+                                )));
+
             ConfigureLayout();
+
+            this.OnLoaded(() => txtMasterPassword.Focus());
         }
 
         private void ConfigureLayout()
@@ -33,8 +77,8 @@ namespace SimpleDatabaseReplicator.UI
                     Environment.NewLine + Environment.NewLine +
                     "Connection strings are encrypted in the settings file. When the master password is requested " +
                     "on every startup, command line replication jobs are not able to unlock automatically.";
-                chkRememberPassword.Visible = true;
-                btnConfirm.Text = "Save configuration";
+                chkRememberPassword.IsVisible();
+                btnConfirm.Content("_Save configuration");
             }
             else
             {
@@ -42,17 +86,17 @@ namespace SimpleDatabaseReplicator.UI
                 lblDescription.Text =
                     "This installation requires the master password on every startup. " +
                     "Without the correct password, the secrets cannot be decrypted.";
-                chkRememberPassword.Visible = false;
-                chkRememberPassword.Checked = false;
-                btnConfirm.Text = "Unlock";
+                chkRememberPassword.IsVisible(false);
+                chkRememberPassword.IsChecked(false);
+                btnConfirm.Content("_Unlock");
             }
         }
 
-        private void btnConfirm_Click(object sender, EventArgs e)
+        private void btnConfirm_Click()
         {
             lblError.Text = "";
-            var password = txtMasterPassword.Text ?? "";
-            var rememberPassword = chkRememberPassword.Checked;
+            var password = txtMasterPassword.Password ?? "";
+            var rememberPassword = chkRememberPassword.IsChecked == true;
 
             try
             {
@@ -81,16 +125,10 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-        private void btnCancel_Click(object sender, EventArgs e)
+        private void btnCancel_Click()
         {
             IsUnlocked = false;
             Close();
-        }
-
-        protected override void OnShown(EventArgs e)
-        {
-            base.OnShown(e);
-            txtMasterPassword.Focus();
         }
     }
 }
