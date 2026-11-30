@@ -15,6 +15,8 @@ namespace SimpleDatabaseReplicator.UI
     /// </summary>
     public class SchemaCompare : Window
     {
+        private const string MonoFont = "Consolas";
+
         private readonly ComboBox cmbSource = new();
         private readonly ComboBox cmbTarget = new();
         private readonly CheckBox chkIncludePartitions = new();
@@ -22,115 +24,160 @@ namespace SimpleDatabaseReplicator.UI
         private readonly CheckBox chkIncludeFks = new();
         private readonly CheckBox chkUseGuards = new();
         private readonly MultiLineTextBox rtbResults = new();
-        private readonly Button btnCompare;
+        private readonly Button btnCompare = new();
         private readonly Button btnExport = new();
-        private readonly Button btnClose = new();
-        private readonly Label lblStatus = new();
+        private readonly Button btnCopy = new();
+        private readonly Label lblSummary = new();
+        private readonly Label emptyHint = new();
 
         public SchemaCompare()
         {
-            btnCompare = new Button().Content("_Compare").Width(110).OnClick(() => _ = BtnCompare_Click());
-            btnExport.Content("_Export...").Width(110).OnClick(BtnExport_Click);
-            btnClose.Content("_Close").Width(96).OnClick(BtnClose_Click);
+            chkIncludePartitions.Content("Table partitions");
+            chkIncludeIndexes.Content("Indexes").Check();
+            chkIncludeFks.Content("Foreign keys").Check();
+            chkUseGuards.Content("IF EXISTS guards");
 
-            chkIncludePartitions.Content("Include partitions");
-            chkIncludeIndexes.Content("Include indexes").Check();
-            chkIncludeFks.Content("Include foreign keys").Check();
-            chkUseGuards.Content("Use IF EXISTS guards").Check();
+            cmbSource.StretchHorizontal();
+            cmbTarget.StretchHorizontal();
+            cmbSource.Placeholder("Select the source…");
+            cmbTarget.Placeholder("Select the target…");
 
-            rtbResults.IsReadOnly().AcceptTab(false).Height(320);
+            rtbResults.IsReadOnly();
+            rtbResults.FontFamily(MonoFont);
+            rtbResults.Wrap(false);
 
-            lblStatus.Text = "Ready";
+            btnCompare.Content(Ui.WithIcon(Icons.Compare, "Compare"));
+            btnCompare.OnClick(() => _ = BtnCompare_Click());
 
-            this.Title("Schema Compare")
-                .Resizable(820, 640, 620, 480)
-                .StartCenterScreen()
+            btnExport.Content(Ui.WithIcon(Icons.Export, "Export…"));
+            btnExport.OnClick(BtnExport_Click);
+            btnExport.Disable();
+
+            btnCopy.Content(Ui.WithIcon(Icons.Copy, "Copy"));
+            btnCopy.OnClick(() => Application.Current.PlatformServices.Clipboard?.TrySetText(rtbResults.Text));
+            btnCopy.Disable();
+
+            lblSummary.Text("The script runs on the target and makes it match the source.");
+
+            emptyHint.Text("Choose the source and the target, then click Compare. The script to align the target appears here.");
+            emptyHint.TextWrapping(TextWrapping.Wrap);
+
+            var closeButton = Ui.DialogButton("Close", () => Close(), null);
+
+            this.Title("Schema compare")
+                .Resizable(960, 720, 760, 520)
                 .Content(
                     new DockPanel()
-                        .Padding(12)
-                        .Spacing(8)
-                        .LastChildFill()
+                        .Padding(16)
+                        .Spacing(12)
                         .Children(
-                            BuildButtonRow().DockBottom(),
-
-                            lblStatus.DockBottom(),
-
-                            new Grid()
-                                .Columns("Auto,*,Auto,*,Auto")
-                                .Rows("Auto,Auto,Auto,Auto,Auto,*")
-                                .Spacing(8)
-                                .Children(
-                                    new Label().Text("Source:").GridPosition(0, 0).CenterVertical(),
-                                    cmbSource.StretchHorizontal().GridPosition(0, 1),
-                                    new Label().Text("Target:").GridPosition(0, 2).CenterVertical(),
-                                    cmbTarget.StretchHorizontal().GridPosition(0, 3),
-                                    new Button().Content("_Manage connections...").GridPosition(0, 4)
-                                        .OnClick(BtnManageConnections_Click),
-
-                                    chkIncludePartitions.GridPosition(1, 0, 1, 2),
-                                    chkIncludeIndexes.GridPosition(1, 2, 1, 2),
-                                    chkIncludeFks.GridPosition(2, 0, 1, 2),
-                                    chkUseGuards.GridPosition(2, 2, 1, 2),
-
-                                    btnCompare.GridPosition(3, 0),
-
-                                    rtbResults.GridPosition(4, 0, 1, 5))));
+                            BuildConnectionsRow().DockTop(),
+                            BuildOptionsRow().DockTop(),
+                            Ui.SectionHeader("Generated script", lblSummary, btnCopy, btnExport).DockTop(),
+                            Ui.DialogFooter(closeButton).DockBottom(),
+                            new Grid().Children(rtbResults, emptyHint.CenterHorizontal().CenterVertical().IsHitTestVisible(false))));
 
             ReloadCombos();
-            try
+            SelectSaved(cmbSource, Settings.Default.SchemaCompareSourceConnectionId);
+            SelectSaved(cmbTarget, Settings.Default.SchemaCompareTargetConnectionId);
+        }
+
+        #region Layout
+
+        private static Element Field(string caption, UIElement control)
+        {
+            var stack = new StackPanel();
+            stack.Vertical();
+            stack.Spacing(4);
+            stack.Children(Ui.Caption(caption), control);
+            return stack;
+        }
+
+        private Element BuildConnectionsRow()
+        {
+            var manage = new Button();
+            manage.Content(Ui.WithIcon(Icons.Plug, "Manage connections…"));
+            manage.OnClick(() =>
             {
-                if (Guid.TryParse(Util.Settings.Default.SchemaCompareSourceConnectionId, out var srcId))
-                    SelectComboById(cmbSource, srcId);
-                if (Guid.TryParse(Util.Settings.Default.SchemaCompareTargetConnectionId, out var tgtId))
-                    SelectComboById(cmbTarget, tgtId);
-            }
-            catch { }
+                new ConnectionsManager().ShowDialog(this);
+                ReloadCombos();
+            });
+
+            var swap = new Button();
+            swap.ToolTip("Swap source and target");
+            swap.Content(Ui.IconElement(Icons.Transfer, 16));
+            swap.OnClick(() => (cmbSource.SelectedItem, cmbTarget.SelectedItem) = (cmbTarget.SelectedItem, cmbSource.SelectedItem));
+
+            var swapHost = new Border();
+            swapHost.Child = swap;
+            swapHost.CenterVertical();
+
+            var row = new Grid();
+            row.Columns("*,Auto,*,Auto,Auto");
+            row.Spacing(10);
+            row.Children(
+                Field("Source", cmbSource).GridPosition(0, 0),
+                swapHost.GridPosition(0, 1),
+                Field("Target", cmbTarget).GridPosition(0, 2),
+                manage.GridPosition(0, 3).CenterVertical());
+
+            var header = Ui.SectionHeader("Connections");
+            var panel = new StackPanel();
+            panel.Vertical();
+            panel.Spacing(10);
+            panel.Children(header, row);
+            return panel;
         }
 
-        private Element BuildButtonRow()
+        private Element BuildOptionsRow()
         {
-            return new StackPanel()
-                .Horizontal()
-                .Spacing(8)
-                .CenterHorizontal()
-                .Children(
-                    btnExport,
-                    btnClose);
+            var options = new StackPanel();
+            options.Horizontal();
+            options.Spacing(20);
+            options.Children(chkIncludePartitions, chkIncludeIndexes, chkIncludeFks, chkUseGuards);
+
+            var row = new DockPanel();
+            row.Spacing(12);
+            row.Children(btnCompare.DockRight(), options.CenterVertical());
+
+            var header = Ui.SectionHeader("Options", Ui.Hint("Only tables, columns, keys and the options below are compared."));
+            var panel = new StackPanel();
+            panel.Vertical();
+            panel.Spacing(10);
+            panel.Children(header, row);
+            return panel;
         }
 
-        private void BtnClose_Click()
-        {
-            Close();
-        }
+        #endregion
 
         private async Task BtnCompare_Click()
         {
-            rtbResults.Text = "";
+            var src = GetSelected(cmbSource);
+            var tgt = GetSelected(cmbTarget);
+            if (src is null || tgt is null)
+            {
+                Dialogs.Show("Select connections for Source and Target.");
+                return;
+            }
+            if (src.DbProvider != tgt.DbProvider)
+            {
+                Dialogs.Show("For now, only same-engine comparison is supported.");
+                return;
+            }
+
+            var options = new CompareOptions
+            {
+                IncludePartitions = chkIncludePartitions.IsChecked == true,
+                IncludeIndexes = chkIncludeIndexes.IsChecked == true,
+                IncludeForeignKeys = chkIncludeFks.IsChecked == true,
+                UseIfExistsGuards = chkUseGuards.IsChecked == true
+            };
+
+            ToggleUi(false);
+            lblSummary.Text($"Comparing '{src.Name}' with '{tgt.Name}'…");
+
             try
             {
-                var src = GetSelected(cmbSource);
-                var tgt = GetSelected(cmbTarget);
-                if (src is null || tgt is null)
-                {
-                    Dialogs.Show("Select connections for Source and Target.");
-                    return;
-                }
-                if (src.DbProvider != tgt.DbProvider)
-                {
-                    Dialogs.Show("For now, only same-engine comparison is supported.");
-                    return;
-                }
-                var options = new CompareOptions
-                {
-                    IncludePartitions = chkIncludePartitions.IsChecked == true,
-                    IncludeIndexes = chkIncludeIndexes.IsChecked == true,
-                    IncludeForeignKeys = chkIncludeFks.IsChecked == true,
-                    UseIfExistsGuards = chkUseGuards.IsChecked == true
-                };
-
-                ToggleUi(false);
-                lblStatus.Text = "Comparing...";
-
                 var result = await Task.Run(() =>
                 {
                     using var srcDb = DbCon.Create(src.ConnectionString, src.DbProvider);
@@ -141,8 +188,8 @@ namespace SimpleDatabaseReplicator.UI
                     var diffs = SchemaComparer.Compare(srcSchema, tgtSchema, options);
 
                     // Choose provider based on DB type; use new emitter where implemented
-                    string ddl;
                     var ctx = new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlContext(srcDb.DbConnectionInfo.DbType, options.IncludeIndexes, options.IncludeForeignKeys, true, options.UseIfExistsGuards);
+                    string ddl;
                     if (srcDb.DbConnectionInfo.DbType is PostgresDbType)
                     {
                         ddl = SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlEmitter.EmitDiff(ctx, srcSchema, tgtSchema, diffs);
@@ -159,30 +206,43 @@ namespace SimpleDatabaseReplicator.UI
                     return (diffs, ddl);
                 });
 
-                Util.Settings.Default.SchemaCompareSourceConnectionId = src.Id.ToString();
-                Util.Settings.Default.SchemaCompareTargetConnectionId = tgt.Id.ToString();
-                Util.Settings.Save();
+                Settings.Default.SchemaCompareSourceConnectionId = src.Id.ToString();
+                Settings.Default.SchemaCompareTargetConnectionId = tgt.Id.ToString();
+                Settings.Save();
 
-                if (result.diffs.Count == 0)
-                {
-                    rtbResults.Text = "No differences found.\n";
-                    btnExport.Disable();
-                }
-                else
-                {
-                    rtbResults.Text = "-- Generated DDL to align Target to Source\n" + result.ddl;
-                    btnExport.Enable();
-                }
+                rtbResults.Text(result.diffs.Count == 0
+                    ? "-- Generated DDL to align Target to Source\n\n-- No differences found.\n"
+                    : "-- Generated DDL to align Target to Source\n" + result.ddl);
+
+                lblSummary.Text(result.diffs.Count == 0
+                    ? $"No differences between '{src.Name}' and '{tgt.Name}'."
+                    : Summarize(result.diffs));
+
+                btnExport.IsEnabled(true);
+                btnCopy.IsEnabled(true);
+                emptyHint.IsVisible = false;
             }
             catch (Exception ex)
             {
-                Dialogs.ShowError(ex);
+                lblSummary.Text("Comparison failed.");
+                Dialogs.ShowError(ex.Message);
             }
             finally
             {
-                lblStatus.Text = "Ready";
                 ToggleUi(true);
             }
+        }
+
+        private static string Summarize(System.Collections.Generic.List<DiffItem> diffs)
+        {
+            int tables = diffs.Count(d => d.Type == DiffType.CreateTable);
+            int columns = diffs.Count(d => d.Type == DiffType.AddColumn);
+            int altered = diffs.Count(d => d.Type == DiffType.AlterColumnType || d.Type == DiffType.AlterColumnNullability);
+            int indexes = diffs.Count(d => d.Type == DiffType.AddIndex);
+            int foreignKeys = diffs.Count(d => d.Type == DiffType.AddForeignKey);
+
+            return $"{diffs.Count} difference(s): {tables} table(s), {columns} column(s) to add, " +
+                   $"{altered} to alter, {indexes} index(es), {foreignKeys} foreign key(s).";
         }
 
         private void ToggleUi(bool enabled)
@@ -195,7 +255,7 @@ namespace SimpleDatabaseReplicator.UI
             chkUseGuards.IsEnabled(enabled);
             btnCompare.IsEnabled(enabled);
             btnExport.IsEnabled(enabled && !string.IsNullOrEmpty(rtbResults.Text));
-            btnClose.IsEnabled(enabled);
+            btnCopy.IsEnabled(enabled && !string.IsNullOrEmpty(rtbResults.Text));
         }
 
         private void BtnExport_Click()
@@ -208,32 +268,29 @@ namespace SimpleDatabaseReplicator.UI
             if (file != null && !string.IsNullOrEmpty(rtbResults.Text))
             {
                 System.IO.File.WriteAllText(file, rtbResults.Text);
+                lblSummary.Text($"Script saved to {file}");
             }
-        }
-
-        private void BtnManageConnections_Click()
-        {
-            var frm = new ConnectionsManager();
-            frm.ShowDialog(Dialogs.ActiveWindow());
-            ReloadCombos();
         }
 
         private void ReloadCombos()
         {
-            var list = Util.Settings.Default.Connections.OrderBy(c => c.Name).ToList();
-            cmbSource.ItemsSource = ItemsView.Create(list, c => c.Name);
-            cmbTarget.ItemsSource = ItemsView.Create(list, c => c.Name);
+            var list = Settings.Default.Connections.OrderBy(c => c.Name).ToList();
+            cmbSource.ItemsSource = ItemsView.Create(list, c => $"{c.Name}  ({c.DbProvider?.DisplayName})");
+            cmbTarget.ItemsSource = ItemsView.Create(list, c => $"{c.Name}  ({c.DbProvider?.DisplayName})");
         }
 
-        private Util.StoredConnection GetSelected(ComboBox combo) => combo.SelectedItem as Util.StoredConnection;
+        private StoredConnection GetSelected(ComboBox combo) => combo.SelectedItem as StoredConnection;
 
-        private void SelectComboById(ComboBox combo, Guid id)
+        private static void SelectSaved(ComboBox combo, string id)
         {
+            if (!Guid.TryParse(id, out var guid))
+                return;
+
             var view = combo.ItemsSource as IItemsView;
             if (view == null) return;
             for (int i = 0; i < view.Count; i++)
             {
-                if (view.GetItem(i) is Util.StoredConnection sc && sc.Id == id)
+                if (view.GetItem(i) is StoredConnection sc && sc.Id == guid)
                 {
                     combo.SelectedIndex = i;
                     return;

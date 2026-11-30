@@ -23,7 +23,7 @@ namespace SimpleDatabaseReplicator.UI
     /// </summary>
     public class InputBox : Window
     {
-        private readonly TextBox txtData;
+        private readonly TextBox txtData = new();
 
         /// <summary>
         /// Whether the dialog was closed with OK (as opposed to the close button or cancel).
@@ -38,41 +38,43 @@ namespace SimpleDatabaseReplicator.UI
 
         public InputBox()
         {
+            var accept = () =>
+            {
+                Confirmed = true;
+                Close();
+            };
+
+            var cancel = new Button();
+            cancel.Content("Cancel");
+            cancel.Width(88);
+            cancel.OnClick(() =>
+            {
+                txtData.Text = "";
+                Close();
+            });
+
+            var ok = new Button();
+            ok.Content("OK");
+            ok.Width(88);
+            ok.OnClick(accept);
+            ok.Primary();
+
             this.Title("Input")
-                .Resizable(380, 130, 380, 130);
-
-            txtData = new TextBox();
-
-            this.Content(
-                new DockPanel()
-                    .Padding(12)
-                    .Spacing(10)
-                    .LastChildFill()
-                    .Children(
-                        new StackPanel()
-                            .Horizontal()
-                            .Spacing(8)
-                            .DockBottom()
-                            .CenterHorizontal()
-                            .Children(
-                                new Button().Content("_OK").Width(88)
-                                    .OnClick(() =>
-                                    {
-                                        Confirmed = true;
-                                        Close();
-                                    }),
-                                new Button().Content("_Cancel").Width(88)
-                                    .OnClick(() =>
-                                    {
-                                        txtData.Text = "";
-                                        Close();
-                                    })),
-
-                        txtData
-                            .StretchHorizontal()
-                    ));
+                .Fixed(420, 170)
+                .StartCenterScreen()
+                .Content(
+                    new DockPanel()
+                        .Children(
+                            Ui.DialogFooter(cancel, ok).DockBottom(),
+                            new StackPanel()
+                                .Vertical()
+                                .Spacing(8)
+                                .Padding(16, 16, 16, 12)
+                                .Children(
+                                    txtData.StretchHorizontal())));
 
             this.OnLoaded(() => txtData.Focus());
+            Ui.UseDialogKeys(this, accept);
 
             this.OnClosing(e =>
             {

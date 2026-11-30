@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
+using SimpleDatabaseReplicator.Util;
 
 namespace SimpleDatabaseReplicator.UI
 {
@@ -59,9 +60,12 @@ namespace SimpleDatabaseReplicator.UI
         public void Append(string text, Color color)
         {
             lines.Add(new LogLine(text, color));
-            if (lines.Count > MaxLines)
+
+            int maxLines = Settings.Default.LogMaxLines > 0 ? Settings.Default.LogMaxLines : MaxLines;
+            if (lines.Count > maxLines)
             {
-                lines.RemoveRange(0, lines.Count - MaxLines / 2);
+                // Drop half at a time so trimming does not run on every appended line.
+                lines.RemoveRange(0, lines.Count - maxLines / 2);
             }
 
             Rebind();

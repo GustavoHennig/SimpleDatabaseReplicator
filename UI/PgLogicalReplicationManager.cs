@@ -67,15 +67,26 @@ namespace SimpleDatabaseReplicator.UI
 
         public PgLogicalReplicationManager()
         {
-            btnNew.Content("_New").OnClick(StartNewConfiguration);
-            btnSave.Content("_Save").Width(80).OnClick(SaveConfiguration);
-            btnDelete.Content("_Delete").Width(80).OnClick(DeleteConfiguration);
-            btnConnections.Content("_Connections...").OnClick(ManageConnections);
-            btnRefresh.Content("_Refresh").OnClick(() => _ = RefreshDataAsync());
-            btnRefreshSets.Content("_Refresh Sets").OnClick(() => _ = RefreshReplicationSetsAsync());
-            btnLoadA.Content("Load server _A").OnClick(() => _ = LoadSideAsync(true));
-            btnLoadB.Content("Load server _B").OnClick(() => _ = LoadSideAsync(false));
-            btnApply.Content("_Apply Changes").OnClick(() => _ = ApplyChangesAsync());
+            btnNew.Content(Ui.WithIcon(Icons.Add, "New"));
+            btnSave.Content(Ui.WithIcon(Icons.Save, "Save"));
+            btnDelete.Content(Ui.WithIcon(Icons.Delete, "Delete"));
+            btnConnections.Content(Ui.WithIcon(Icons.Plug, "Connections…"));
+            btnRefresh.Content(Ui.WithIcon(Icons.Refresh, "Reload"));
+            btnRefreshSets.Content(Ui.WithIcon(Icons.Refresh, "Reload sets"));
+            btnLoadA.Content(Ui.WithIcon(Icons.Database, "Load"));
+            btnLoadB.Content(Ui.WithIcon(Icons.Database, "Load"));
+            btnApply.Content(Ui.WithIcon(Icons.Check, "Apply changes"));
+            btnApply.Primary();
+
+            btnNew.OnClick(StartNewConfiguration);
+            btnSave.OnClick(SaveConfiguration);
+            btnDelete.OnClick(DeleteConfiguration);
+            btnConnections.OnClick(ManageConnections);
+            btnRefresh.OnClick(() => _ = RefreshDataAsync());
+            btnRefreshSets.OnClick(() => _ = RefreshReplicationSetsAsync());
+            btnLoadA.OnClick(() => _ = LoadSideAsync(true));
+            btnLoadB.OnClick(() => _ = LoadSideAsync(false));
+            btnApply.OnClick(() => _ = ApplyChangesAsync());
 
             cmbConfiguration.StretchHorizontal().OnSelectionChanged(_ => _ = CmbConfiguration_SelectedIndexChanged());
             txtName.StretchHorizontal();
@@ -83,24 +94,24 @@ namespace SimpleDatabaseReplicator.UI
             cmbConnectionB.StretchHorizontal().OnSelectionChanged(_ => InvalidateSide(false));
             cmbSetA.StretchHorizontal().OnSelectionChanged(_ => ReplicationSetChanged());
             cmbSetB.StretchHorizontal().OnSelectionChanged(_ => ReplicationSetChanged());
-            cmbFilter.Width(170).OnSelectionChanged(_ => PopulateGrid());
-            txtFilter.StretchHorizontal().OnTextChanged(_ => PopulateGrid());
+            cmbFilter.Items(FilterOptions).SelectedIndex = 0;
+            cmbFilter.Width(210).OnSelectionChanged(_ => PopulateGrid());
+            txtFilter.Placeholder("Search tables…").StretchHorizontal().OnTextChanged(_ => PopulateGrid());
 
             grid = BuildGrid();
 
-            this.Title("pglogical replication manager")
-                .Resizable(1050, 720, 800, 560)
+            this.Title("pglogical replication")
+                .Resizable(1100, 760, 860, 580)
                 .StartCenterScreen()
                 .Content(
                     new DockPanel()
-                        .Padding(10)
-                        .Spacing(8)
-                        .LastChildFill()
+                        .Padding(16)
+                        .Spacing(12)
                         .Children(
                             BuildConfigBar().DockTop(),
                             BuildSidesPanel().DockTop(),
+                            BuildBottomBar().DockBottom(),
                             BuildFilterBar().DockTop(),
-                            lblSummary.DockBottom(),
                             grid.StretchHorizontal()));
 
             this.WithTheme((theme, _) => normalTextColor = theme.Palette.WindowText);
@@ -111,61 +122,101 @@ namespace SimpleDatabaseReplicator.UI
             this.OnLoaded(() => _ = OnShownAsync());
         }
 
+        private static Element Field(string caption, UIElement control)
+        {
+            var stack = new StackPanel();
+            stack.Vertical();
+            stack.Spacing(4);
+            stack.Children(Ui.Caption(caption), control);
+            return stack;
+        }
+
         private Element BuildConfigBar()
         {
-            return new StackPanel()
-                .Horizontal()
-                .Spacing(8)
-                .Children(
-                    new Label().Text("Configuration:").CenterVertical(),
-                    cmbConfiguration.Width(220),
-                    new Label().Text("Name:").CenterVertical(),
-                    txtName.Width(180),
-                    btnNew, btnSave, btnDelete, btnConnections, btnRefresh, btnRefreshSets);
+            cmbConfiguration.Placeholder("Select a saved configuration…");
+
+            var open = new DockPanel();
+            open.Spacing(8);
+            open.Children(btnNew.DockRight(), cmbConfiguration);
+
+            var actions = new StackPanel();
+            actions.Horizontal();
+            actions.Spacing(8);
+            actions.Children(btnSave, btnDelete, btnConnections, btnRefreshSets, btnRefresh);
+
+            var name = new Grid();
+            name.Columns("Auto,*");
+            name.Spacing(8);
+            name.Children(
+                new Label().Text("Name").CenterVertical().GridPosition(0, 0),
+                txtName.Placeholder("Name of this configuration").GridPosition(0, 1));
+
+            var rows = new DockPanel();
+            rows.Spacing(10);
+            rows.Children(actions.DockRight(), name);
+
+            var panel = new StackPanel();
+            panel.Vertical();
+            panel.Spacing(10);
+            panel.Children(Ui.SectionHeader("Configuration"), open, rows);
+            return panel;
         }
 
         private Element BuildSidesPanel()
         {
-            return new StackPanel()
-                .Horizontal()
-                .Spacing(12)
-                .Children(
-                    BuildSidePanel("Server A", cmbConnectionA, cmbSetA, btnLoadA, lblStatusA),
-                    BuildSidePanel("Server B", cmbConnectionB, cmbSetB, btnLoadB, lblStatusB));
+            var sides = new Grid();
+            sides.Columns("*,16,*");
+            sides.Children(
+                BuildSidePanel("Server A", cmbConnectionA, cmbSetA, btnLoadA, lblStatusA).GridPosition(0, 0),
+                Ui.VerticalRule().GridPosition(0, 1),
+                BuildSidePanel("Server B", cmbConnectionB, cmbSetB, btnLoadB, lblStatusB).GridPosition(0, 2));
+            return sides;
         }
 
-        private Element BuildSidePanel(string title, ComboBox connection, ComboBox set, Button load, Label status)
+        private Element BuildSidePanel(
+            string title, ComboBox connection, ComboBox set, Button load, Label status, UIElement trailing = null)
         {
-            return new GroupBox()
-                .Header(title)
-                .Padding(8)
-                .StretchHorizontal()
-                .Content(
-                    new StackPanel()
-                        .Vertical()
-                        .Spacing(6)
-                        .Children(
-                            new StackPanel()
-                                .Horizontal()
-                                .Spacing(6)
-                                .Children(
-                                    new Label().Text("Connection:").CenterVertical(),
-                                    connection.Width(220),
-                                    new Label().Text("Replication set:").CenterVertical(),
-                                    set.Width(150),
-                                    load),
-                            status.TextWrapping(TextWrapping.Wrap)));
+            connection.Placeholder("PostgreSQL connection…");
+            set.Placeholder("Replication set…");
+
+            var fields = new Grid();
+            fields.Columns("*,Auto,Auto");
+            fields.Spacing(8);
+            fields.Children(
+                Field("Connection", connection.StretchHorizontal()).GridPosition(0, 0),
+                Field("Replication set", set.StretchHorizontal()).GridPosition(0, 1),
+                Field(" ", load).GridPosition(0, 2));
+
+            var content = new StackPanel();
+            content.Vertical();
+            content.Spacing(10);
+            var header = Ui.SectionHeader(title, trailing != null ? new[] { trailing } : Array.Empty<UIElement>());
+
+            content.Children(header, fields, status.TextWrapping(TextWrapping.Wrap));
+
+            return Ui.Card(content);
         }
 
         private Element BuildFilterBar()
         {
-            return new StackPanel()
-                .Horizontal()
-                .Spacing(8)
-                .Children(
-                    new Label().Text("Filter:").CenterVertical(),
-                    txtFilter.Width(200),
-                    cmbFilter);
+            var filter = new DockPanel();
+            filter.Spacing(8);
+            filter.Children(
+                cmbFilter.DockRight(),
+                new Label().Text("Tables").SemiBold().CenterVertical(),
+                txtFilter.Width(240).DockRight());
+
+            return filter;
+        }
+
+        private Element BuildBottomBar()
+        {
+            lblSummary.TextWrapping(TextWrapping.Wrap);
+
+            var bar = new DockPanel();
+            bar.Spacing(12);
+            bar.Children(btnApply.DockRight(), lblSummary.CenterVertical());
+            return bar;
         }
 
         private GridView BuildGrid()
@@ -174,14 +225,14 @@ namespace SimpleDatabaseReplicator.UI
 
             grid = new GridView()
                 .Columns(
-                    TextColumn("Schema", r => r.Schema, r => r.Schema),
-                    TextColumn("Table", r => r.Table, r => r.Table),
-                    TextColumn("Exists A", r => r.ExistsA, r => r.ExistsA ? "Yes" : "—"),
-                    TextColumn("Exists B", r => r.ExistsB, r => r.ExistsB ? "Yes" : "—"),
+                    TextColumn("Schema", r => r.Schema, r => r.Schema).Width(110),
+                    TextColumn("Table", r => r.Table, r => r.Table).StarWidth(2),
+                    TextColumn("On A", r => r.ExistsA, r => r.ExistsA ? "Yes" : "—").Width(64),
+                    TextColumn("On B", r => r.ExistsB, r => r.ExistsB ? "Yes" : "—").Width(64),
                     CheckColumn(5, r => r.SyncAToB, (r, v) => r.SyncAToB = v, r => r.ExistsA, "Sync A→B"),
                     CheckColumn(6, r => r.SyncBToA, (r, v) => r.SyncBToA = v, r => r.ExistsB, "Sync B→A"),
-                    TextColumn("Sets A", r => r.SetsA, r => r.SetsA),
-                    TextColumn("Sets B", r => r.SetsB, r => r.SetsB),
+                    TextColumn("Sets A", r => r.SetsA, r => r.SetsA).StarWidth(1),
+                    TextColumn("Sets B", r => r.SetsB, r => r.SetsB).StarWidth(1),
                     OpenColumn())
                 .OnSelectionChanged(_ => { });
 
@@ -377,7 +428,7 @@ namespace SimpleDatabaseReplicator.UI
             PopulateGrid();
             lblStatusA.Text = "";
             lblStatusB.Text = "";
-            lblSummary.Text = "Configure o servidor A e depois o servidor B. O grid será carregado após selecionar os dois replication sets.";
+            lblSummary.Text = "Load both servers and select their replication sets to list the tables. Then tick the directions to sync and apply.";
             btnDelete.Disable();
             btnApply.Disable();
             loadingConfiguration = false;
@@ -393,12 +444,12 @@ namespace SimpleDatabaseReplicator.UI
             if (string.IsNullOrWhiteSpace(txtName.Text) || connectionA == null || connectionB == null ||
                 string.IsNullOrWhiteSpace(setA) || string.IsNullOrWhiteSpace(setB))
             {
-                Dialogs.ShowWarning("Informe um nome e configure os servidores A e B com seus respectivos replication sets.");
+                Dialogs.ShowWarning("Enter a name and configure servers A and B with their replication sets.");
                 return;
             }
             if (connectionA.Id == connectionB.Id)
             {
-                Dialogs.ShowWarning("Os servidores A e B devem usar conexões diferentes.");
+                Dialogs.ShowWarning("Servers A and B must use different connections.");
                 return;
             }
 
@@ -417,7 +468,7 @@ namespace SimpleDatabaseReplicator.UI
             Settings.Save();
             ReloadConfigurations(config);
             btnDelete.Enable();
-            lblSummary.Text = $"Configuração '{config.Name}' salva.";
+            lblSummary.Text = $"Configuration '{config.Name}' saved.";
         }
 
         private void DeleteConfiguration()
@@ -425,7 +476,7 @@ namespace SimpleDatabaseReplicator.UI
             if (cmbConfiguration.SelectedItem is not PgLogicalReplicationConfiguration config)
                 return;
 
-            if (!Dialogs.Confirm($"Excluir a configuração '{config.Name}'? Isso não altera o PostgreSQL."))
+            if (!Dialogs.Confirm($"Delete the configuration '{config.Name}'? PostgreSQL is not changed."))
                 return;
 
             Settings.Default.PgLogicalConfigurations.Remove(config);
@@ -447,14 +498,14 @@ namespace SimpleDatabaseReplicator.UI
             var connectionB = cmbConnectionB.SelectedItem as StoredConnection;
             if (connectionA == null || connectionB == null)
             {
-                Dialogs.ShowWarning("Selecione duas conexões PostgreSQL.");
+                Dialogs.ShowWarning("Select two PostgreSQL connections.");
                 return;
             }
 
             loadCancellation?.Cancel();
             loadCancellation?.Dispose();
             loadCancellation = new CancellationTokenSource();
-            SetBusy(true, "Consultando pglogical nos dois servidores...");
+            SetBusy(true, "Querying pglogical on both servers…");
 
             try
             {
@@ -479,7 +530,7 @@ namespace SimpleDatabaseReplicator.UI
             }
             catch (OperationCanceledException)
             {
-                lblSummary.Text = "Atualização cancelada.";
+                lblSummary.Text = "Refresh cancelled.";
             }
             finally
             {
@@ -501,12 +552,12 @@ namespace SimpleDatabaseReplicator.UI
             var connection = connectionCombo.SelectedItem as StoredConnection;
             if (connection == null)
             {
-                Dialogs.ShowWarning($"Selecione a conexão do servidor {(isSideA ? "A" : "B")}.");
+                Dialogs.ShowWarning($"Select the connection of server {(isSideA ? "A" : "B")}.");
                 return;
             }
 
             string preferredSet = (setCombo.SelectedItem as PgLogicalReplicationSet)?.Name;
-            SetBusy(true, $"Carregando servidor {(isSideA ? "A" : "B")}...");
+            SetBusy(true, $"Loading server {(isSideA ? "A" : "B")}…");
             try
             {
                 var snapshot = await service.LoadSnapshotAsync(connection, CancellationToken.None);
@@ -547,14 +598,14 @@ namespace SimpleDatabaseReplicator.UI
                     snapshotA = null;
                     cmbSetA.ItemsSource = null;
                     cmbSetA.Disable();
-                    lblStatusA.Text = "Clique em “Carregar servidor A”.";
+                    lblStatusA.Text = "Click Load to read this server.";
                 }
                 else
                 {
                     snapshotB = null;
                     cmbSetB.ItemsSource = null;
                     cmbSetB.Disable();
-                    lblStatusB.Text = "Clique em “Carregar servidor B”.";
+                    lblStatusB.Text = "Click Load to read this server.";
                 }
             }
             finally
@@ -579,7 +630,7 @@ namespace SimpleDatabaseReplicator.UI
             PopulateGrid();
             btnApply.Disable();
             lblSummary.Text =
-                "Configure o servidor A e depois o servidor B. O grid será carregado após selecionar os dois replication sets.";
+                lblSummary.Text = "Load both servers and select their replication sets to list the tables. Then tick the directions to sync and apply.";
         }
 
         private void BindReplicationSets(
@@ -714,7 +765,7 @@ namespace SimpleDatabaseReplicator.UI
             if ((changesA.Count > 0 && string.IsNullOrWhiteSpace(setA)) ||
                 (changesB.Count > 0 && string.IsNullOrWhiteSpace(setB)))
             {
-                Dialogs.ShowWarning("Selecione o replication set dos lados alterados.");
+                Dialogs.ShowWarning("Select the replication set of the sides you changed.");
                 return;
             }
 
@@ -722,26 +773,26 @@ namespace SimpleDatabaseReplicator.UI
                 (r.SyncAToB != r.OriginalSyncAToB && r.SyncAToB && !r.ExistsB) ||
                 (r.SyncBToA != r.OriginalSyncBToA && r.SyncBToA && !r.ExistsA));
             var warning = missingTargets > 0
-                ? $"\n\nAtenção: {missingTargets} adição(ões) não possui(em) tabela no destino."
+                ? $"\n\nWarning: {missingTargets} addition(s) have no table on the target server."
                 : "";
             if (!Dialogs.Confirm(
-                    $"Aplicar {changesA.Count + changesB.Count} alteração(ões) no pglogical?{warning}\n\n" +
-                    "Novas tabelas serão adicionadas com synchronize_data = false.",
-                    "Aplicar alterações"))
+                    $"Apply {changesA.Count + changesB.Count} change(s) to pglogical?{warning}\n\n" +
+                    "New tables are added with synchronize_data = false.",
+                    "Apply changes"))
                 return;
 
-            SetBusy(true, "Aplicando alterações...");
+            SetBusy(true, "Applying changes…");
             try
             {
                 await service.ApplyChangesAsync(connectionA, setA, changesA, CancellationToken.None);
                 await service.ApplyChangesAsync(connectionB, setB, changesB, CancellationToken.None);
                 await RefreshDataAsync(setA, setB);
-                lblSummary.Text = "Alterações aplicadas com sucesso.";
+                lblSummary.Text = "Changes applied.";
             }
             catch (Exception ex)
             {
                 Dialogs.ShowError(ex.Message);
-                lblSummary.Text = "Falha ao aplicar alterações. Atualize para conferir o estado atual.";
+                lblSummary.Text = "Failed to apply the changes. Reload to see the current state.";
             }
             finally
             {
@@ -753,7 +804,7 @@ namespace SimpleDatabaseReplicator.UI
         {
             if (row == null || !row.ExistsA || !row.ExistsB)
             {
-                Dialogs.Show("A tabela precisa existir nos dois servidores para abrir o DataPreview.");
+                Dialogs.Show("The table must exist on both servers to open the data preview.");
                 return;
             }
 
@@ -782,15 +833,15 @@ namespace SimpleDatabaseReplicator.UI
             }
             catch (Exception ex)
             {
-                Dialogs.ShowError($"Não foi possível carregar a estrutura de {row.QualifiedName}:\n\n{ex.Message}");
+                Dialogs.ShowError($"Could not load the structure of {row.QualifiedName}:\n\n{ex.Message}");
                 return;
             }
 
             if (sourceTable.Keys.Count == 0 && string.IsNullOrWhiteSpace(sourceTable.ColumnKeyName))
             {
                 Dialogs.ShowWarning(
-                    $"A tabela {row.QualifiedName} não possui chave primária.\n\n" +
-                    "O DataPreview precisa de uma chave única para relacionar as linhas dos dois servidores.");
+                    $"Table {row.QualifiedName} has no primary key.\n\n" +
+                    "The data preview needs a unique key to match the rows of both servers.");
                 return;
             }
 
@@ -828,10 +879,10 @@ namespace SimpleDatabaseReplicator.UI
                 return $"Erro: {snapshot.Error}";
 
             var subscriptions = snapshot.Subscriptions.Count == 0
-                ? "sem subscriptions"
+                ? "no subscriptions"
                 : string.Join("; ", snapshot.Subscriptions.Select(s =>
                     $"{s.Name}: {s.Status} ← {s.ProviderNode} | slot {s.SlotName} [{s.ReplicationSets}]"));
-            return $"pglogical {snapshot.ExtensionVersion} | nó: {snapshot.NodeName ?? "não configurado"} | {subscriptions}";
+            return $"pglogical {snapshot.ExtensionVersion} | node: {snapshot.NodeName ?? "not configured"} | {subscriptions}";
         }
 
         private void UpdateSummary()
@@ -842,8 +893,8 @@ namespace SimpleDatabaseReplicator.UI
             var bToA = allRows.Count(r => r.SyncBToA);
             var oneSide = allRows.Count(r => r.ExistsA != r.ExistsB);
             lblSummary.Text =
-                $"{visible} de {allRows.Count} tabela(s) | A → B: {aToB} | B → A: {bToA} | " +
-                $"Somente em um lado: {oneSide} | Pendentes: {pending}";
+                $"{visible} of {allRows.Count} tables | A → B: {aToB} | B → A: {bToA} | " +
+                $"Only on one server: {oneSide} | Pending: {pending}";
             btnApply.IsEnabled(pending > 0);
         }
 

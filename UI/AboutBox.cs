@@ -17,74 +17,61 @@ using System;
 using System.Reflection;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
-using SimpleDatabaseReplicator.Util;
 
 namespace SimpleDatabaseReplicator.UI
 {
-    partial class AboutBox : Window
+    /// <summary>"About" dialog: product name, version, description and project link.</summary>
+    public class AboutBox : Window
     {
+        private const string ProjectUrl = "https://github.com/GustavoHennig/SimpleDatabaseReplicator";
+        private const string DefaultDescription =
+            "Replicates data between databases: SQL Server, PostgreSQL, SQLite, MySQL and Firebird.";
+
         public AboutBox()
         {
+            string description = AssemblyDescription;
+            if (string.IsNullOrWhiteSpace(description))
+                description = DefaultDescription;
+
+            var badge = new Border
+            {
+                Width = 64,
+                Height = 64,
+                CornerRadius = 12,
+                Child = new Label().Text("DR").Bold().FontSize(24).Foreground(Color.White).CenterHorizontal().CenterVertical(),
+            };
+            badge.WithTheme((theme, element) => ((Border)element).Background = theme.Palette.Accent, true);
+
+            var text = new StackPanel();
+            text.Vertical();
+            text.Spacing(6);
+            text.Children(
+                new TextBlock { Text = AssemblyProduct, FontSize = 20 }.Bold(),
+                new TextBlock { Text = $"Version {AssemblyVersion}" },
+                new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap }.MaxWidth(440),
+                Ui.Hint(AssemblyCopyright),
+                Ui.Hint($"Settings file: {Util.Settings.SettingsFile}"),
+                Ui.Link(ProjectUrl, () => Ui.OpenUrl(ProjectUrl)));
+
+            var body = new StackPanel();
+            body.Horizontal();
+            body.Spacing(20);
+            body.Children(badge, text);
+
+            var content = new DockPanel();
+            content.Children(body, new Label().Text(AssemblyCompany).DockBottom());
+
             this.Title($"About {AssemblyTitle}")
-                .Fixed(420, 260)
-                .StartCenterScreen();
+                .Fixed(560, 280)
+                .StartCenterScreen()
+                .Content(
+                    new DockPanel()
+                        .Children(
+                            Ui.DialogFooter(Ui.DialogButton("OK", () => Close(), null).Primary()).DockBottom(),
+                            content.Padding(24, 20, 24, 12)));
 
-            this.Content(
-                new DockPanel()
-                    .Padding(16)
-                    .Spacing(12)
-                    .LastChildFill()
-                    .Children(
-                        new Button().Content("_OK")
-                            .Width(96)
-                            .DockBottom()
-                            .CenterHorizontal()
-                            .OnClick(Close),
-
-                        new StackPanel()
-                            .Vertical()
-                            .Spacing(6)
-                            .Children(
-                                new Label()
-                                    .Text(AssemblyProduct)
-                                    .Bold()
-                                    .FontSize(18d),
-
-                                new Label().Text($"Version {AssemblyVersion}"),
-                                new Label().Text(AssemblyCopyright),
-                                new Label().Text(AssemblyCompany),
-
-                                new Label()
-                                    .Text(ProjectUrl)
-                                    .Foreground(Color.FromRgb(0x30, 0x70, 0xc0))
-                                    .Cursor(CursorType.Hand)
-                                    .OnMouseUp(_ => OpenProjectUrl()),
-
-                                new TextBlock()
-                                    .Text(
-                                        "SimpleDatabaseReplicator replicates data between databases " +
-                                        "(SQL Server, PostgreSQL, SQLite, Oracle, MySQL, Firebird).")
-                                    .TextWrapping(TextWrapping.Wrap)
-                                    .MaxWidth(380)
-                            )
-                    ));
+            Ui.UseDialogKeys(this, () => Close());
         }
-
-        private void OpenProjectUrl()
-        {
-            try
-            {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ProjectUrl)
-                {
-                    UseShellExecute = true
-                });
-            }
-            catch (Exception)
-            {
-            }
-        }
-
-        private static string ProjectUrl => "https://github.com/GustavoHennig/SimpleDatabaseReplicator";
 
         #region Assembly Attribute Accessors
 
@@ -108,24 +95,15 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-        public string AssemblyVersion
-        {
-            get
-            {
-                return Assembly.GetExecutingAssembly().GetName().Version.ToString();
-            }
-        }
+        public string AssemblyVersion => Assembly.GetExecutingAssembly().GetName().Version.ToString();
 
         public string AssemblyDescription
         {
             get
             {
-                // Get all Description attributes on this assembly
                 object[] attributes = Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyDescriptionAttribute), false);
-                // If there aren't any Description attributes, return an empty string
                 if (attributes.Length == 0)
                     return "";
-                // If there is a Description attribute, return its value
                 return ((AssemblyDescriptionAttribute)attributes[0]).Description;
             }
         }
@@ -134,12 +112,9 @@ namespace SimpleDatabaseReplicator.UI
         {
             get
             {
-                // Get all Product attributes on this assembly
                 object[] attributes = Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyProductAttribute), false);
-                // If there aren't any Product attributes, return an empty string
                 if (attributes.Length == 0)
-                    return "";
-                // If there is a Product attribute, return its value
+                    return "Simple Database Replicator";
                 return ((AssemblyProductAttribute)attributes[0]).Product;
             }
         }
@@ -148,12 +123,9 @@ namespace SimpleDatabaseReplicator.UI
         {
             get
             {
-                // Get all Copyright attributes on this assembly
                 object[] attributes = Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyCopyrightAttribute), false);
-                // If there aren't any Copyright attributes, return an empty string
                 if (attributes.Length == 0)
                     return "";
-                // If there is a Copyright attribute, return its value
                 return ((AssemblyCopyrightAttribute)attributes[0]).Copyright;
             }
         }
@@ -162,12 +134,9 @@ namespace SimpleDatabaseReplicator.UI
         {
             get
             {
-                // Get all Company attributes on this assembly
                 object[] attributes = Assembly.GetExecutingAssembly().GetCustomAttributes(typeof(AssemblyCompanyAttribute), false);
-                // If there aren't any Company attributes, return an empty string
                 if (attributes.Length == 0)
                     return "";
-                // If there is a Company attribute, return its value
                 return ((AssemblyCompanyAttribute)attributes[0]).Company;
             }
         }

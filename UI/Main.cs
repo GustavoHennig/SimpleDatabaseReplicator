@@ -15,559 +15,731 @@
  **/
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
-using System.Threading.Tasks;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
-using SimpleDatabaseReplicator.DB;
 using SimpleDatabaseReplicator.Util;
 
 namespace SimpleDatabaseReplicator.UI
 {
     /// <summary>
-    /// Main window: replication job list, colored operation log and the command toolbar.
+    /// Main window: replication task list, colored operation log, command toolbar and menus.
     /// </summary>
     public class Main : Window
     {
-        private CancellationTokenSource cancellationTokenSource;
+        private const string ProductTitle = "Simple Database Replicator";
+        private const string ProjectUrl = "https://github.com/GustavoHennig/SimpleDatabaseReplicator";
 
-        private readonly LogView richTextBoxLog = new();
-        private GridView lvwJobs;
+        private readonly LogView logView = new();
         private readonly List<JobRow> jobRows = new();
+        private readonly List<Command> commands = new();
+        private readonly Label statusLabel = new();
 
-        private SplitPanel splitContainer1;
+        private GridView jobsGrid;
+        private List<GridViewColumn<JobRow>> jobsGridColumns;
+        private SplitPanel splitPanel;
 
         /// <summary>Row view for the job list.</summary>
         private sealed class JobRow
         {
             public ReplicationTaskInfo Job;
             public string StatusText = "";
-            public string ProgressText = "0";
+            public string LastRunText = "";
+            public double Progress = -1;
+            public bool HasErrors;
+            public bool IsRunning;
 
             /// <summary>Checkbox state, a UI-only concern like the legacy ListView check.</summary>
             public bool IsChecked;
+
+            /// <summary>Cancellation of this row's own run, so Abort reaches every running task.</summary>
+            public CancellationTokenSource RunCancellation;
         }
 
         public Main()
         {
-            lvwJobs = BuildJobsGrid();
+            CreateCommands();
+            jobsGrid = BuildJobsGrid();
 
             var version = Assembly.GetExecutingAssembly().GetName().Version.ToString();
 
-            this.Title($"{SimpleDatabaseReplicatorTitle} {version}")
-                .Resizable(900, 640, 640, 460)
+            this.Title($"{ProductTitle} {version}")
+                .Resizable(1180, 760, 880, 540)
                 .StartCenterScreen()
                 .Content(
                     new DockPanel()
                         .LastChildFill()
                         .Children(
+                            BuildMenu().DockTop(),
                             BuildToolbar().DockTop(),
+                            BuildStatusBar().DockBottom(),
+                            BuildBody()));
 
-                            splitContainer1 = new SplitPanel()
-                                .First(BuildJobsPanel())
-                                .Second(richTextBoxLog.StretchHorizontal())));
-
-            this.OnLoaded(() =>
-            {
-                LoadData();
-
-                double distance = Settings.Default.SplitterDistance;
-                if (distance > 0)
-                {
-                    splitContainer1.FirstLength = GridLength.Pixels(distance);
-                }
-            });
+            this.OnLoaded(LoadData);
 
             this.OnClosing(e =>
             {
-                if (cancellationTokenSource != null)
+                if (jobRows.Any(r => r.Job.IsRunning) &&
+                    !Dialogs.Confirm("Replication tasks are still running. Stop them and close anyway?", "Close"))
                 {
-                    cancellationTokenSource.Cancel();
+                    e.Cancel = true;
+                    return;
                 }
+
+                foreach (var row in jobRows)
+                    row.RunCancellation?.Cancel();
+
                 SavePersistedLayout();
                 Settings.Save();
             });
 
-            StartRefreshTimer();
-        }
-
-        private static string SimpleDatabaseReplicatorTitle => "Simple Database Replicator";
-
-        private void SavePersistedLayout()
-        {
-            if (splitContainer1?.FirstLength.GridUnitType == GridUnitType.Pixel)
+            // F5 runs the checked tasks and Delete removes the selected one, the usual list shortcuts.
+            PreviewKeyDown += e =>
             {
-                Settings.Default.SplitterDistance = (int)splitContainer1.FirstLength.Value;
-            }
-
-            var widths = Settings.Default.ReplicationTasksColumnWidths;
-            widths.Clear();
-            for (int i = 0; i < lvwJobsColumns.Count; i++)
-            {
-                var length = lvwJobsColumns[i].Width;
-                if (length.GridUnitType == GridUnitType.Pixel)
+                if (e.Key == Key.F5)
                 {
-                    widths[i] = (int)length.Value;
+                    e.Handled = true;
+                    RunChecked();
                 }
-            }
+                else if (e.Key == Key.Delete && CanEditSelected())
+                {
+                    e.Handled = true;
+                    DeleteSelected();
+                }
+            };
         }
 
-        private List<GridViewColumn<JobRow>> lvwJobsColumns;
+        #region Commands and menus
+
+        private Command CommandById(string id) => commands.First(c => c.Id == id);
+
+        private void Register(string id, string text, IconTemplate icon, Action execute, string description, Func<bool> canExecute = null)
+        {
+            var command = new Command(id, text, icon).Description(description);
+            commands.Add(command);
+            this.Commands.Register(command, execute, canExecute ?? (() => true));
+        }
+
+        private void CreateCommands()
+        {
+            Register("main.new", "New task", Icons.Add, () => AddJob(), "Create a new replication task");
+            Register("main.edit", "Edit", Icons.Edit, () => EditSelected(), "Edit the selected task", CanEditSelected);
+            Register("main.duplicate", "Duplicate", Icons.Duplicate, () => DuplicateSelected(), "Create a copy of the selected task", CanEditSelected);
+            Register("main.delete", "Delete", Icons.Delete, () => DeleteSelected(), "Delete the selected task", CanEditSelected);
+            Register("main.run", "Run checked", Icons.Play, () => RunChecked(), "Run every task marked with a check");
+            Register("main.abort", "Abort", Icons.Stop, () => AbortAll(), "Stop all running tasks", () => jobRows.Any(r => r.Job.IsRunning));
+            Register("main.preview", "Preview changes", Icons.Eye, () => PreviewSelected(), "Compare source and destination data of the selected task", () => SelectedRow() != null);
+            Register("main.schemaCompare", "Schema compare", Icons.Compare, () => OpenTool(() => new SchemaCompare()), "Compare two schemas and generate the alignment script");
+            Register("main.ddlExporter", "DDL export", Icons.Script, () => OpenTool(() => new DdlExporter()), "Export CREATE TABLE scripts from a database");
+            Register("main.connections", "Connections", Icons.Plug, () => OpenConnections(), "Manage the saved database connections");
+            Register("main.pglogical", "pglogical", Icons.Link, () => OpenTool(() => new PgLogicalReplicationManager()), "Manage bidirectional PostgreSQL replication with pglogical");
+            Register("main.settings", "Settings", Icons.Settings, () => OpenSettings(), "Application settings");
+            Register("main.exportSettings", "Export settings...", Icons.Export, () => new SettingsExportImportDialog(isExport: true).ShowDialog(this), "Save tasks, connections and preferences to a file");
+            Register("main.importSettings", "Import settings...", Icons.Import, () => ImportSettings(), "Load tasks, connections and preferences from a file");
+            Register("main.website", "Project website", Icons.Globe, () => Ui.OpenUrl(ProjectUrl), "Open the project page");
+            Register("main.about", "About", Icons.Info, () => new AboutBox().ShowDialog(this), "About Simple Database Replicator");
+            Register("main.exit", "Exit", null, () => Close(), "Close the application");
+        }
+
+        private MenuBar BuildMenu()
+        {
+            var fileMenu = new Menu()
+                .Item(CommandById("main.new"))
+                .Item(CommandById("main.edit"))
+                .Item(CommandById("main.duplicate"))
+                .Item(CommandById("main.delete"))
+                .Separator()
+                .Item(CommandById("main.exportSettings"))
+                .Item(CommandById("main.importSettings"))
+                .Separator()
+                .Item(CommandById("main.exit"));
+
+            var toolsMenu = new Menu()
+                .Item(CommandById("main.connections"))
+                .Item(CommandById("main.preview"))
+                .Item(CommandById("main.schemaCompare"))
+                .Item(CommandById("main.ddlExporter"))
+                .Item(CommandById("main.pglogical"))
+                .Separator()
+                .Item(CommandById("main.settings"));
+
+            var helpMenu = new Menu()
+                .Item(CommandById("main.website"))
+                .Item(CommandById("main.about"));
+
+            return new MenuBar()
+                .Item("File", fileMenu)
+                .Item("Tools", toolsMenu)
+                .Item("Help", helpMenu);
+        }
+
+        private Element BuildToolbar()
+        {
+            var bar = new ToolBar
+            {
+                ItemPresentation = CommandPresentationMode.TextAndIcon,
+                ItemToolTipMode = CommandToolTipMode.Description,
+            };
+
+            bar.Band(
+                Group("main.new", "main.edit", "main.duplicate", "main.delete"),
+                Group("main.run", "main.abort"),
+                Group("main.preview", "main.schemaCompare", "main.ddlExporter"),
+                Group("main.connections", "main.pglogical"));
+
+            return bar;
+        }
+
+        private ToolBarGroup Group(params string[] commandIds)
+        {
+            var group = new ToolBarGroup();
+            foreach (var id in commandIds)
+                group.Item(CommandById(id));
+            return group;
+        }
+
+        #endregion
+
+        #region Layout
+
+        private Element BuildBody()
+        {
+            splitPanel = new SplitPanel()
+                .First(BuildTasksPane())
+                .Second(BuildLogPane())
+                .MinFirst(260)
+                .MinSecond(140);
+
+            ApplyDefaultSplit();
+            return splitPanel;
+        }
+
+        private void ApplyDefaultSplit()
+        {
+            splitPanel.FirstLength = new GridLength(3, GridUnitType.Star);
+            splitPanel.SecondLength = new GridLength(2, GridUnitType.Star);
+        }
+
+        private UIElement BuildTasksPane()
+        {
+            var header = new DockPanel()
+                .Spacing(6)
+                .Padding(12, 10, 12, 6)
+                .Children(
+                    new StackPanel()
+                        .Horizontal()
+                        .Spacing(12)
+                        .Children(
+                            Ui.Link("Check all", () => SetAllChecked(true)),
+                            Ui.Link("Uncheck all", () => SetAllChecked(false)))
+                        .DockRight(),
+                    new Label().Text("Replication tasks").SemiBold());
+
+            return new DockPanel()
+                .Children(header.DockTop(), jobsGrid);
+        }
+
+        private UIElement BuildLogPane()
+        {
+            var clearButton = new Button();
+            clearButton.Content(Ui.WithIcon(Icons.Broom, "Clear"));
+            clearButton.OnClick(() => logView.Clear());
+
+            var header = new DockPanel()
+                .Spacing(6)
+                .Padding(12, 10, 12, 6)
+                .Children(
+                    clearButton.DockRight(),
+                    new Label().Text("Log").SemiBold());
+
+            return new DockPanel()
+                .Children(header.DockTop(), Ui.Card(logView.StretchHorizontal(), padding: 4));
+        }
+
+        private Element BuildStatusBar()
+        {
+            statusLabel.Text("Ready");
+
+            return new StackPanel()
+                .Vertical()
+                .Children(
+                    Ui.Divider(),
+                    new DockPanel()
+                        .Padding(12, 4, 12, 6)
+                        .Children(statusLabel));
+        }
 
         private GridView BuildJobsGrid()
         {
-            lvwJobsColumns = new List<GridViewColumn<JobRow>>
+            var checkColumn = new GridViewColumn<JobRow>()
+                .Header("")
+                .Width(36)
+                .Template(
+                    (ctx) => new CheckBox(),
+                    (CheckBox cb, JobRow row, int idx, TemplateContext tctx) =>
+                    {
+                        cb.IsChecked(row.IsChecked);
+                        cb.IsEnabled(!row.Job.IsRunning);
+                        Action<bool?> handler = v => { row.IsChecked = v == true; UpdateStatusText(); };
+                        cb.Tag = handler;
+                        cb.OnCheckStateChanged(handler);
+                    },
+                    (CheckBox cb, JobRow row, int idx, TemplateContext tctx) =>
+                    {
+                        if (cb.Tag is Action<bool?> handler)
+                        {
+                            cb.CheckedChanged -= handler;
+                            cb.Tag = null;
+                        }
+                    });
+
+            jobsGridColumns = new List<GridViewColumn<JobRow>>
             {
-                new GridViewColumn<JobRow>()
-                    .Header("")
-                    .Width(34)
-                    .Template(
-                        (ctx) => new CheckBox(),
-                        (CheckBox cb, JobRow row, int idx, TemplateContext tctx) =>
-                        {
-                            // Checked state lives only on the row view (UI concern), like the
-                            // legacy ListView checkbox column.
-                            cb.IsChecked(row.IsChecked);
-                            Action<bool?> handler = v => row.IsChecked = v == true;
-                            cb.Tag = handler;
-                            cb.OnCheckStateChanged(handler);
-                        },
-                        (CheckBox cb, JobRow row, int idx, TemplateContext tctx) =>
-                        {
-                            if (cb.Tag is Action<bool?> handler)
-                            {
-                                cb.CheckedChanged -= handler;
-                                cb.Tag = null;
-                            }
-                        }),
+                checkColumn,
                 new GridViewColumn<JobRow>()
                     .Header("Name")
                     .StarWidth(2)
-                    .Text(r => r.Job.JobName),
+                    .Text(r => r.Job.JobName ?? ""),
+                new GridViewColumn<JobRow>()
+                    .Header("Source → Destination")
+                    .StarWidth(3)
+                    .Text(r => ConnectionName(r.Job.SourceConnectionId) + "  →  " + ConnectionName(r.Job.DestinationConnectionId)),
+                new GridViewColumn<JobRow>()
+                    .Header("Last run")
+                    .Width(120)
+                    .Text(r => r.LastRunText),
                 new GridViewColumn<JobRow>()
                     .Header("Status")
-                    .StarWidth(1)
-                    .Text(r => r.StatusText),
-                new GridViewColumn<JobRow>()
-                    .Header("Progress")
-                    .Width(90)
-                    .Text(r => r.ProgressText)
+                    .StarWidth(2, minWidth: 120)
+                    .Template(
+                        (ctx) => new StackPanel()
+                            .Horizontal()
+                            .Spacing(8)
+                            .Children(
+                                new TextBlock().CenterVertical(),
+                                new ProgressBar { Minimum = 0, Maximum = 100, Width = 60, Height = 5 }.CenterVertical()),
+                        (StackPanel panel, JobRow row, int idx, TemplateContext tctx) =>
+                        {
+                            var children = panel.Children.ToArray();
+                            var text = (TextBlock)children[0];
+                            var bar = (ProgressBar)children[1];
+
+                            text.Text(row.StatusText);
+                            text.Foreground(row.IsRunning ? Ui.AccentColor : row.HasErrors ? Ui.ErrorColor : Ui.DimColor);
+
+                            bar.IsVisible = row.IsRunning;
+                            bar.IsIndeterminate = row.IsRunning && row.Progress < 0;
+                            bar.Value = Math.Max(0, row.Progress);
+
+                            // The full error list of the last run, one mouse hover away.
+                            panel.ToolTip(row.HasErrors
+                                ? string.Join("\n", row.Job.Errors.Take(12))
+                                : null);
+                        }),
             };
 
-            var grid = new GridView()
-                .Columns(lvwJobsColumns.ToArray())
-                .OnSelectionChanged(_ => { });
-            grid.ItemDoubleClicked += _ => EditSelectedItem();
+            var grid = new GridView();
+            grid.Columns(jobsGridColumns.ToArray());
+            grid.SelectionChanged += _ => RefreshCommands();
+            grid.ItemDoubleClicked += _ => EditSelected();
 
-            // Context menu with the same actions as the legacy ContextMenuStrip.
-            var cmdAdd = new Command("main.add", "_Add");
-            var cmdEdit = new Command("main.edit", "_Edit");
-            var cmdDuplicate = new Command("main.duplicate", "_Duplicate");
-            var cmdDelete = new Command("main.delete", "_Delete");
-
+            // Context menu with the same row actions as the toolbar.
             var rowMenu = new ContextMenu()
-                .Item(cmdAdd)
-                .Item(cmdEdit)
+                .Item(CommandById("main.edit"))
+                .Item(CommandById("main.duplicate"))
                 .Separator()
-                .Item(cmdDuplicate)
-                .Item(cmdDelete);
+                .Item(CommandById("main.delete"));
 
             grid.PrepareContainer<JobRow>((container, row, index, context) => container.ContextMenu = rowMenu);
-
-            grid.Commands.Register(cmdAdd, () => AddJob());
-            grid.Commands.Register(cmdEdit, (JobRow row) => EditSelectedItem());
-            grid.Commands.Register(cmdDuplicate, (JobRow row) => mniDuplicate_Click(row));
-            grid.Commands.Register(cmdDelete, (JobRow row) => DeleteJob(row));
 
             return grid;
         }
 
-        private UIElement BuildJobsPanel()
+        private void RefreshCommands()
         {
-            return lvwJobs.StretchHorizontal();
+            this.RequerySuggested();
         }
 
-        private UIElement BuildToolbar()
+        private static string ConnectionName(string id)
         {
-            var optionsMenu = new Menu()
-                .Item("Settings", OptionsCommand())
-                .Separator()
-                .Item("Export settings...", ExportCommand())
-                .Item("Import settings...", ImportCommand())
-                .Separator()
-                .Item("Web site", WebsiteCommand())
-                .Item("About", AboutCommand());
+            if (string.IsNullOrWhiteSpace(id))
+                return "(not set)";
 
-            return new StackPanel()
-                .Horizontal()
-                .Spacing(6)
-                .Padding(6)
-                .Children(
-                    new Button().Content("_New")
-                        .ToolTip("New replication task")
-                        .OnClick(tbtnNewJob_Click),
-                    new Button().Content("_Edit")
-                        .ToolTip("Edit selected task")
-                        .OnClick(btnEdit_Click),
-                    new Separator(),
-                    new Button().Content("_Run Checked")
-                        .ToolTip("Run all checked replication tasks")
-                        .OnClick(btnReplicateAll_Click),
-                    new Button().Content("_Abort")
-                        .ToolTip("Abort the running replication")
-                        .OnClick(btnAbort_Click),
-                    new Separator(),
-                    new Button().Content("_Preview Diff Changes")
-                        .ToolTip("Preview the differences for the selected task")
-                        .OnClick(btnPreview_Click),
-                    new Button().Content("_Schema Compare")
-                        .OnClick(btnSchemaCompare_Click),
-                    new Button().Content("_DDL Exporter")
-                        .OnClick(btnDdlExporter_Click),
-                    new Button().Content("_Manage connections...")
-                        .OnClick(btnManageConnections_Click),
-                    new Button().Content("_pglogical")
-                        .ToolTip("Gerenciar replicação bidirecional PostgreSQL com pglogical")
-                        .OnClick(btnPgLogical_Click),
-                    new DropDownButton()
-                        .Content("_Options")
-                        .DropDownMenu(optionsMenu));
+            var connection = Settings.Default.Connections
+                .FirstOrDefault(c => string.Equals(c.Id.ToString(), id, StringComparison.OrdinalIgnoreCase));
+            return connection?.Name ?? "(removed)";
         }
 
-        private Command OptionsCommand()
+        private static string FormatLastRun(ReplicationTaskInfo job)
         {
-            var cmd = new Command("main.options", "Settings");
-            this.Commands.Register(cmd, optionsToolStripMenuItem_Click);
-            return cmd;
+            return job.LastReplicationTime > Settings.Default.MinDateTime
+                ? job.LastReplicationTime.ToString("g", CultureInfo.CurrentCulture)
+                : "Never";
         }
 
-        private Command ExportCommand()
+        #endregion
+
+        #region Data binding
+
+        private void LoadData()
         {
-            var cmd = new Command("main.exportSettings", "Export settings...");
-            this.Commands.Register(cmd, exportSettingsToolStripMenuItem_Click);
-            return cmd;
-        }
+            SyncRows();
+            RebindJobs();
 
-        private Command ImportCommand()
-        {
-            var cmd = new Command("main.importSettings", "Import settings...");
-            this.Commands.Register(cmd, importSettingsToolStripMenuItem_Click);
-            return cmd;
-        }
-
-        private Command WebsiteCommand()
-        {
-            var cmd = new Command("main.website", "Web site");
-            this.Commands.Register(cmd, homepageToolStripMenuItem1_Click);
-            return cmd;
-        }
-
-        private Command AboutCommand()
-        {
-            var cmd = new Command("main.about", "About");
-            this.Commands.Register(cmd, aboutToolStripMenuItem1_Click);
-            return cmd;
-        }
-
-        private DispatcherTimer refreshTimer;
-
-        private void StartRefreshTimer()
-        {
-            refreshTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(1000));
-            refreshTimer.Tick += () => RefreshControls();
-            refreshTimer.Start();
-        }
-
-        private void AddJob()
-        {
-            ReplicationTaskInfo rti = new ReplicationTaskInfo("");
-            ReplicationTaskEdit ej = new ReplicationTaskEdit(rti);
-            ej.ShowDialog(Dialogs.ActiveWindow());
-
-            if (rti != null)
+            // Restore persisted column widths (the check column is fixed).
+            var widths = Settings.Default.ReplicationTasksColumnWidths;
+            for (int i = 1; i < jobsGridColumns.Count; i++)
             {
-                AddJobToTheList(rti);
+                if (widths.TryGetValue(i, out int width) && width >= 80 && width <= 600)
+                    jobsGridColumns[i].Width = GridLength.Pixels(width);
+            }
+
+            double distance = Settings.Default.SplitterDistance;
+            if (distance >= 200)
+                splitPanel.FirstLength = GridLength.Pixels(distance);
+
+            RefreshControls();
+        }
+
+        private void SavePersistedLayout()
+        {
+            if (splitPanel?.FirstLength.GridUnitType == GridUnitType.Pixel)
+                Settings.Default.SplitterDistance = (int)splitPanel.FirstLength.Value;
+
+            var widths = Settings.Default.ReplicationTasksColumnWidths;
+            widths.Clear();
+            for (int i = 1; i < jobsGridColumns.Count; i++)
+            {
+                var length = jobsGridColumns[i].Width;
+                if (length.GridUnitType == GridUnitType.Pixel)
+                    widths[i] = (int)length.Value;
             }
         }
 
-        private void Replicate(ReplicationTaskInfo job)
-        {
-            cancellationTokenSource = new CancellationTokenSource();
-            CancellationToken cancellationToken = cancellationTokenSource.Token;
-
-            Thread thread = new Thread(() =>
-            {
-                Replicator rt = new Replicator(new MessageHandler(
-                    MarshalToUi, LogStatus, LogError
-                ));
-                rt.Replicate(job, cancellationToken);
-                MarshalToUi(() => { });
-            });
-            thread.Name = "Replicator";
-            thread.Start();
-        }
-
-        private static void MarshalToUi(Action action)
-        {
-            if (Application.IsRunning)
-            {
-                Application.Current.Dispatcher?.BeginInvoke(action);
-            }
-            else
-            {
-                action();
-            }
-        }
-
-        private void LogError(string message)
-        {
-            MarshalToUi(() => richTextBoxLog.AppendError(message + "\n"));
-        }
-
-        private void LogStatus(string text)
-        {
-            MarshalToUi(() => richTextBoxLog.AppendStatus(text));
-        }
-
-        public void RefreshControls()
+        /// <summary>Adds rows for new tasks and drops rows of removed ones. True when the list changed.</summary>
+        private bool SyncRows()
         {
             bool changed = false;
-            foreach (ReplicationTaskInfo job in Settings.Default.ReplicationTasks)
+
+            foreach (var job in Settings.Default.ReplicationTasks)
             {
-                var row = jobRows.FirstOrDefault(r => ReferenceEquals(r.Job, job))
-                    ?? jobRows.FirstOrDefault(r => r.Job.Uid == job.Uid);
-                if (row == null)
-                {
-                    row = new JobRow { Job = job };
-                    jobRows.Add(row);
-                    changed = true;
-                }
-
-                var status = job.Status ?? "";
-                var progress = job.IsRunning
-                    ? Convert.ToDouble(job.PbValue * 100 / (job.PbMax + 0.1)).ToString("0.00")
-                    : " -- ";
-
-                if (row.StatusText != status || row.ProgressText != progress)
-                {
-                    row.StatusText = status;
-                    row.ProgressText = progress;
-                    changed = true;
-                }
+                if (jobRows.Any(r => r.Job.Uid == job.Uid))
+                    continue;
+                jobRows.Add(new JobRow { Job = job });
+                changed = true;
             }
 
-            // Remove rows whose job disappeared
             for (int i = jobRows.Count - 1; i >= 0; i--)
             {
-                var job = Settings.Default.ReplicationTasks.FirstOrDefault(j => j.Uid == jobRows[i].Job.Uid);
-                if (job == null)
+                var uid = jobRows[i].Job.Uid;
+                if (!Settings.Default.ReplicationTasks.Any(j => j.Uid == uid))
                 {
                     jobRows.RemoveAt(i);
                     changed = true;
                 }
             }
 
-            if (changed)
-            {
-                lvwJobs.ItemsSource = ItemsView.Create(jobRows.ToList());
-            }
+            return changed;
         }
 
-        private void EditSelectedItem()
+        private void RebindJobs()
         {
-            var selected = lvwJobs.SelectedItem as JobRow;
-            if (selected != null)
-            {
-                ReplicationTaskEdit ej = new ReplicationTaskEdit(selected.Job);
-                ej.ShowDialog(Dialogs.ActiveWindow());
-                RefreshControls();
-            }
+            var selectedUid = SelectedRow()?.Job.Uid;
+
+            jobsGrid.ItemsSource = ItemsView.Create(jobRows, r => r.Job.JobName, r => r.Job.Uid);
+
+            if (selectedUid != null)
+                SelectJob(selectedUid);
         }
 
-        private void LoadData()
+        /// <summary>Periodic refresh of the mutable cells without rebuilding the grid.</summary>
+        private void RefreshControls()
         {
-            jobRows.Clear();
+            bool structureChanged = SyncRows();
+            bool contentChanged = false;
 
-            foreach (ReplicationTaskInfo job in Settings.Default.ReplicationTasks)
+            foreach (var row in jobRows)
             {
-                AddJobToTheList(job);
-            }
+                var job = row.Job;
+                bool isRunning = job.IsRunning;
+                bool hasErrors = job.Errors.Count > 0;
 
-            lvwJobs.ItemsSource = ItemsView.Create(jobRows.ToList());
+                string status;
+                if (isRunning)
+                    status = job.Status ?? "Starting...";
+                else if (hasErrors)
+                    status = $"Failed - {job.Errors.Count} error(s)";
+                else if (job.LastReplicationTime > Settings.Default.MinDateTime)
+                    status = "Completed";
+                else
+                    status = "Not run yet";
 
-            // Restore persisted column widths
-            var widths = Settings.Default.ReplicationTasksColumnWidths;
-            for (int i = 0; i < lvwJobsColumns.Count && i < widths.Count; i++)
-            {
-                if (widths.TryGetValue(i, out int width) && width > 0)
+                double progress = isRunning && job.PbMax > 0
+                    ? Math.Min(100, job.PbValue * 100 / job.PbMax)
+                    : -1;
+                string lastRun = FormatLastRun(job);
+
+                if (row.StatusText != status || row.HasErrors != hasErrors || row.IsRunning != isRunning
+                    || Math.Abs(row.Progress - progress) > 0.05 || row.LastRunText != lastRun)
                 {
-                    lvwJobsColumns[i].Width = GridLength.Pixels(width);
+                    row.StatusText = status;
+                    row.HasErrors = hasErrors;
+                    row.IsRunning = isRunning;
+                    row.Progress = progress;
+                    row.LastRunText = lastRun;
+                    contentChanged = true;
                 }
             }
+
+            if (structureChanged)
+                RebindJobs();
+            else if (contentChanged)
+                (jobsGrid.ItemsSource as IItemsView)?.Invalidate();
+
+            UpdateStatusText();
+            RefreshCommands();
         }
 
-        private void AddJobToTheList(ReplicationTaskInfo job)
+        private void UpdateStatusText()
         {
-            jobRows.Add(new JobRow { Job = job });
+            int checkedCount = jobRows.Count(r => r.IsChecked);
+            int runningCount = jobRows.Count(r => r.Job.IsRunning);
+            int failedCount = jobRows.Count(r => r.Job.Errors.Count > 0);
+
+            var parts = new List<string> { Plural(jobRows.Count, "task") };
+            if (checkedCount > 0) parts.Add(Plural(checkedCount, "checked task"));
+            if (runningCount > 0) parts.Add(Plural(runningCount, "running task"));
+            if (failedCount > 0) parts.Add(Plural(failedCount, "task with errors"));
+            statusLabel.Text(string.Join("   ", parts));
+
         }
 
-        private ReplicationTaskInfo SelectedJob
+        private static string Plural(int count, string noun)
         {
-            get
-            {
-                var selected = lvwJobs.SelectedItem as JobRow;
-                if (selected != null)
-                {
-                    return selected.Job;
-                }
-                throw new Exception("No item selected");
-            }
+            return $"{count} {noun}{(count == 1 ? "" : "s")}";
         }
 
-        private void homepageToolStripMenuItem1_Click()
+        #endregion
+
+        #region Actions
+
+        private JobRow SelectedRow() => jobsGrid.SelectedItem as JobRow;
+
+        private bool CanEditSelected()
         {
-            try
-            {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
-                    "https://github.com/GustavoHennig/SimpleDatabaseReplicator")
-                {
-                    UseShellExecute = true
-                });
-            }
-            catch (Exception)
-            {
-            }
+            var row = SelectedRow();
+            return row != null && !row.Job.IsRunning;
         }
 
-        private void tbtnNewJob_Click() => AddJob();
-
-        private void btnEdit_Click() => EditSelectedItem();
-
-        private void btnReplicateAll_Click()
+        private void AddJob()
         {
-            foreach (var row in jobRows.Where(r => r.IsChecked))
-            {
-                Replicate(row.Job);
-            }
-        }
-
-        private void btnAbort_Click()
-        {
-            if (cancellationTokenSource != null)
-            {
-                cancellationTokenSource.Cancel();
-            }
-        }
-
-        private void aboutToolStripMenuItem1_Click()
-        {
-            AboutBox ab = new AboutBox();
-            ab.ShowDialog(Dialogs.ActiveWindow());
-        }
-
-        private void mniDuplicate_Click(JobRow row)
-        {
-            if (row?.Job == null)
+            var draft = new ReplicationTaskInfo("New task");
+            var editor = new ReplicationTaskEdit(draft);
+            editor.ShowDialog(this);
+            if (!editor.Confirmed)
                 return;
 
-            var clone = (ReplicationTaskInfo)row.Job.Clone();
-            Settings.Default.ReplicationTasks.Add(clone);
-            jobRows.Add(new JobRow { Job = clone });
-            lvwJobs.ItemsSource = ItemsView.Create(jobRows.ToList());
+            Settings.Default.ReplicationTasks.Add(draft);
             Settings.Save();
+            RefreshControls();
+            SelectJob(draft.Uid);
         }
 
-        private void DeleteJob(JobRow row)
+        private void EditSelected()
         {
-            if (row?.Job == null)
+            var row = SelectedRow();
+            if (row == null)
+                return;
+
+            // The editor works on a copy so Cancel never leaks changes into the saved task.
+            var draft = row.Job.DeepClone(newUid: false);
+            var editor = new ReplicationTaskEdit(draft);
+            editor.ShowDialog(this);
+            if (!editor.Confirmed)
+                return;
+
+            int index = Settings.Default.ReplicationTasks.FindIndex(t => t.Uid == draft.Uid);
+            if (index >= 0)
+                Settings.Default.ReplicationTasks[index] = draft;
+            row.Job = draft;
+            Settings.Save();
+            RefreshControls();
+        }
+
+        private void DuplicateSelected()
+        {
+            var row = SelectedRow();
+            if (row == null)
+                return;
+
+            var clone = row.Job.DeepClone();
+            clone.JobName = UniqueName((row.Job.JobName ?? "Task") + " (copy)");
+            Settings.Default.ReplicationTasks.Add(clone);
+            Settings.Save();
+            RefreshControls();
+            SelectJob(clone.Uid);
+        }
+
+        private void DeleteSelected()
+        {
+            var row = SelectedRow();
+            if (row == null)
+                return;
+
+            if (!Dialogs.Confirm($"Delete the task '{row.Job.JobName}'? The databases are not changed.", "Delete task"))
                 return;
 
             Settings.Default.ReplicationTasks.Remove(row.Job);
-            jobRows.Remove(row);
-            lvwJobs.ItemsSource = ItemsView.Create(jobRows.ToList());
             Settings.Save();
+            RefreshControls();
         }
 
-        private void optionsToolStripMenuItem_Click()
+        private string UniqueName(string baseName)
         {
-            new SettingsForm().ShowDialog(Dialogs.ActiveWindow());
+            string name = baseName;
+            int n = 2;
+            while (Settings.Default.ReplicationTasks.Any(t => string.Equals(t.JobName, name, StringComparison.OrdinalIgnoreCase)))
+                name = $"{baseName} {n++}";
+            return name;
         }
 
-        private void exportSettingsToolStripMenuItem_Click()
+        private void SelectJob(string uid)
         {
-            new SettingsExportImportDialog(isExport: true).ShowDialog(Dialogs.ActiveWindow());
+            for (int i = 0; i < jobRows.Count; i++)
+            {
+                if (jobRows[i].Job.Uid == uid)
+                {
+                    jobsGrid.SelectedIndex = i;
+                    break;
+                }
+            }
         }
 
-        private void importSettingsToolStripMenuItem_Click()
+        private void SetAllChecked(bool isChecked)
+        {
+            foreach (var row in jobRows)
+            {
+                if (!row.Job.IsRunning)
+                    row.IsChecked = isChecked;
+            }
+
+            (jobsGrid.ItemsSource as IItemsView)?.Invalidate();
+            UpdateStatusText();
+        }
+
+        private void RunChecked()
+        {
+            var toRun = jobRows.Where(r => r.IsChecked && !r.Job.IsRunning).ToList();
+            if (toRun.Count == 0)
+            {
+                Dialogs.Show("Mark at least one task with a check to run it.");
+                return;
+            }
+
+            foreach (var row in toRun)
+                StartRun(row);
+        }
+
+        private void StartRun(JobRow row)
+        {
+            row.RunCancellation = new CancellationTokenSource();
+            var token = row.RunCancellation.Token;
+            var job = row.Job;
+            job.Errors.Clear();
+            job.Status = "Starting...";
+
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    var replicator = new Replicator(new MessageHandler(MarshalToUi, LogStatus, LogError));
+                    replicator.Replicate(job, token);
+                }
+                finally
+                {
+                    MarshalToUi(() => { row.RunCancellation = null; RefreshControls(); });
+                }
+            })
+            { Name = "Replicator", IsBackground = true };
+            thread.Start();
+            RefreshControls();
+        }
+
+        private void AbortAll()
+        {
+            var running = jobRows.Where(r => r.RunCancellation != null).ToList();
+            if (running.Count == 0)
+                return;
+
+            foreach (var row in running)
+                row.RunCancellation?.Cancel();
+            LogStatus($"Abort requested for {running.Count} task(s)...");
+        }
+
+        private void PreviewSelected()
+        {
+            var row = SelectedRow();
+            if (row == null)
+                return;
+
+            Ui.Guard(() =>
+            {
+                var preview = new DataPreview();
+                preview.SetData(row.Job);
+                preview.Show(this);
+            });
+        }
+
+        private void OpenTool(Func<Window> factory)
+        {
+            Ui.Guard(() => factory().Show(this));
+        }
+
+        private void OpenConnections()
+        {
+            new ConnectionsManager().ShowDialog(this);
+            RefreshControls();
+        }
+
+        private void OpenSettings()
+        {
+            new SettingsForm().ShowDialog(this);
+        }
+
+        private void ImportSettings()
         {
             var dialog = new SettingsExportImportDialog(isExport: false);
-            dialog.ShowDialog(Dialogs.ActiveWindow());
+            dialog.ShowDialog(this);
             if (dialog.Completed)
                 LoadData();
         }
 
-        private void lvwJobs_MouseDoubleClick() => EditSelectedItem();
+        #endregion
 
-        private void btnPreview_Click()
+        #region Logging
+
+        private static void MarshalToUi(Action action)
         {
-            try
-            {
-                DataPreview dataPreview = new DataPreview();
-                var selected = lvwJobs.SelectedItem as JobRow;
-                dataPreview.SetData(selected.Job);
-                dataPreview.Show(this);
-            }
-            catch (Exception ex)
-            {
-                Dialogs.Show(ex.Message);
-            }
+            if (Application.IsRunning)
+                Application.Current.Dispatcher?.BeginInvoke(action);
+            else
+                action();
         }
 
-        private void btnSchemaCompare_Click()
+        private void LogError(string message)
         {
-            try
-            {
-                var form = new SchemaCompare();
-                form.Show(this);
-            }
-            catch (Exception ex)
-            {
-                Dialogs.Show(ex.Message);
-            }
+            MarshalToUi(() => logView.AppendError(message + Environment.NewLine));
         }
 
-        private void btnDdlExporter_Click()
+        private void LogStatus(string text)
         {
-            try
-            {
-                var form = new DdlExporter();
-                form.Show(this);
-            }
-            catch (Exception ex)
-            {
-                Dialogs.Show(ex.Message);
-            }
+            // Status messages are streamed in chunks by the engine; lines end where it says so.
+            MarshalToUi(() => logView.AppendStatus(text));
         }
 
-        private void btnManageConnections_Click()
-        {
-            var frm = new ConnectionsManager();
-            frm.ShowDialog(this);
-        }
-
-        private void btnPgLogical_Click()
-        {
-            try
-            {
-                var form = new PgLogicalReplicationManager();
-                form.Show(this);
-            }
-            catch (Exception ex)
-            {
-                Dialogs.Show(ex.Message);
-            }
-        }
+        #endregion
     }
 }

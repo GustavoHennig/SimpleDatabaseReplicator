@@ -94,23 +94,29 @@ namespace SimpleDatabaseReplicator
             return base.GetHashCode();
         }
 
+        /// <summary>
+        /// Creates a fully independent copy (tables, columns and filters included). The copy
+        /// must never share child objects with the original, otherwise editing a duplicate
+        /// would silently change the source task.
+        /// </summary>
+        public ReplicationTaskInfo DeepClone(bool newUid = true)
+        {
+            // A JSON round trip is the single source of truth for the persisted shape and
+            // also drops the runtime-only state (status, progress, errors).
+            var clone = System.Text.Json.JsonSerializer.Deserialize<ReplicationTaskInfo>(
+                System.Text.Json.JsonSerializer.Serialize(this));
+            clone.Uid = newUid ? Guid.NewGuid().ToString() : Uid;
+            clone.SourceTables ??= new List<TableInfo>();
+            clone.DestinationTables ??= new List<TableInfo>();
+            clone.IgnoreFields ??= new List<string>();
+            clone.PostUpdateSQL ??= "";
+            clone.RetrieveDataCondition ??= "";
+            return clone;
+        }
+
         public object Clone()
         {
-            return new ReplicationTaskInfo(this.JobName)
-            {
-                Enabled = Enabled,
-                IgnoreFields = IgnoreFields,
-                PostUpdateSQL = PostUpdateSQL,
-                RetrieveDataCondition = RetrieveDataCondition,
-                DbProviderDestination = DbProviderDestination,
-                DbProviderSource = DbProviderSource,
-                ConnectionStringDestination = ConnectionStringDestination,
-                ConnectionStringSource = ConnectionStringSource,
-                SourceConnectionId = SourceConnectionId,
-                DestinationConnectionId = DestinationConnectionId,
-                SourceTables = SourceTables,
-                Uid = Guid.NewGuid().ToString()
-            };
+            return DeepClone();
         }
     }
 

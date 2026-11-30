@@ -16,291 +16,381 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
 using SimpleDatabaseReplicator.DB;
-using SimpleDatabaseReplicator.Util;
-using static SimpleDatabaseReplicator.TableInfo;
+using SimpleDatabaseReplicator.SQL.Databases;
 
 namespace SimpleDatabaseReplicator.UI
 {
     /// <summary>
-    /// Edits the replication settings of a single table: sync mode, batching, key columns and
-    /// the replicated column set. The legacy PropertyGrid is replaced by explicit editors
-    /// covering exactly the TableInfo properties this dialog manages.
+    /// Edits how one table is replicated: sync mode, batching, key column and the set of
+    /// replicated columns. The dialog works on a copy of the table and only writes it back
+    /// when the user saves, so Cancel never changes the task.
     /// </summary>
     public class ReplicationTableEdit : Window
     {
-        private TableInfo tableSyncInfo;
-        private ReplicationTaskInfo replicationTaskInfo;
+        /// <summary>Whether the dialog was closed with Save.</summary>
+        public bool Confirmed { get; private set; }
 
+        private readonly TableInfo table;
+        private readonly TableInfo target;
+        private readonly string sourceConnectionString;
+        private readonly DbTypeEnum sourceProvider;
+
+        private readonly TextBox txtSchema = new();
         private readonly TextBox txtTableName = new();
-        private readonly TextBox txtColumnKey = new();
-        private readonly TextBox txtColumnOrderBy = new();
+        private readonly TextBox txtKeyColumn = new();
+        private readonly TextBox txtOrderByColumn = new();
         private readonly TextBox txtBatchSize = new();
         private readonly ComboBox cmbSyncMode = new();
-        private readonly Label lnkLoadSchema = new();
-        private GridView lvwColumnsDetails;
+        private readonly CheckBox chkIdentitySync = new();
+        private readonly CheckBox chkIgnoreConflicts = new();
+        private readonly Label modeHint = new();
+        private readonly Label schemaStatus = new();
+        private readonly Label columnsCount = new();
+        private readonly Button btnReload = new();
+
+        private GridView columnsGrid;
 
         private static readonly string[] SyncModeNames =
         {
-            "All at once (entire table in memory)",
-            "By Id range",
-            "By Limit/Offset"
+            "All at once",
+            "By key range",
+            "By limit/offset"
         };
 
-        public ReplicationTableEdit()
+        private static readonly string[] SyncModeHints =
         {
-            cmbSyncMode = new ComboBox()
-                .Items(SyncModeNames)
-                .StretchHorizontal()
-                .OnSelectionChanged(_ => CmbSyncMode_SelectedIndexChanged());
+            "Loads the whole table in memory and compares it with the destination. Best for small and medium tables.",
+            "Reads the source in batches delimited by a numeric key range. Best for large tables with an indexed numeric key.",
+            "Reads the source in batches with LIMIT/OFFSET ordered by the order-by column. Large changes may need several runs to converge."
+        };
 
-            lnkLoadSchema = new Label()
-                .Text("Load Schema")
-                .Foreground(Color.FromRgb(0x30, 0x70, 0xc0))
-                .Cursor(CursorType.Hand)
-                .OnMouseUp(_ => LnkLoadSchema_LinkClicked());
+        public ReplicationTableEdit(TableInfo table, string sourceConnectionString, DbTypeEnum sourceProvider)
+        {
+            this.target = table ?? throw new ArgumentNullException(nameof(table));
+            this.table = table.DeepClone();
+            this.sourceConnectionString = sourceConnectionString;
+            this.sourceProvider = sourceProvider;
 
-            lvwColumnsDetails = BuildColumnsGrid();
+            columnsGrid = BuildColumnsGrid();
+
+            txtKeyColumn.Placeholder("Auto-detected from the primary key");
+            txtOrderByColumn.Placeholder("Indexed column, e.g. created_at");
+            cmbSyncMode.Items(SyncModeNames);
+            cmbSyncMode.OnSelectionChanged(_ => ApplyMode());
+            chkIdentitySync.Content("Synchronize identity / sequence values");
+            chkIgnoreConflicts.Content("Continue when a row conflicts, instead of failing the table");
+            btnReload.Content(Ui.WithIcon(Icons.Refresh, "Reload columns"));
+            btnReload.OnClick(() => _ = ReloadColumnsAsync());
+
+            var cancelButton = Ui.DialogButton("Cancel", () => Close(), null);
+            var saveButton = Ui.DialogButton("Save", Save, Icons.Save).Primary();
 
             this.Title("Table replication settings")
-                .Resizable(640, 560, 480, 420)
-                .StartCenterScreen()
+                .Resizable(760, 680, 640, 520)
                 .Content(
                     new DockPanel()
-                        .Padding(12)
-                        .Spacing(10)
                         .LastChildFill()
                         .Children(
-                            BuildButtonRow().DockBottom(),
+                            BuildHeader().DockTop(),
+                            Ui.DialogFooter(cancelButton, saveButton).DockBottom(),
+                            BuildColumnsSection()));
 
-                            new ScrollViewer()
-                                .VerticalScroll(ScrollMode.Auto)
-                                .Content(
-                                    new StackPanel()
-                                        .Vertical()
-                                        .Spacing(8)
-                                        .Children(
-                                            new Grid()
-                                                .Columns("Auto,*,Auto")
-                                                .Rows("Auto,Auto,Auto,Auto,Auto")
-                                                .Spacing(6)
-                                                .Children(
-                                                    new Label().Text("Table name:").GridPosition(0, 0).CenterVertical(),
-                                                    txtTableName.StretchHorizontal().GridPosition(0, 1),
-                                                    lnkLoadSchema.GridPosition(0, 2).CenterVertical(),
-
-                                                    new Label().Text("Sync mode:").GridPosition(1, 0).CenterVertical(),
-                                                    cmbSyncMode.GridPosition(1, 1, 1, 2),
-
-                                                    new Label().Text("Batch size:").GridPosition(2, 0).CenterVertical(),
-                                                    txtBatchSize.StretchHorizontal().GridPosition(2, 1),
-
-                                                    new Label().Text("Column Key:").GridPosition(3, 0).CenterVertical(),
-                                                    txtColumnKey.StretchHorizontal().GridPosition(3, 1),
-
-                                                    new Label().Text("Column Order By:").GridPosition(4, 0).CenterVertical(),
-                                                    txtColumnOrderBy.StretchHorizontal().GridPosition(4, 1)),
-
-                                            new Label().Text("Columns list").SemiBold(),
-                                            lvwColumnsDetails
-                                                .StretchHorizontal()
-                                                .StretchVertical()
-                                                .Height(260)
-                                        ))
-                        ));
-
-            this.OnLoaded(() => GraphicMapping_Load());
+            Ui.UseDialogKeys(this, null);
+            LoadData();
         }
 
-        private Element BuildButtonRow()
+        #region Layout
+
+        private Element BuildHeader()
+        {
+            var location = new Grid()
+                .Columns("*,*,Auto")
+                .Spacing(8)
+                .Children(
+                    Field("Schema", txtSchema).GridPosition(0, 0),
+                    Field("Table name", txtTableName).GridPosition(0, 1),
+                    btnReload.GridPosition(0, 2).CenterVertical());
+
+            var modeRow = new Grid()
+                .Columns("Auto,*")
+                .Spacing(10)
+                .Children(
+                    new Label().Text("Sync mode").CenterVertical().GridPosition(0, 0),
+                    cmbSyncMode.StretchHorizontal().GridPosition(0, 1));
+
+            var options = new StackPanel()
+                .Horizontal()
+                .Spacing(24)
+                .Children(chkIdentitySync.CenterVertical(), chkIgnoreConflicts.CenterVertical());
+
+            var batching = new Grid()
+                .Columns("*,*,*")
+                .Spacing(10)
+                .Children(
+                    Field("Key column", txtKeyColumn.StretchHorizontal()).GridPosition(0, 0),
+                    Field("Order by", txtOrderByColumn.StretchHorizontal()).GridPosition(0, 1),
+                    Field("Batch size", txtBatchSize.StretchHorizontal()).GridPosition(0, 2));
+
+            var form = new StackPanel();
+            form.Vertical();
+            form.Spacing(14);
+            form.Padding(16, 14, 16, 12);
+            form.Children(location, modeRow, modeHint, options, batching, schemaStatus);
+
+            return form;
+        }
+
+        /// <summary>Stacks a small caption over a control (labels above fields).</summary>
+        private static Element Field(string caption, UIElement control)
         {
             return new StackPanel()
-                .Horizontal()
-                .Spacing(8)
-                .CenterHorizontal()
-                .Children(
-                    new Button().Content("_OK").Width(96).OnClick(BtnOk_Click),
-                    new Button().Content("_Cancel").Width(96).OnClick(BtnCancel_Click));
+                .Vertical()
+                .Spacing(4)
+                .Children(Ui.Caption(caption), control);
+        }
+
+        private Element BuildColumnsSection()
+        {
+            var header = Ui.SectionHeader(
+                "Columns",
+                Ui.Link("All", () => SetAllColumns(true)),
+                Ui.Link("None", () => SetAllColumns(false)),
+                columnsCount);
+
+            return new DockPanel()
+                .Padding(16, 0, 16, 12)
+                .Spacing(6)
+                .Children(header.DockTop(), columnsGrid);
         }
 
         private GridView BuildColumnsGrid()
         {
-            return new GridView()
-                .Columns(
-                    new GridViewColumn<TableColumn>()
-                        .Header("")
-                        .Width(36)
-                        .Template(
-                            (ctx) => new CheckBox(),
-                            (CheckBox cb, TableColumn col, int idx, TemplateContext tctx) =>
-                            {
-                                cb.IsChecked(col.Checked);
-                                Action<bool?> handler = v => col.Checked = v == true;
-                                cb.Tag = handler;
-                                cb.OnCheckStateChanged(handler);
-                            },
-                            (CheckBox cb, TableColumn col, int idx, TemplateContext tctx) =>
-                            {
-                                if (cb.Tag is Action<bool?> handler)
-                                {
-                                    cb.CheckedChanged -= handler;
-                                    cb.Tag = null;
-                                }
-                            }),
-                    new GridViewColumn<TableColumn>()
-                        .Header("Name")
-                        .StarWidth(2)
-                        .Text(c => c.Name),
-                    new GridViewColumn<TableColumn>()
-                        .Header("Type")
-                        .StarWidth(1)
-                        .Text(c => c.TypeName),
-                    new GridViewColumn<TableColumn>()
-                        .Header("DB Type")
-                        .StarWidth(1)
-                        .Text(c => c.DbTypeName),
-                    new GridViewColumn<TableColumn>()
-                        .Header("PK")
-                        .Width(50)
-                        .Text(c => c.IsKey ? "PK" : ""));
-        }
-
-        internal void SetTable(TableInfo tableSyncInfo)
-        {
-            this.tableSyncInfo = tableSyncInfo;
-        }
-
-        internal void ReplicationTaskInfo(ReplicationTaskInfo jobEditting)
-        {
-            replicationTaskInfo = jobEditting;
-        }
-
-        private void GraphicMapping_Load()
-        {
-            if (!tableSyncInfo.IsSchemaLoaded)
-            {
-                LoadSchema();
-            }
-
-            txtColumnKey.Text = tableSyncInfo.ColumnKeyName;
-            txtTableName.Text = tableSyncInfo.TableName;
-            cmbSyncMode.SelectedIndex = (int)tableSyncInfo.SynchronizationMode;
-            txtBatchSize.Text = tableSyncInfo.SyncRangeSize.ToString();
-            txtColumnOrderBy.Text = tableSyncInfo.ColumnOrderByName;
-
-            LoadColumnsList();
-        }
-
-        private void BtnOk_Click()
-        {
-            try
-            {
-                SyncMode syncMode = (SyncMode)cmbSyncMode.SelectedIndex;
-
-                if (syncMode == SyncMode.ByIdRange || syncMode == SyncMode.ByLimitOffset)
-                {
-                    if (int.TryParse(txtBatchSize.Text, out int idRangeSize) && idRangeSize > 0)
+            var checkColumn = new GridViewColumn<TableColumn>()
+                .Header("")
+                .Width(36)
+                .Template(
+                    (ctx) => new CheckBox(),
+                    (CheckBox cb, TableColumn column, int idx, TemplateContext tctx) =>
                     {
-                        tableSyncInfo.SyncRangeSize = idRangeSize;
-                    }
-                    else
+                        cb.IsChecked(column.Checked);
+                        Action<bool?> handler = v =>
+                        {
+                            column.Checked = v == true;
+                            UpdateColumnsCount();
+                        };
+                        cb.Tag = handler;
+                        cb.OnCheckStateChanged(handler);
+                    },
+                    (CheckBox cb, TableColumn column, int idx, TemplateContext tctx) =>
                     {
-                        throw new ApplicationException("Invalid Batch Size");
-                    }
+                        if (cb.Tag is Action<bool?> handler)
+                        {
+                            cb.CheckedChanged -= handler;
+                            cb.Tag = null;
+                        }
+                    });
 
-                    if (string.IsNullOrEmpty(txtColumnKey.Text))
-                    {
-                        txtColumnKey.Focus();
-                        throw new ApplicationException("Column Key is required for this mode");
-                    }
-                }
+            var grid = new GridView();
+            grid.Columns(
+                checkColumn,
+                new GridViewColumn<TableColumn>()
+                    .Header("Name")
+                    .StarWidth(2)
+                    .Text(c => c.Name ?? ""),
+                new GridViewColumn<TableColumn>()
+                    .Header("Type")
+                    .StarWidth(1)
+                    .Text(c => c.TypeName ?? ""),
+                new GridViewColumn<TableColumn>()
+                    .Header("DB type")
+                    .StarWidth(1)
+                    .Text(c => c.DbTypeName ?? ""),
+                new GridViewColumn<TableColumn>()
+                    .Header("Key")
+                    .Width(60)
+                    .Text(c => c.IsKey ? "PK" : ""));
 
-                if (syncMode == SyncMode.ByLimitOffset && string.IsNullOrEmpty(txtColumnOrderBy.Text))
-                {
-                    txtColumnOrderBy.Focus();
-                    throw new ApplicationException("Column Order By is required for ByLimitOffset mode");
-                }
-
-                tableSyncInfo.SynchronizationMode = syncMode;
-                tableSyncInfo.ColumnKeyName = txtColumnKey.Text;
-                tableSyncInfo.ColumnOrderByName = txtColumnOrderBy.Text;
-
-                List<TableColumn> checkedList = GetCheckedItems().ToList();
-
-                foreach (var v in checkedList)
-                    v.Checked = true;
-
-                foreach (var v in tableSyncInfo.Columns.Except(checkedList))
-                    v.Checked = false;
-
-                tableSyncInfo.TableName = txtTableName.Text;
-                Confirmed = true;
-                Close();
-            }
-            catch (Exception ex)
-            {
-                Dialogs.ShowError(ex.Message);
-            }
+            return grid;
         }
 
-        /// <summary>
-        /// Whether the dialog finished with OK.
-        /// </summary>
-        public bool Confirmed { get; private set; }
+        #endregion
 
-        private IEnumerable<TableColumn> GetCheckedItems()
+        #region Data
+
+        private void LoadData()
         {
-            foreach (var col in tableSyncInfo.Columns)
-            {
-                if (col.Checked)
-                {
-                    yield return col;
-                }
-            }
+            txtSchema.Text(table.TableSchema ?? "");
+            txtTableName.Text(table.TableName ?? "");
+
+            int mode = (int)table.SynchronizationMode;
+            cmbSyncMode.SelectedIndex = mode >= 0 && mode < SyncModeNames.Length ? mode : 0;
+
+            txtKeyColumn.Text(table.ColumnKeyName ?? "");
+            txtOrderByColumn.Text(table.ColumnOrderByName ?? "");
+            txtBatchSize.Text(table.SyncRangeSize.ToString());
+            chkIdentitySync.IsChecked(table.EnableIdentitySync);
+            chkIgnoreConflicts.IsChecked(table.IgnoreConflictErrors);
+
+            RefreshColumns();
+            UpdateSchemaStatus();
         }
 
-        private void BtnCancel_Click()
+        private void RefreshColumns()
         {
+            columnsGrid.ItemsSource = ItemsView.Create(
+                table.Columns.ToList(),
+                c => c.Name ?? "",
+                c => table.Columns.IndexOf(c));
+            UpdateColumnsCount();
+        }
+
+        private void UpdateColumnsCount()
+        {
+            columnsCount.Text($"{table.Columns.Count(c => c.Checked)} of {table.Columns.Count} replicated");
+        }
+
+        private void UpdateSchemaStatus()
+        {
+            schemaStatus.Text(table.Columns.Count == 0
+                ? "The column list is empty until it is loaded from the source database."
+                : "");
+        }
+
+        private void ApplyMode()
+        {
+            int index = cmbSyncMode.SelectedIndex;
+            if (index < 0 || index >= SyncModeHints.Length)
+                return;
+
+            modeHint.Text(SyncModeHints[index]);
+
+            var mode = (TableInfo.SyncMode)index;
+            bool isBatched = mode != TableInfo.SyncMode.AllAtOnce;
+            txtBatchSize.IsEnabled(isBatched);
+            txtOrderByColumn.IsEnabled(mode == TableInfo.SyncMode.ByLimitOffset);
+        }
+
+        private void SetAllColumns(bool isChecked)
+        {
+            foreach (var column in table.Columns)
+                column.Checked = isChecked;
+            RefreshColumns();
+        }
+
+        #endregion
+
+        #region Schema loading
+
+        private async Task ReloadColumnsAsync()
+        {
+            table.TableSchema = (txtSchema.Text ?? "").Trim();
+            table.TableName = (txtTableName.Text ?? "").Trim();
+            table.FormattedTableName = string.IsNullOrEmpty(table.TableSchema)
+                ? table.TableName
+                : $"{table.TableSchema}.{table.TableName}";
+
+            if (string.IsNullOrWhiteSpace(table.TableName))
+            {
+                schemaStatus.Foreground(Ui.ErrorColor).Text("Enter the table name first.");
+                return;
+            }
+
+            schemaStatus.Foreground(Ui.DimColor).Text("Reading the columns from the source database…");
+            btnReload.IsEnabled(false);
+
+            var result = await Task.Run(() =>
+            {
+                try
+                {
+                    // The loader appends to the key list, so start from a clean list.
+                    table.Keys.Clear();
+                    using var db = DbCon.Create(sourceConnectionString, sourceProvider);
+                    DbSchemaLoader.LoadTableInfoSchema(db, table);
+                    return (ok: true, error: (string)null);
+                }
+                catch (Exception ex)
+                {
+                    return (ok: false, error: ex.Message);
+                }
+            });
+
+            btnReload.IsEnabled(true);
+
+            if (!result.ok)
+            {
+                schemaStatus.Foreground(Ui.ErrorColor).Text("Could not read the columns: " + result.error);
+                return;
+            }
+
+            if (table.Keys.Count == 1)
+                txtKeyColumn.Text(table.Keys[0]);
+
+            RefreshColumns();
+            UpdateSchemaStatus();
+            schemaStatus.Foreground(Ui.SuccessColor).Text($"Loaded {table.Columns.Count} columns from {table.FormattedTableName}.");
+        }
+
+        #endregion
+
+        #region Save
+
+        private void Save()
+        {
+            table.TableSchema = (txtSchema.Text ?? "").Trim();
+            table.TableName = (txtTableName.Text ?? "").Trim();
+            table.FormattedTableName = string.IsNullOrEmpty(table.TableSchema)
+                ? table.TableName
+                : $"{table.TableSchema}.{table.TableName}";
+
+            if (string.IsNullOrWhiteSpace(table.TableName))
+            {
+                Dialogs.Show("Enter the table name.");
+                txtTableName.Focus();
+                return;
+            }
+
+            var mode = (TableInfo.SyncMode)Math.Max(cmbSyncMode.SelectedIndex, 0);
+            table.ColumnKeyName = (txtKeyColumn.Text ?? "").Trim();
+            table.ColumnOrderByName = (txtOrderByColumn.Text ?? "").Trim();
+
+            if (mode != TableInfo.SyncMode.AllAtOnce)
+            {
+                if (!int.TryParse(txtBatchSize.Text, out int batchSize) || batchSize <= 0)
+                {
+                    Dialogs.Show("Batch size must be a positive whole number.");
+                    txtBatchSize.Focus();
+                    return;
+                }
+                table.SyncRangeSize = batchSize;
+
+                if (table.ColumnKeyName.Length == 0)
+                {
+                    Dialogs.Show("Key column is required for batched sync modes.");
+                    txtKeyColumn.Focus();
+                    return;
+                }
+            }
+
+            if (mode == TableInfo.SyncMode.ByLimitOffset && table.ColumnOrderByName.Length == 0)
+            {
+                Dialogs.Show("Order by column is required for the limit/offset mode.");
+                txtOrderByColumn.Focus();
+                return;
+            }
+
+            table.SynchronizationMode = mode;
+            table.EnableIdentitySync = chkIdentitySync.IsChecked == true;
+            table.IgnoreConflictErrors = chkIgnoreConflicts.IsChecked == true;
+
+            table.CopyTo(target);
+            Confirmed = true;
             Close();
         }
 
-        private void LnkLoadSchema_LinkClicked()
-        {
-            tableSyncInfo.TableName = txtTableName.Text;
-            LoadSchema();
-            LoadColumnsList();
-        }
-
-        private void LoadColumnsList()
-        {
-            lvwColumnsDetails.ItemsSource = ItemsView.Create(tableSyncInfo.Columns.ToList());
-        }
-
-        private void LoadSchema()
-        {
-            try
-            {
-                lnkLoadSchema.Text = "Load Schema (...)";
-                using (DbCon db = DbCon.Create(replicationTaskInfo.ConnectionStringSource, replicationTaskInfo.DbProviderSource))
-                {
-                    DbSchemaLoader.LoadTableInfoSchema(db, tableSyncInfo);
-                }
-                txtColumnKey.Text = string.Join(",", tableSyncInfo.Keys);
-
-                lnkLoadSchema.Text = "Load Schema (ok)";
-            }
-            catch (Exception)
-            {
-                lnkLoadSchema.Text = "Load Schema (failed)";
-            }
-        }
-
-        private void CmbSyncMode_SelectedIndexChanged()
-        {
-            // The old form enabled/disabled fields by mode; batching/key stay available so the
-            // user can pre-configure them before switching modes.
-        }
+        #endregion
     }
 }

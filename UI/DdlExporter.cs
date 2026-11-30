@@ -16,11 +16,20 @@ namespace SimpleDatabaseReplicator.UI
     /// </summary>
     public class DdlExporter : Window
     {
+        private const string MonoFont = "Consolas";
+
         private readonly ComboBox cmbSource = new();
         private readonly CheckBox chkIncludeIndexes = new();
         private readonly CheckBox chkIncludeFks = new();
         private readonly CheckBox chkUseGuards = new();
         private readonly MultiLineTextBox rtbResults = new();
+        private readonly Button btnLoad = new();
+        private readonly Button btnGenerate = new();
+        private readonly Button btnExport = new();
+        private readonly Button btnCopy = new();
+        private readonly Label lblObjects = new();
+        private readonly Label lblScript = new();
+        private readonly Label emptyHint = new();
         private GridView lvObjects;
 
         /// <summary>Row view for the object list with a mutable checked flag.</summary>
@@ -36,208 +45,331 @@ namespace SimpleDatabaseReplicator.UI
         {
             lvObjects = BuildObjectsGrid();
 
-            chkIncludeIndexes.Content("Include indexes").Check();
-            chkIncludeFks.Content("Include foreign keys").Check();
-            chkUseGuards.Content("Use IF EXISTS guards").Check();
+            chkIncludeIndexes.Content("Indexes").Check();
+            chkIncludeFks.Content("Foreign keys").Check();
+            chkUseGuards.Content("IF EXISTS guards");
 
-            rtbResults.IsReadOnly().AcceptTab(false);
+            cmbSource.StretchHorizontal();
+            cmbSource.Placeholder("Select the source…");
 
-            this.Title("DDL Exporter")
-                .Resizable(880, 620, 640, 460)
-                .StartCenterScreen()
+            rtbResults.IsReadOnly();
+            rtbResults.FontFamily(MonoFont);
+            rtbResults.Wrap(false);
+
+            btnLoad.Content(Ui.WithIcon(Icons.Database, "Load tables"));
+            btnLoad.OnClick(() => _ = LoadObjectsAsync());
+
+            btnGenerate.Content(Ui.WithIcon(Icons.Script, "Generate script"));
+            btnGenerate.OnClick(() => _ = GenerateAsync());
+            btnGenerate.Disable();
+
+            btnExport.Content(Ui.WithIcon(Icons.Export, "Export…"));
+            btnExport.OnClick(ExportScript);
+            btnExport.Disable();
+
+            btnCopy.Content(Ui.WithIcon(Icons.Copy, "Copy"));
+            btnCopy.OnClick(() => Application.Current.PlatformServices.Clipboard?.TrySetText(rtbResults.Text));
+            btnCopy.Disable();
+
+            lblObjects.Text("");
+            lblScript.Text("");
+
+            emptyHint.Text("Load the tables of the source, pick the ones to export and generate the script.");
+            emptyHint.TextWrapping(TextWrapping.Wrap);
+
+            var closeButton = Ui.DialogButton("Close", () => Close(), null);
+
+            this.Title("DDL exporter")
+                .Resizable(1000, 700, 760, 500)
                 .Content(
                     new DockPanel()
-                        .Padding(12)
-                        .Spacing(8)
-                        .LastChildFill()
+                        .Padding(16)
+                        .Spacing(12)
                         .Children(
-                            BuildButtonRow().DockBottom(),
-
+                            BuildSourceRow().DockTop(),
+                            BuildOptionsRow().DockTop(),
+                            Ui.DialogFooter(closeButton).DockBottom(),
                             new Grid()
-                                .Columns("Auto,*,Auto,Auto,Auto,Auto,Auto,Auto")
-                                .Rows("Auto,220,*")
-                                .Spacing(8)
+                                .Columns("*,16,3*")
                                 .Children(
-                                    new Label().Text("Source:").GridPosition(0, 0).CenterVertical(),
-                                    cmbSource.StretchHorizontal().GridPosition(0, 1),
-                                    new Button().Content("_Load Objects").GridPosition(0, 2).OnClick(BtnLoadObjects_Click),
-                                    new Button().Content("_Generate").GridPosition(0, 3).OnClick(() => _ = BtnGenerate_Click()),
-                                    new Button().Content("_Check All").GridPosition(0, 4).OnClick(() => SetAll(true)),
-                                    new Button().Content("_Uncheck All").GridPosition(0, 5).OnClick(() => SetAll(false)),
-                                    new Button().Content("_Copy").GridPosition(0, 6).OnClick(BtnCopy_Click),
-                                    new Button().Content("_Manage connections...").GridPosition(0, 7).OnClick(BtnManageConnections_Click),
-
-                                    chkIncludeIndexes.GridPosition(1, 0, 1, 2),
-                                    chkIncludeFks.GridPosition(1, 2),
-                                    chkUseGuards.GridPosition(1, 3),
-
-                                    lvObjects.GridPosition(2, 0, 1, 4),
-                                    rtbResults.GridPosition(2, 4, 1, 4))));
+                                    BuildObjectsPane().GridPosition(0, 0),
+                                    Ui.VerticalRule().GridPosition(0, 1),
+                                    BuildScriptPane().GridPosition(0, 2))));
 
             ReloadCombos();
         }
 
-        private Element BuildButtonRow()
+        #region Layout
+
+        private Element BuildSourceRow()
         {
-            return new StackPanel()
-                .Horizontal()
-                .Spacing(8)
-                .CenterHorizontal()
-                .Children(
-                    new Button().Content("_Export...").Width(110).OnClick(BtnExport_Click),
-                    new Button().Content("_Close").Width(96).OnClick(Close));
+            var manage = new Button();
+            manage.Content(Ui.WithIcon(Icons.Plug, "Manage connections…"));
+            manage.OnClick(() =>
+            {
+                new ConnectionsManager().ShowDialog(this);
+                ReloadCombos();
+            });
+
+            var comboHost = new DockPanel();
+            comboHost.Children(manage.DockRight(), cmbSource);
+
+            var stack = new StackPanel();
+            stack.Vertical();
+            stack.Spacing(4);
+            stack.Children(Ui.Caption("Source connection"), comboHost);
+            return stack;
+        }
+
+        private Element BuildOptionsRow()
+        {
+            var options = new StackPanel();
+            options.Horizontal();
+            options.Spacing(20);
+            options.Children(chkIncludeIndexes, chkIncludeFks, chkUseGuards);
+
+            var row = new DockPanel();
+            row.Spacing(12);
+            row.Children(new StackPanel().Horizontal().Spacing(8).Children(btnLoad, btnGenerate).DockRight(), options.CenterVertical());
+
+            var header = Ui.SectionHeader("Script options", Ui.Hint("CREATE TABLE statements for the selected tables."));
+            var panel = new StackPanel();
+            panel.Vertical();
+            panel.Spacing(10);
+            panel.Children(header, row);
+            return panel;
+        }
+
+        private Element BuildObjectsPane()
+        {
+            var content = new DockPanel();
+            content.Spacing(8);
+            content.Children(
+                Ui.SectionHeader("Tables", lblObjects, Ui.Link("All", () => SetAll(true)), Ui.Link("None", () => SetAll(false))).DockTop(),
+                lvObjects);
+
+            return content;
+        }
+
+        private Element BuildScriptPane()
+        {
+            var content = new DockPanel();
+            content.Spacing(8);
+            content.Children(
+                Ui.SectionHeader("Script", lblScript, btnCopy, btnExport).DockTop(),
+                new Grid().Children(rtbResults, emptyHint.CenterHorizontal().CenterVertical().IsHitTestVisible(false)));
+
+            return content;
         }
 
         private GridView BuildObjectsGrid()
         {
-            return new GridView()
-                .Columns(
-                    new GridViewColumn<ObjectRow>()
-                        .Header("")
-                        .Width(36)
-                        .Template(
-                            (ctx) => new CheckBox(),
-                            (CheckBox cb, ObjectRow row, int idx, TemplateContext tctx) =>
-                            {
-                                cb.IsChecked(row.Checked);
-                                Action<bool?> handler = v => row.Checked = v == true;
-                                cb.Tag = handler;
-                                cb.OnCheckStateChanged(handler);
-                            },
-                            (CheckBox cb, ObjectRow row, int idx, TemplateContext tctx) =>
-                            {
-                                if (cb.Tag is Action<bool?> handler)
-                                {
-                                    cb.CheckedChanged -= handler;
-                                    cb.Tag = null;
-                                }
-                            }),
-                    new GridViewColumn<ObjectRow>()
-                        .Header("Object")
-                        .StarWidth()
-                        .Text(r => r.Name));
+            var checkColumn = new GridViewColumn<ObjectRow>()
+                .Header("")
+                .Width(36)
+                .Template(
+                    (ctx) => new CheckBox(),
+                    (CheckBox cb, ObjectRow row, int idx, TemplateContext tctx) =>
+                    {
+                        cb.IsChecked(row.Checked);
+                        Action<bool?> handler = v => { row.Checked = v == true; MarkSelectionChanged(); };
+                        cb.Tag = handler;
+                        cb.OnCheckStateChanged(handler);
+                    },
+                    (CheckBox cb, ObjectRow row, int idx, TemplateContext tctx) =>
+                    {
+                        if (cb.Tag is Action<bool?> handler)
+                        {
+                            cb.CheckedChanged -= handler;
+                            cb.Tag = null;
+                        }
+                    });
+
+            var grid = new GridView();
+            grid.Columns(
+                checkColumn,
+                new GridViewColumn<ObjectRow>()
+                    .Header("Table")
+                    .StarWidth()
+                    .Text(r => r.Name ?? ""));
+
+            return grid;
         }
 
-        private void SafeUI(Action action)
-        {
-            try { action(); }
-            catch (Exception ex) { try { Dialogs.ShowError(ex.Message); } catch { } }
-        }
+        #endregion
+
+        #region Objects
 
         private void ReloadCombos()
         {
-            var list = Util.Settings.Default.Connections.OrderBy(c => c.Name).ToList();
-            cmbSource.ItemsSource = ItemsView.Create(list, c => c.Name);
+            var list = Settings.Default.Connections.OrderBy(c => c.Name).ToList();
+            cmbSource.ItemsSource = ItemsView.Create(list, c => $"{c.Name}  ({c.DbProvider?.DisplayName})");
         }
 
-        private void BtnLoadObjects_Click()
-        {
-            SafeUI(() =>
-            {
-                objectRows.Clear();
-                var src = cmbSource.SelectedItem as Util.StoredConnection;
-                if (src == null) { Dialogs.Show("Select a source connection."); return; }
-                using var db = DbCon.Create(src.ConnectionString, src.DbProvider);
-                var tables = DbSchemaLoader.GetAllTables(db).OrderBy(t => t.FormattedTableName).ToList();
-                foreach (var t in tables)
-                    objectRows.Add(new ObjectRow { Name = t.FormattedTableName, Checked = true });
-                RebindObjects();
-            });
-        }
+        private StoredConnection SelectedSource => cmbSource.SelectedItem as StoredConnection;
 
         private void RebindObjects()
         {
-            lvObjects.ItemsSource = ItemsView.Create(objectRows.ToList());
+            lvObjects.ItemsSource = ItemsView.Create(objectRows.ToList(), r => r.Name, r => r.Name);
+            UpdateObjectCounts();
+        }
+
+        private void UpdateObjectCounts()
+        {
+            int selected = objectRows.Count(o => o.Checked);
+            lblObjects.Text(objectRows.Count == 0 ? "" : $"{selected} of {objectRows.Count} selected");
+        }
+
+        private void MarkSelectionChanged()
+        {
+            UpdateObjectCounts();
+            if (!string.IsNullOrEmpty(rtbResults.Text) && objectRows.Any(o => !o.Checked) && btnGenerate.IsEnabled)
+                lblScript.Text("Selection changed. Generate the script again to update it.");
         }
 
         private void SetAll(bool check)
         {
-            foreach (var row in objectRows) row.Checked = check;
+            foreach (var row in objectRows)
+                row.Checked = check;
             RebindObjects();
         }
 
-        private async Task BtnGenerate_Click()
+        private void SetBusy(bool isBusy, string status)
         {
+            btnLoad.IsEnabled(!isBusy);
+            btnGenerate.IsEnabled(!isBusy && objectRows.Count > 0);
+            lblScript.Text(status);
+        }
+
+        private async Task LoadObjectsAsync()
+        {
+            var src = SelectedSource;
+            if (src == null)
+            {
+                Dialogs.Show("Select a source connection.");
+                return;
+            }
+
+            SetBusy(true, $"Reading the tables of '{src.Name}'…");
             try
             {
-                rtbResults.Text = "";
-                var src = cmbSource.SelectedItem as Util.StoredConnection;
-                if (src == null) { Dialogs.Show("Select a source connection."); return; }
-                var selected = objectRows.Where(o => o.Checked).Select(o => o.Name).ToList();
-                if (selected.Count == 0) { Dialogs.Show("Select at least one table."); return; }
+                var tables = await Task.Run(() =>
+                {
+                    using var db = DbCon.Create(src.ConnectionString, src.DbProvider);
+                    return DbSchemaLoader.GetAllTables(db)
+                        .Select(t => t.FormattedTableName)
+                        .Where(n => !string.IsNullOrEmpty(n))
+                        .OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase)
+                        .ToList();
+                });
 
-                using var db = DbCon.Create(src.ConnectionString, src.DbProvider);
-                string ddl;
-                if (db.DbConnectionInfo.DbType is PostgresDbType)
-                {
-                    ddl = SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlEmitter.EmitCreateTables(
-                        new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlContext(db.DbConnectionInfo.DbType, chkIncludeIndexes.IsChecked == true, chkIncludeFks.IsChecked == true, true, chkUseGuards.IsChecked == true),
-                        SimpleDatabaseReplicator.DB.SchemaCompare.DatabaseSchema.Load(db, includePartitions: false),
-                        selected,
-                        new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.PostgresDdlProvider());
-                }
-                else if (db.DbConnectionInfo.DbType is SqLiteDbType)
-                {
-                    ddl = SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlEmitter.EmitCreateTables(
-                        new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlContext(db.DbConnectionInfo.DbType, chkIncludeIndexes.IsChecked == true, chkIncludeFks.IsChecked == true, true, chkUseGuards.IsChecked == true),
-                        SimpleDatabaseReplicator.DB.SchemaCompare.DatabaseSchema.Load(db, includePartitions: false),
-                        selected,
-                        new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.SqliteDdlProvider());
-                }
-                else
-                {
-                    var options = new CompareOptions { IncludeIndexes = chkIncludeIndexes.IsChecked == true, IncludeForeignKeys = chkIncludeFks.IsChecked == true, UseIfExistsGuards = chkUseGuards.IsChecked == true };
-                    ddl = await Task.Run(() =>
-                    {
-                        var full = DatabaseSchema.Load(db, includePartitions: false);
-                        var subset = new DatabaseSchema(db.DbConnectionInfo.DbType);
-                        foreach (var kv in full.Tables) if (selected.Contains(kv.Key)) subset.Tables[kv.Key] = kv.Value;
-                        var emptyTarget = new DatabaseSchema(db.DbConnectionInfo.DbType);
-                        var diffs = SchemaComparer.Compare(subset, emptyTarget, options);
-                        return DdlGenerator.Generate(subset, emptyTarget, diffs, options);
-                    });
-                }
-                rtbResults.Text = ddl;
+                objectRows.Clear();
+                foreach (var name in tables)
+                    objectRows.Add(new ObjectRow { Name = name });
+                RebindObjects();
+
+                rtbResults.Text("");
+                btnExport.Disable();
+                btnCopy.Disable();
+                emptyHint.IsVisible = true;
+                SetBusy(false, tables.Count == 0 ? "The source has no tables." : "");
             }
             catch (Exception ex)
             {
-                try { Dialogs.ShowError(ex.Message); } catch { }
+                SetBusy(false, "");
+                Dialogs.ShowError(ex.Message);
             }
         }
 
-        private void BtnExport_Click()
+        private async Task GenerateAsync()
         {
-            SafeUI(() =>
+            var src = SelectedSource;
+            if (src == null)
             {
-                var file = FileDialog.SaveFile(new SaveFileDialogOptions
+                Dialogs.Show("Select a source connection.");
+                return;
+            }
+
+            var selected = objectRows.Where(o => o.Checked).Select(o => o.Name).ToList();
+            if (selected.Count == 0)
+            {
+                Dialogs.Show("Select at least one table.");
+                return;
+            }
+
+            var options = new CompareOptions
+            {
+                IncludeIndexes = chkIncludeIndexes.IsChecked == true,
+                IncludeForeignKeys = chkIncludeFks.IsChecked == true,
+                UseIfExistsGuards = chkUseGuards.IsChecked == true
+            };
+
+            SetBusy(true, $"Generating the script for {selected.Count} table(s)…");
+            try
+            {
+                var ddl = await Task.Run(() =>
                 {
-                    Title = "Save DDL Script",
-                    Filters = new[] { new FileFilter("SQL Files (*.sql)", "*.sql"), new FileFilter("All Files (*.*)", "*.*") }
+                    using var db = DbCon.Create(src.ConnectionString, src.DbProvider);
+                    var context = new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlContext(
+                        db.DbConnectionInfo.DbType, options.IncludeIndexes, options.IncludeForeignKeys, true, options.UseIfExistsGuards);
+
+                    if (db.DbConnectionInfo.DbType is PostgresDbType)
+                    {
+                        return SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlEmitter.EmitCreateTables(
+                            context,
+                            DatabaseSchema.Load(db, includePartitions: false),
+                            selected,
+                            new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.PostgresDdlProvider());
+                    }
+
+                    if (db.DbConnectionInfo.DbType is SqLiteDbType)
+                    {
+                        return SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlEmitter.EmitCreateTables(
+                            context,
+                            DatabaseSchema.Load(db, includePartitions: false),
+                            selected,
+                            new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.SqliteDdlProvider());
+                    }
+
+                    var full = DatabaseSchema.Load(db, includePartitions: false);
+                    var subset = new DatabaseSchema(db.DbConnectionInfo.DbType);
+                    foreach (var kv in full.Tables)
+                        if (selected.Contains(kv.Key))
+                            subset.Tables[kv.Key] = kv.Value;
+
+                    var emptyTarget = new DatabaseSchema(db.DbConnectionInfo.DbType);
+                    var diffs = SchemaComparer.Compare(subset, emptyTarget, options);
+                    return DdlGenerator.Generate(subset, emptyTarget, diffs, options);
                 });
-                if (file != null)
-                    System.IO.File.WriteAllText(file, rtbResults.Text);
-            });
+
+                rtbResults.Text(ddl ?? "");
+                emptyHint.IsVisible = false;
+                btnExport.Enable();
+                btnCopy.Enable();
+                SetBusy(false, $"{selected.Count} table(s) included.");
+            }
+            catch (Exception ex)
+            {
+                SetBusy(false, "The script could not be generated.");
+                Dialogs.ShowError(ex.Message);
+            }
         }
 
-        private void BtnManageConnections_Click()
+        private void ExportScript()
         {
-            SafeUI(() =>
+            var file = FileDialog.SaveFile(new SaveFileDialogOptions
             {
-                var frm = new ConnectionsManager();
-                frm.ShowDialog(Dialogs.ActiveWindow());
-                ReloadCombos();
+                Title = "Save DDL Script",
+                FileName = "schema.sql",
+                Filters = new[] { new FileFilter("SQL Files (*.sql)", "*.sql"), new FileFilter("All Files (*.*)", "*.*") }
             });
+            if (file != null && !string.IsNullOrEmpty(rtbResults.Text))
+            {
+                System.IO.File.WriteAllText(file, rtbResults.Text);
+                lblScript.Text($"Script saved to {file}");
+            }
         }
 
-        private void BtnCopy_Click()
-        {
-            SafeUI(() =>
-            {
-                if (!string.IsNullOrEmpty(rtbResults.Text))
-                {
-                    Application.Current.PlatformServices.Clipboard?.TrySetText(rtbResults.Text);
-                }
-            });
-        }
+        #endregion
     }
 }

@@ -16,12 +16,14 @@ namespace SimpleDatabaseReplicator.UI
     /// </summary>
     public class DataPreview : Window
     {
+        private const string MonoFont = "Consolas";
+
         private ReplicationTaskInfo replicationTaskInfo;
         private List<TableRow> currentModifiedRows;
 
-        private Replicator replicator;
+        private readonly Replicator replicator;
         private ReplicationPreviewResult previewResult;
-        private MessageHandler messageHandler;
+        private readonly MessageHandler messageHandler;
 
         private CancellationTokenSource cancellationTokenSource;
 
@@ -29,49 +31,53 @@ namespace SimpleDatabaseReplicator.UI
         private readonly ComboBox cmbFilterFields = new();
         private readonly TextBox txtFilterMin = new();
         private readonly TextBox txtFilterMax = new();
-        private readonly Button btnRunComparison;
-        private readonly Button btnApplyChangesToDB;
+        private readonly Button btnRunComparison = new();
+        private readonly Button btnApplyChangesToDB = new();
         private readonly Button btnAbort = new();
         private readonly Label lblStatusBar = new();
+        private readonly Label emptyHint = new();
+        private readonly Color normalTextColor = Ui.Palette.WindowText;
         private GridView grid;
-
-        /// <summary>Normal text color from the active theme (captured via WithTheme).</summary>
-        private Color normalTextColor = Color.FromRgb(0x20, 0x20, 0x20);
 
         public DataPreview()
         {
             messageHandler = new MessageHandler(marshal => MarshalToUi(marshal), LogStatus, LogError);
             replicator = new Replicator(messageHandler);
 
-            btnRunComparison = new Button().Content("_Run Comparison").OnClick(() => _ = RunComparison_Click());
-            btnApplyChangesToDB = new Button().Content("_Apply Changes To DB").OnClick(() => _ = ApplyChangesToDB_Click());
-            btnAbort.Content("_Abort").OnClick(BtnAbort_Click);
+            btnRunComparison.Content(Ui.WithIcon(Icons.Eye, "Compare"));
+            btnRunComparison.OnClick(() => _ = RunComparison_Click());
+
+            btnApplyChangesToDB.Content(Ui.WithIcon(Icons.Transfer, "Apply to destination"));
+            btnApplyChangesToDB.OnClick(() => _ = ApplyChangesToDB_Click());
+            btnApplyChangesToDB.Disable();
+
+            btnAbort.Content(Ui.WithIcon(Icons.Stop, "Abort"));
+            btnAbort.OnClick(BtnAbort_Click);
+            btnAbort.Disable();
 
             grid = new GridView();
 
-            cmbTables.StretchHorizontal().OnSelectionChanged(_ => CmbTables_SelectedIndexChanged());
-            cmbFilterFields.StretchHorizontal();
-            txtFilterMin.Width(80);
-            txtFilterMax.Width(80);
+            cmbTables.Width(220);
+            cmbTables.Placeholder("Select a table…");
+            cmbTables.OnSelectionChanged(_ => CmbTables_SelectedIndexChanged());
+            cmbFilterFields.Width(160);
+            txtFilterMin.Width(90);
+            txtFilterMin.Placeholder("min");
+            txtFilterMax.Width(90);
+            txtFilterMax.Placeholder("max");
 
-            this.Title("Data Preview")
-                .Resizable(900, 620, 640, 420)
-                .StartCenterScreen()
+            emptyHint.Text("Select a table and click Compare to list the rows that differ between source and destination.");
+            emptyHint.TextWrapping(TextWrapping.Wrap);
+
+            this.Title("Data preview")
+                .Resizable(1000, 680, 720, 460)
                 .Content(
                     new DockPanel()
                         .LastChildFill()
                         .Children(
+                            BuildToolbar().DockTop(),
                             BuildStatusBar().DockBottom(),
-
-                            new DockPanel()
-                                .Spacing(8)
-                                .Padding(8)
-                                .Children(
-                                    BuildToolbar().DockTop(),
-                                    BuildFilterBar().DockTop(),
-                                    grid.StretchHorizontal())));
-
-            this.WithTheme((theme, _) => normalTextColor = theme.Palette.WindowText);
+                            new Grid().Children(grid, emptyHint.CenterHorizontal().CenterVertical().IsHitTestVisible(false))));
 
             // Placeholder so the grid renders before the first preview.
             grid.ItemsSource = ItemsView.Create(new List<object[]>());
@@ -79,37 +85,50 @@ namespace SimpleDatabaseReplicator.UI
 
         private Element BuildToolbar()
         {
-            return new StackPanel()
-                .Horizontal()
-                .Spacing(8)
-                .Children(
-                    btnRunComparison,
-                    btnApplyChangesToDB,
-                    btnAbort);
+            var fields = new StackPanel();
+            fields.Horizontal();
+            fields.Spacing(8);
+            fields.Children(
+                Field("Table", cmbTables),
+                Field("Key column", cmbFilterFields),
+                Field("Key range", new StackPanel().Horizontal().Spacing(6).Children(txtFilterMin, txtFilterMax)));
+
+            var actions = new StackPanel();
+            actions.Horizontal();
+            actions.Spacing(8);
+            actions.Children(btnRunComparison.Primary(), btnApplyChangesToDB, btnAbort);
+
+            var row = new DockPanel();
+            row.Spacing(12);
+            row.Children(actions.DockRight(), fields.CenterVertical());
+
+            var bar = new StackPanel();
+            bar.Padding(12);
+            bar.Children(row);
+            return bar;
         }
 
-        private Element BuildFilterBar()
+        /// <summary>Stacks a small caption over a control.</summary>
+        private static Element Field(string caption, UIElement control)
         {
-            return new StackPanel()
-                .Horizontal()
-                .Spacing(8)
-                .Children(
-                    new Label().Text("Table:").CenterVertical(),
-                    cmbTables.Width(220),
-                    new Label().Text("Key:").CenterVertical(),
-                    cmbFilterFields.Width(160),
-                    new Label().Text("Min:").CenterVertical(),
-                    txtFilterMin,
-                    new Label().Text("Max:").CenterVertical(),
-                    txtFilterMax);
+            var stack = new StackPanel();
+            stack.Vertical();
+            stack.Spacing(4);
+            stack.Children(Ui.Caption(caption), control);
+            return stack;
         }
 
         private Element BuildStatusBar()
         {
+            lblStatusBar.Text("Ready");
+
             return new StackPanel()
-                .Horizontal()
-                .Padding(8, 4)
-                .Children(lblStatusBar);
+                .Vertical()
+                .Children(
+                    Ui.Divider(),
+                    new DockPanel()
+                        .Padding(12, 4, 12, 6)
+                        .Children(lblStatusBar));
         }
 
         private static void MarshalToUi(Action action)
@@ -134,34 +153,42 @@ namespace SimpleDatabaseReplicator.UI
                 .ToList();
             cmbTables.ItemsSource = ItemsView.Create(tableNames);
 
-            if (tableNames.Count == 1)
+            if (tableNames.Count > 0)
                 cmbTables.SelectedIndex = 0;
+        }
+
+        private string DestinationName
+        {
+            get
+            {
+                var id = replicationTaskInfo?.DestinationConnectionId;
+                var connection = Util.Settings.Default.Connections
+                    .FirstOrDefault(c => string.Equals(c.Id.ToString(), id, StringComparison.OrdinalIgnoreCase));
+                return connection?.Name ?? "the destination database";
+            }
+        }
+
+        private void SetBusy(bool isBusy)
+        {
+            btnRunComparison.IsEnabled(!isBusy);
+            btnAbort.IsEnabled(isBusy);
+            btnApplyChangesToDB.IsEnabled(!isBusy && previewResult?.ModifiedRows?.Count > 0);
+            cmbTables.IsEnabled(!isBusy);
         }
 
         private async Task RunComparison_Click()
         {
-            // Create a new CancellationTokenSource for each preview run
+            var selectedTable = GetSelectedTableInfo();
+            if (selectedTable == null)
+            {
+                Dialogs.ShowInfo("Select a table first", "Table selection");
+                return;
+            }
+
             cancellationTokenSource = new CancellationTokenSource();
             var cancellationToken = cancellationTokenSource.Token;
 
-            // Check if a table is selected
-            var selectedTableName = Convert.ToString(cmbTables.SelectedItem);
-            if (string.IsNullOrEmpty(selectedTableName))
-            {
-                Dialogs.ShowInfo("Please select a table first", "Table Selection");
-                return;
-            }
-
-            // Find the selected table info
-            TableInfo selectedTable = GetSelectedTableInfo();
-
-            if (selectedTable == null)
-            {
-                Dialogs.ShowError("Selected table not found");
-                return;
-            }
-
-            // Set the selected table as checked for preview
+            // The selected table is the one compared in this preview.
             selectedTable.Checked = true;
 
             if (!int.TryParse(txtFilterMin.Text, out int min))
@@ -179,20 +206,24 @@ namespace SimpleDatabaseReplicator.UI
 
             try
             {
-                btnRunComparison.Disable();
-                btnAbort.Enable();
+                SetBusy(true);
+                lblStatusBar.Text($"Comparing {selectedTable.FormattedTableName}…");
                 previewResult = await Task.Run(() => replicator.Preview(replicationTaskInfo, selectedTable, syncParameters, cancellationToken));
 
                 DisplayPreviewResults(selectedTable);
             }
+            catch (OperationCanceledException)
+            {
+                lblStatusBar.Text("Comparison cancelled.");
+            }
             catch (Exception ex)
             {
                 Dialogs.ShowError(ex.Message);
+                lblStatusBar.Text("Ready");
             }
             finally
             {
-                btnRunComparison.Enable();
-                btnAbort.Disable();
+                SetBusy(false);
             }
         }
 
@@ -200,11 +231,8 @@ namespace SimpleDatabaseReplicator.UI
         {
             string selectedTableName = Convert.ToString(cmbTables.SelectedItem);
 
-            // Find the selected table info
-            TableInfo selectedTable = replicationTaskInfo.SourceTables.FirstOrDefault(t =>
+            return replicationTaskInfo?.SourceTables?.FirstOrDefault(t =>
                 t.FormattedTableName == selectedTableName);
-
-            return selectedTable;
         }
 
         private void DisplayPreviewResults(TableInfo tableInfo)
@@ -213,10 +241,11 @@ namespace SimpleDatabaseReplicator.UI
 
             if (modifiedRows == null || modifiedRows.Count == 0)
             {
-                // No differences found
-                MessageBox.Notify(
-                    "No differences found between source and destination",
-                    PromptIconKind.Info, "Preview Results");
+                currentModifiedRows = null;
+                grid.ItemsSource = ItemsView.Create(new List<object[]>());
+                emptyHint.IsVisible = true;
+                emptyHint.Text($"No differences found between source and destination for {tableInfo.FormattedTableName}.");
+                lblStatusBar.Text("No differences found.");
                 return;
             }
 
@@ -273,11 +302,13 @@ namespace SimpleDatabaseReplicator.UI
 
             BuildGridColumns(columnNames);
             grid.ItemsSource = ItemsView.Create(rows);
+            emptyHint.IsVisible = false;
 
-            // Display summary in status bar
-            LogStatus($"Preview results: {modifiedRows.Count} differences found " +
-                $"({modifiedRows.Count(r => r.NotExistsInDestination)} inserts, " +
-                $"{modifiedRows.Count(r => !r.NotExistsInDestination)} updates)");
+            int inserts = modifiedRows.Count(r => r.NotExistsInDestination);
+            int updates = modifiedRows.Count(r => !r.NotExistsInDestination);
+            lblStatusBar.Text(
+                $"{modifiedRows.Count} differences: {inserts} insert(s), {updates} update(s). " +
+                $"Red values are the ones that differ.");
         }
 
         private void BuildGridColumns(List<string> columnNames)
@@ -287,23 +318,28 @@ namespace SimpleDatabaseReplicator.UI
             for (int c = 0; c < columnNames.Count; c++)
             {
                 int columnIndex = c;
+                bool isOperation = c == 0;
                 columns.Add(
                     new GridViewColumn<object[]>()
                         .Header(columnNames[c])
-                        .StarWidth()
+                        .StarWidth(isOperation ? 1 : 3, isOperation ? 90 : 80)
                         .Template(
-                            (ctx) => new TextBlock(),
+                            (ctx) => new TextBlock { FontFamily = MonoFont },
                             (TextBlock block, object[] row, int rowIdx, TemplateContext tctx) =>
                             {
                                 block.Text(row[columnIndex] as string ?? Convert.ToString(row[columnIndex]));
                                 var tableRow = currentModifiedRows != null && rowIdx < currentModifiedRows.Count
                                     ? currentModifiedRows[rowIdx]
                                     : null;
-                                if (tableRow != null &&
+                                if (isOperation)
+                                {
+                                    block.Foreground(((string)row[0]) == "INSERT" ? Ui.SuccessColor : Ui.AccentColor);
+                                }
+                                else if (tableRow != null &&
                                     tableRow.Data.TryGetValue(columnNames[columnIndex], out var cell) &&
                                     cell.IsDifferent)
                                 {
-                                    block.Foreground(Color.FromRgb(0xc0, 0x30, 0x30));
+                                    block.Foreground(Ui.ErrorColor);
                                 }
                                 else
                                 {
@@ -368,16 +404,30 @@ namespace SimpleDatabaseReplicator.UI
 
         private async Task ApplyChangesToDB_Click()
         {
+            var rows = previewResult?.ModifiedRows;
+            if (rows == null || rows.Count == 0)
+                return;
+
+            int inserts = rows.Count(r => r.NotExistsInDestination);
+            int updates = rows.Count - inserts;
+            if (!Dialogs.Confirm(
+                    $"Apply {rows.Count} change(s) to '{DestinationName}'?\n\n" +
+                    $"{inserts} insert(s), {updates} update(s). This writes to the destination database.",
+                    "Apply changes"))
+                return;
+
             try
             {
-                // Disable the button during execution
-                btnApplyChangesToDB.Disable();
+                SetBusy(true);
                 btnAbort.Enable();
+                lblStatusBar.Text("Applying the changes…");
 
                 cancellationTokenSource = new CancellationTokenSource();
                 var cancellationToken = cancellationTokenSource.Token;
 
-                DbConnectionInfo destinationConnectionInfo = new DbConnectionInfo(replicationTaskInfo.ConnectionStringDestination, replicationTaskInfo.DbProviderDestination);
+                var destinationConnectionInfo = new DbConnectionInfo(
+                    replicationTaskInfo.ConnectionStringDestination,
+                    replicationTaskInfo.DbProviderDestination);
 
                 using DbCon dbDest = DbCon.Create(destinationConnectionInfo);
 
@@ -387,29 +437,34 @@ namespace SimpleDatabaseReplicator.UI
                 {
                 };
 
-                // Run the sync operation asynchronously
-                await Task.Run(() => dbSyncRunner.ExecuteSyncIntoTable(previewResult.ModifiedRows, previewResult.TableDestination, cancellationToken, null));
+                await Task.Run(() => dbSyncRunner.ExecuteSyncIntoTable(rows, previewResult.TableDestination, cancellationToken, null));
 
-                Dialogs.ShowInfo("Sync complete", "Success");
+                // The preview is consumed: force a fresh comparison before applying again.
+                previewResult = null;
+                currentModifiedRows = null;
+                grid.ItemsSource = ItemsView.Create(new List<object[]>());
+                emptyHint.IsVisible = true;
+                emptyHint.Text("Changes applied. Click Compare again to verify the remaining differences.");
+                lblStatusBar.Text = $"Applied {rows.Count} change(s) to '{DestinationName}'.";
+            }
+            catch (OperationCanceledException)
+            {
+                lblStatusBar.Text("Apply cancelled. Compare again to see the remaining differences.");
             }
             catch (Exception ex)
             {
+                lblStatusBar.Text("Ready");
                 Dialogs.ShowError($"An error occurred: {ex.Message}");
             }
             finally
             {
-                // Re-enable the button when done
-                btnApplyChangesToDB.Enable();
-                btnAbort.Disable();
+                SetBusy(false);
             }
         }
 
         private void BtnAbort_Click()
         {
-            if (cancellationTokenSource != null)
-            {
-                cancellationTokenSource.Cancel();
-            }
+            cancellationTokenSource?.Cancel();
         }
     }
 }

@@ -16,6 +16,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
 using SimpleDatabaseReplicator.DB;
@@ -24,572 +25,394 @@ using SimpleDatabaseReplicator.Util;
 namespace SimpleDatabaseReplicator.UI
 {
     /// <summary>
-    /// Edits a replication task: connections, table mapping, global field filters and
-    /// post-update/retrieve conditions.
+    /// Edits a replication task: connections, table mapping, advanced options and the
+    /// errors of the last run. The dialog edits the task it is given; the caller decides
+    /// whether to keep it (<see cref="Confirmed"/>) or discard it.
     /// </summary>
     public class ReplicationTaskEdit : Window
     {
-        private readonly ReplicationTaskInfo JobEditting;
+        private const string MonoFont = "Consolas";
 
-        private readonly TextBox txtJobName = new();
-        private readonly ComboBox cmbSourceConnection = new();
-        private readonly ComboBox cmbDestinationConnection = new();
-        private readonly TextBox txtTableFilter = new();
-        private readonly TextBox txtEditField = new();
-        private readonly MultiLineTextBox txtPostUpdate = new();
-        private readonly MultiLineTextBox txtIgnoreCondition = new();
+        /// <summary>Whether the dialog was closed with Save.</summary>
+        public bool Confirmed { get; private set; }
 
-        private GridView lstTables;
-        private ListBox lstExFields;
-        private ListBox lstErros;
-
-        /// <summary>
-        /// Row view used by the tables grid: the TableInfo plus the destination mapping text.
-        /// </summary>
+        /// <summary>Row view used by the tables grid: the source table plus its mapping text.</summary>
         private sealed class TableRow
         {
             public TableInfo Source;
             public string DestinationText = "";
         }
 
+        private readonly ReplicationTaskInfo task;
         private readonly List<TableRow> tableRows = new();
+        private List<TableRow> visibleRows = new();
 
-        public ReplicationTaskEdit(ReplicationTaskInfo JobEditting)
+        private readonly TextBox txtName = new();
+        private readonly ComboBox cmbSource = new();
+        private readonly ComboBox cmbDestination = new();
+        private readonly TextBox txtTableFilter = new();
+        private readonly TextBox txtIgnoreField = new();
+        private readonly MultiLineTextBox txtRowFilter = new();
+        private readonly MultiLineTextBox txtPostUpdate = new();
+
+        private readonly ListBox lstIgnoreFields = new();
+        private readonly ListBox lstErrors = new();
+        private readonly Label tablesCountLabel = new();
+        private readonly Label tablesStatusLabel = new();
+
+        private GridView tablesGrid;
+        private Button btnEditTable;
+        private Button btnRemoveTable;
+        private Button btnMoveUp;
+        private Button btnMoveDown;
+        private Button btnRemoveIgnore;
+        private TabItem tablesTab;
+        private TabItem errorsTab;
+        private Label tablesTabHeader;
+        private Label errorsTabHeader;
+
+        public ReplicationTaskEdit(ReplicationTaskInfo taskToEdit)
         {
-            this.JobEditting = JobEditting;
+            task = taskToEdit;
+            tablesGrid = BuildTablesGrid();
 
-            lstTables = BuildTablesGrid();
-            lstExFields = new ListBox().StretchHorizontal();
-            lstErros = new ListBox().StretchHorizontal();
+            txtTableFilter.Placeholder("Filter tables…");
+            txtTableFilter.OnTextChanged(_ => RefreshTables());
+            txtIgnoreField.Placeholder("Column name");
+            txtIgnoreField.OnTextChanged(_ => UpdateIgnoreButtons());
+            lstIgnoreFields.OnSelectionChanged(_ => UpdateIgnoreButtons());
 
-            txtPostUpdate.AcceptTab().Height(120);
-            txtIgnoreCondition.AcceptTab().Height(120);
+            foreach (var sqlBox in new[] { txtRowFilter, txtPostUpdate })
+            {
+                sqlBox.FontFamily(MonoFont);
+                sqlBox.AcceptTab();
+            }
 
-            this.Title("Replication Task")
-                .Resizable(720, 620, 560, 480)
-                .StartCenterScreen()
+            var cancelButton = Ui.DialogButton("Cancel", () => Close(), null);
+            var saveButton = Ui.DialogButton("Save", Save, Icons.Save).Primary();
+
+            this.Title(task.JobName)
+                .Resizable(920, 660, 760, 540)
                 .Content(
                     new DockPanel()
-                        .Padding(12)
-                        .Spacing(8)
                         .LastChildFill()
                         .Children(
-                            BuildButtonRow().DockBottom(),
+                            BuildNameRow().DockTop(),
+                            Ui.DialogFooter(cancelButton, saveButton).DockBottom(),
+                            BuildTabs()));
 
-                            new StackPanel()
-                                .Horizontal()
-                                .Spacing(8)
-                                .DockTop()
-                                .Children(
-                                    new Label().Text("Task Name").CenterVertical(),
-                                    txtJobName.StretchHorizontal()),
-
-                            new TabControl()
-                                .TabItems(
-                                    new TabItem().Header("Connections").Content(BuildConnectionsTab()),
-                                    new TabItem().Header("Tables and Queries").Content(BuildTablesTab()),
-                                    new TabItem().Header("Global field filters").Content(BuildExceptionsTab()),
-                                    new TabItem().Header("Errors").Content(BuildErrorsTab()),
-                                    new TabItem().Header("Others").Content(BuildOthersTab()))));
-
+            Ui.UseDialogKeys(this, null);
             LoadData();
         }
 
-        private Element BuildButtonRow()
-        {
-            return new StackPanel()
-                .Horizontal()
-                .Spacing(8)
-                .CenterHorizontal()
-                .Children(
-                    new Button().Content("_OK").Width(96).OnClick(BtnOk_Click),
-                    new Button().Content("_Cancel").Width(96).OnClick(BtnCancelar_Click));
-        }
+        #region Layout
 
-        private UIElement BuildConnectionsTab()
-        {
-            var helpLink = new Label()
-                .Text("Connection string examples: http://www.connectionstrings.com")
-                .Foreground(Color.FromRgb(0x30, 0x70, 0xc0))
-                .Cursor(CursorType.Hand)
-                .OnMouseUp(_ =>
-                {
-                    try
-                    {
-                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("http://www.connectionstrings.com") { UseShellExecute = true });
-                    }
-                    catch { }
-                });
-
-            return new DockPanel()
-                .Padding(8)
-                .Spacing(8)
-                .LastChildFill()
-                .Children(
-                    helpLink.DockBottom(),
-
-                    new SplitPanel()
-                        .Vertical()
-                        .First(BuildConnectionGroup("Source", cmbSourceConnection))
-                        .Second(BuildConnectionGroup("Destination", cmbDestinationConnection))
-                );
-        }
-
-        private UIElement BuildConnectionGroup(string title, ComboBox combo)
-        {
-            return new GroupBox()
-                .Header(title)
-                .Padding(8)
-                .Content(
-                    new DockPanel()
-                        .Spacing(6)
-                        .Children(
-                            new Button().Content("_Manage connections...")
-                                .Width(150)
-                                .DockBottom()
-                                .OnClick(BtnManageConnections_Click),
-                            combo.StretchHorizontal()));
-        }
-
-        private UIElement BuildTablesTab()
-        {
-            return new Grid()
-                .Columns("Auto,*,110")
-                .Rows("Auto,*")
-                .Spacing(8)
-                .Padding(8)
-                .Children(
-                    new Label().Text("Search").GridPosition(0, 0).CenterVertical(),
-                    txtTableFilter.StretchHorizontal().GridPosition(0, 1)
-                        .OnTextChanged(_ => TxtTableFilter_TextChanged()),
-
-                    lstTables.GridPosition(1, 0, 1, 2),
-
-                    new StackPanel()
-                        .Vertical()
-                        .Spacing(6)
-                        .GridPosition(1, 2)
-                        .Children(
-                            new Button().Content("_Refresh Tables from DB").OnClick(LnkRetrieveTables_LinkClicked),
-                            new Button().Content("_Check All").OnClick(BtnSelectAll_Click),
-                            new Button().Content("_Uncheck All").OnClick(BtnUnselect_Click),
-                            new Button().Content("_Add...").OnClick(BtnAdd_Click),
-                            new Button().Content("_Edit...").OnClick(BtnGraphMapping_Click),
-                            new Button().Content("_Remove").OnClick(BtnRemove_Click),
-                            new Button().Content("_Up").OnClick(BtnMoveUp_Click),
-                            new Button().Content("_Down").OnClick(BtnMoveDown_Click)));
-        }
-
-        private UIElement BuildExceptionsTab()
-        {
-            return new DockPanel()
-                .Padding(8)
-                .Spacing(8)
-                .LastChildFill()
-                .Children(
-                    new StackPanel()
-                        .Horizontal()
-                        .Spacing(8)
-                        .DockBottom()
-                        .Children(
-                            txtEditField.StretchHorizontal(),
-                            new Button().Content("_Add").Width(80).OnClick(BtnAddField_Click),
-                            new Button().Content("_Remove").Width(80).OnClick(BtnRemoveField_Click)),
-                    lstExFields);
-        }
-
-        private UIElement BuildErrorsTab()
-        {
-            return new DockPanel()
-                .Padding(8)
-                .Spacing(8)
-                .LastChildFill()
-                .Children(
-                    new Button().Content("_Clear Errors").Width(120).DockBottom().OnClick(BtnLimparErros_Click),
-                    lstErros);
-        }
-
-        private UIElement BuildOthersTab()
+        private Element BuildNameRow()
         {
             return new Grid()
                 .Columns("Auto,*")
-                .Rows("Auto,120,Auto,120,*")
-                .Spacing(6)
-                .Padding(8)
+                .Spacing(10)
+                .Padding(16, 14, 16, 10)
                 .Children(
-                    new Label().Text("PostUpdate").GridPosition(0, 0).CenterVertical(),
-                    txtPostUpdate.GridPosition(1, 0, 1, 2),
+                    new Label().Text("Task name").SemiBold().CenterVertical().GridPosition(0, 0),
+                    txtName.StretchHorizontal().GridPosition(0, 1));
+        }
 
-                    new Label().Text("RetrieveDataCond").GridPosition(2, 0).CenterVertical(),
-                    txtIgnoreCondition.GridPosition(3, 0, 1, 2));
+        private TabControl BuildTabs()
+        {
+            tablesTab = Tab("Tables", BuildTablesTab());
+            tablesTabHeader = (Label)tablesTab.Header;
+            errorsTab = Tab("Last run errors", BuildErrorsTab());
+            errorsTabHeader = (Label)errorsTab.Header;
+
+            var tabs = new TabControl();
+            tabs.TabItems(
+                Tab("Connections", BuildConnectionsTab()),
+                tablesTab,
+                Tab("Advanced", BuildAdvancedTab()),
+                errorsTab);
+            return tabs;
+        }
+
+        /// <summary>Tab with a text header (the header element is what the control renders).</summary>
+        private static TabItem Tab(string text, Element content)
+        {
+            return new TabItem { Header = new Label().Text(text), HeaderText = text, Content = content };
+        }
+
+        private static ComboBox ConnectionCombo()
+        {
+            var combo = new ComboBox();
+            combo.StretchHorizontal();
+            combo.Placeholder("Select a connection…");
+            return combo;
+        }
+
+        private Element BuildConnectionsTab()
+        {
+            var manage = new Button();
+            manage.Content(Ui.WithIcon(Icons.Plug, "Manage connections…"));
+            manage.OnClick(ManageConnections);
+
+            var sourceCard = Ui.Card(
+                new StackPanel()
+                    .Vertical()
+                    .Spacing(6)
+                    .Children(
+                        new Label().Text("Source").SemiBold(),
+                        cmbSource,
+                        Ui.Hint("Data is read from this database.")));
+
+            var destinationCard = Ui.Card(
+                new StackPanel()
+                    .Vertical()
+                    .Spacing(6)
+                    .Children(
+                        new Label().Text("Destination").SemiBold(),
+                        cmbDestination,
+                        Ui.Hint("Data is written to this database.")));
+
+            var flow = new Grid()
+                .Columns("*,Auto,*")
+                .Spacing(16)
+                .Children(
+                    sourceCard.GridPosition(0, 0),
+                    new Label().Text("→").FontSize(22).CenterHorizontal().CenterVertical().GridPosition(0, 1),
+                    destinationCard.GridPosition(0, 2));
+
+            return new DockPanel()
+                .Padding(16)
+                .Spacing(12)
+                .LastChildFill(false)
+                .Children(
+                    new DockPanel()
+                        .Spacing(10)
+                        .Children(manage.DockLeft(), Ui.Hint("Connections store the provider, server and credentials. Create them once and reuse them in every task.").CenterVertical())
+                        .DockBottom(),
+                    flow.DockTop());
+        }
+
+        private Button SideButton(string text, IconTemplate icon, Action onClick)
+        {
+            var button = new Button { Width = 124 };
+            button.Content(Ui.WithIcon(icon, text));
+            button.OnClick(onClick);
+            return button;
+        }
+
+        private Element BuildTablesTab()
+        {
+            var addButton = SideButton("Add…", Icons.Add, AddTable);
+            btnEditTable = SideButton("Edit…", Icons.Edit, EditSelectedTable);
+            btnRemoveTable = SideButton("Remove", Icons.Delete, RemoveSelectedTable);
+            btnMoveUp = SideButton("Move up", Icons.ArrowUp, () => MoveSelectedTable(-1));
+            btnMoveDown = SideButton("Move down", Icons.ArrowDown, () => MoveSelectedTable(1));
+
+            var refreshButton = new Button();
+            refreshButton.Content(Ui.WithIcon(Icons.Refresh, "Load from databases"));
+            refreshButton.OnClick(() => _ = LoadTablesAsync());
+
+            var sideBar = new StackPanel()
+                .Vertical()
+                .Spacing(8)
+                .Children(addButton, btnEditTable, btnRemoveTable,
+                    new Separator(),
+                    btnMoveUp, btnMoveDown,
+                    tablesStatusLabel.TextWrapping(TextWrapping.Wrap));
+
+            var toolbar = new Grid()
+                .Columns("*,Auto")
+                .Spacing(8)
+                .Children(
+                    txtTableFilter.StretchHorizontal().CenterVertical().GridPosition(0, 0),
+                    refreshButton.GridPosition(0, 1));
+
+            return new DockPanel()
+                .Padding(16)
+                .Spacing(10)
+                .Children(
+                    toolbar.DockTop(),
+                    Ui.SectionHeader("Tables", tablesCountLabel).DockTop(),
+                    new Grid()
+                        .Columns("*,Auto")
+                        .Spacing(12)
+                        .Children(tablesGrid.GridPosition(0, 0), sideBar.CenterVertical().GridPosition(0, 1)));
+        }
+
+        private Element BuildAdvancedTab()
+        {
+            var addButton = Ui.DialogButton("Add", AddIgnoreField, Icons.Add);
+            btnRemoveIgnore = Ui.DialogButton("Remove", RemoveIgnoreField, Icons.Delete);
+
+            var ignoreRow = new Grid()
+                .Columns("*,Auto,Auto")
+                .Spacing(8)
+                .Children(
+                    txtIgnoreField.StretchHorizontal().CenterVertical().GridPosition(0, 0),
+                    addButton.GridPosition(0, 1),
+                    btnRemoveIgnore.GridPosition(0, 2));
+
+            var ignoreSection = new StackPanel()
+                .Vertical()
+                .Spacing(8)
+                .Children(
+                    Ui.Hint("Column names kept with the task for reference only: the current replication engine does not skip them when comparing rows."),
+                    ignoreRow,
+                    lstIgnoreFields.StretchHorizontal().Height(120));
+
+            var rowFilterSection = new StackPanel()
+                .Vertical()
+                .Spacing(6)
+                .Children(
+                    new Label().Text("Row filter").SemiBold(),
+                    Ui.Hint("Appended after the source table name when the task counts and reads rows, e.g.  where updated_at > '2024-01-01'."),
+                    txtRowFilter.StretchHorizontal().Height(84));
+
+            var postUpdateSection = new StackPanel()
+                .Vertical()
+                .Spacing(6)
+                .Children(
+                    new Label().Text("Post-update SQL").SemiBold(),
+                    Ui.Hint("Kept with the task for reference only: the current replication engine does not execute it."),
+                    txtPostUpdate.StretchHorizontal().Height(84));
+
+            var content = new StackPanel()
+                .Vertical()
+                .Spacing(16)
+                .Padding(16)
+                .Children(
+                    Ui.SectionHeader("Ignored columns"),
+                    ignoreSection,
+                    Ui.SectionHeader("SQL"),
+                    rowFilterSection,
+                    postUpdateSection);
+
+            return new ScrollViewer()
+                .VerticalScroll(ScrollMode.Auto)
+                .Content(content);
+        }
+
+        private Element BuildErrorsTab()
+        {
+            var clearButton = new Button();
+            clearButton.Content(Ui.WithIcon(Icons.Broom, "Clear errors"));
+            clearButton.OnClick(ClearErrors);
+
+            return new DockPanel()
+                .Padding(16)
+                .Spacing(10)
+                .Children(
+                    Ui.SectionHeader("Errors recorded by the last run", clearButton).DockTop(),
+                    lstErrors);
         }
 
         private GridView BuildTablesGrid()
         {
-            var grid = new GridView()
-                .Columns(
-                    new GridViewColumn<TableInfo>()
-                        .Header("")
-                        .Width(36)
-                        .Template(
-                            (ctx) => new CheckBox(),
-                            (CheckBox cb, TableInfo table, int idx, TemplateContext tctx) =>
-                            {
-                                cb.IsChecked(table.Checked);
-                                Action<bool?> handler = v => table.Checked = v == true;
-                                cb.Tag = handler;
-                                cb.OnCheckStateChanged(handler);
-                            },
-                            (CheckBox cb, TableInfo table, int idx, TemplateContext tctx) =>
-                            {
-                                if (cb.Tag is Action<bool?> handler)
-                                {
-                                    cb.CheckedChanged -= handler;
-                                    cb.Tag = null;
-                                }
-                            }),
-                    new GridViewColumn<TableInfo>()
-                        .Header("Source table")
-                        .StarWidth()
-                        .Text(t => t.FormattedTableName),
-                    new GridViewColumn<TableInfo>()
-                        .Header("Destination table")
-                        .StarWidth()
-                        .Text(t => DestinationTextFor(t)));
+            var checkColumn = new GridViewColumn<TableRow>()
+                .Header("")
+                .Width(36)
+                .Template(
+                    (ctx) => new CheckBox(),
+                    (CheckBox cb, TableRow row, int idx, TemplateContext tctx) =>
+                    {
+                        cb.IsChecked(row.Source.Checked);
+                        Action<bool?> handler = v => row.Source.Checked = v == true;
+                        cb.Tag = handler;
+                        cb.OnCheckStateChanged(handler);
+                    },
+                    (CheckBox cb, TableRow row, int idx, TemplateContext tctx) =>
+                    {
+                        if (cb.Tag is Action<bool?> handler)
+                        {
+                            cb.CheckedChanged -= handler;
+                            cb.Tag = null;
+                        }
+                    });
 
-            grid.ItemDoubleClicked += _ => BtnGraphMapping_Click();
+            var grid = new GridView();
+            grid.Columns(
+                checkColumn,
+                new GridViewColumn<TableRow>()
+                    .Header("Source table")
+                    .StarWidth(2)
+                    .Text(r => r.Source.FormattedTableName ?? r.Source.TableName ?? ""),
+                new GridViewColumn<TableRow>()
+                    .Header("Destination table")
+                    .StarWidth(2)
+                    .Text(r => DestinationTextFor(r)),
+                new GridViewColumn<TableRow>()
+                    .Header("Mode")
+                    .Width(130)
+                    .Text(r => ModeText(r.Source.SynchronizationMode)),
+                new GridViewColumn<TableRow>()
+                    .Header("Key column")
+                    .StarWidth(1)
+                    .Text(r => r.Source.ColumnKeyName ?? ""));
+
+            grid.SelectionChanged += _ => UpdateTableButtons();
+            grid.ItemDoubleClicked += _ => EditSelectedTable();
+
             return grid;
         }
 
-        private string DestinationTextFor(TableInfo source)
+        private static string DestinationTextFor(TableRow row)
         {
-            var row = tableRows.FirstOrDefault(r => ReferenceEquals(r.Source, source));
-            return row?.DestinationText ?? "";
+            return string.IsNullOrEmpty(row.DestinationText) ? "(same as source)" : row.DestinationText;
         }
+
+        private static string ModeText(TableInfo.SyncMode mode)
+        {
+            switch (mode)
+            {
+                case TableInfo.SyncMode.ByIdRange: return "By key range";
+                case TableInfo.SyncMode.ByLimitOffset: return "By limit/offset";
+                default: return "All at once";
+            }
+        }
+
+        #endregion
+
+        #region Data
 
         private void LoadData()
         {
+            txtName.Text(task.JobName ?? "");
+            txtRowFilter.Text(task.RetrieveDataCondition ?? "");
+            txtPostUpdate.Text(task.PostUpdateSQL ?? "");
+
             tableRows.Clear();
-            foreach (var table in JobEditting.SourceTables)
-            {
+            foreach (var table in task.SourceTables ?? new List<TableInfo>())
                 tableRows.Add(new TableRow { Source = table });
-            }
-            RebindTables();
+            RefreshTables();
 
-            var fields = JobEditting.IgnoreFields.ToList();
-            lstExFields.ItemsSource = ItemsView.Create(fields);
+            ShowIgnoreFields(task.IgnoreFields?.ToList() ?? new List<string>());
+            RefreshErrors();
 
-            var errors = new List<string>();
-            foreach (string erro in JobEditting.Errors)
-            {
-                errors.Add(erro);
-            }
-            lstErros.ItemsSource = ItemsView.Create(errors);
-
-            ReloadConnectionsCombos();
-
-            if (!string.IsNullOrWhiteSpace(JobEditting.SourceConnectionId) && Guid.TryParse(JobEditting.SourceConnectionId, out var srcId))
-                SelectComboById(cmbSourceConnection, srcId);
-            if (!string.IsNullOrWhiteSpace(JobEditting.DestinationConnectionId) && Guid.TryParse(JobEditting.DestinationConnectionId, out var dstId))
-                SelectComboById(cmbDestinationConnection, dstId);
-
-            txtJobName.Text = JobEditting.JobName;
-            txtPostUpdate.Text = JobEditting.PostUpdateSQL;
-            txtIgnoreCondition.Text = JobEditting.RetrieveDataCondition;
+            ReloadConnections();
+            SelectComboById(cmbSource, task.SourceConnectionId);
+            SelectComboById(cmbDestination, task.DestinationConnectionId);
+            UpdateIgnoreButtons();
         }
 
-        private void RebindTables()
+        private void RefreshErrors()
         {
-            lstTables.ItemsSource = ItemsView.Create(
-                tableRows.Select(r => r.Source).ToList());
+            var errors = task.Errors?.ToList() ?? new List<string>();
+            lstErrors.ItemsSource = ItemsView.Create(errors);
+            errorsTabHeader.Text(errors.Count == 0 ? "Last run errors" : $"Last run errors ({errors.Count})");
         }
 
-        private void BtnAdd_Click()
+        private static void SelectComboById(ComboBox combo, string id)
         {
-            AddTable();
-        }
-
-        private void AddTable()
-        {
-            TableInfo tableInfo = new TableInfo();
-
-            if (StartGraphicMapping(tableInfo))
-            {
-                var newRow = new TableRow { Source = tableInfo };
-                int selectedIndex = lstTables.SelectedIndex;
-                if (selectedIndex >= 0 && selectedIndex < tableRows.Count)
-                {
-                    tableRows.Insert(selectedIndex, newRow);
-                }
-                else
-                {
-                    tableRows.Add(newRow);
-                }
-                RebindTables();
-            }
-        }
-
-        private void BtnRemove_Click()
-        {
-            int selectedIndex = lstTables.SelectedIndex;
-            if (selectedIndex >= 0 && selectedIndex < tableRows.Count)
-            {
-                tableRows.RemoveAt(selectedIndex);
-                RebindTables();
-            }
-        }
-
-        private void BtnLimparErros_Click()
-        {
-            lstErros.ItemsSource = ItemsView.Create(new List<string>());
-        }
-
-        private void AddField()
-        {
-            var fields = ReadList(lstExFields);
-            var text = txtEditField.Text ?? "";
-            if (lstExFields.SelectedIndex >= 0 && lstExFields.SelectedIndex < fields.Count)
-            {
-                fields.Insert(lstExFields.SelectedIndex, text);
-            }
-            else
-            {
-                fields.Add(text);
-            }
-            lstExFields.ItemsSource = ItemsView.Create(fields);
-            txtEditField.Text = text;
-        }
-
-        private static List<string> ReadList(ListBox listBox)
-        {
-            var result = new List<string>();
-            var view = listBox.ItemsSource;
-            if (view != null)
-            {
-                for (int i = 0; i < view.Count; i++)
-                {
-                    result.Add(view.GetItem(i)?.ToString() ?? "");
-                }
-            }
-            return result;
-        }
-
-        private void SaveChanges()
-        {
-            var src = GetSelectedConnection(cmbSourceConnection);
-            var dst = GetSelectedConnection(cmbDestinationConnection);
-            if (src != null)
-            {
-                JobEditting.SourceConnectionId = src.Id.ToString();
-                JobEditting.ConnectionStringSource = src.ConnectionString;
-                JobEditting.DbProviderSource = src.DbProvider;
-            }
-            if (dst != null)
-            {
-                JobEditting.DestinationConnectionId = dst.Id.ToString();
-                JobEditting.ConnectionStringDestination = dst.ConnectionString;
-                JobEditting.DbProviderDestination = dst.DbProvider;
-            }
-
-            JobEditting.SourceTables = tableRows.Select(r => r.Source).ToList();
-
-            //TODO: Fill schema info at this point
-
-            try
-            {
-                using (DbCon db = DbCon.Create(JobEditting.ConnectionStringSource, JobEditting.DbProviderSource))
-                {
-                    DbSchemaLoader.LoadTableInfoSchema(db, JobEditting.SourceTables.Where(w => w.Checked));
-                }
-            }
-            catch (Exception)
-            {
-            }
-
-            JobEditting.IgnoreFields.Clear();
-            foreach (string item in ReadList(lstExFields))
-            {
-                JobEditting.IgnoreFields.Add(item);
-            }
-
-            JobEditting.JobName = txtJobName.Text;
-            JobEditting.PostUpdateSQL = txtPostUpdate.Text;
-            JobEditting.RetrieveDataCondition = txtIgnoreCondition.Text;
-
-            if (!Settings.Default.ReplicationTasks.Contains(JobEditting))
-            {
-                Settings.Default.ReplicationTasks.Add(JobEditting);
-            }
-
-            Settings.Save();
-        }
-
-        private void BtnOk_Click()
-        {
-            SaveChanges();
-            Close();
-        }
-
-        private void BtnCancelar_Click()
-        {
-            Close();
-        }
-
-        private void BtnAddField_Click() => AddField();
-
-        private void BtnRemoveField_Click()
-        {
-            int index = lstExFields.SelectedIndex;
-            if (index >= 0)
-            {
-                var fields = ReadList(lstExFields);
-                if (index < fields.Count)
-                {
-                    fields.RemoveAt(index);
-                    lstExFields.ItemsSource = ItemsView.Create(fields);
-                }
-            }
-        }
-
-        private void LnkRetrieveTables_LinkClicked()
-        {
-            try
-            {
-                List<TableInfo> tablesSource;
-                var src = GetSelectedConnection(cmbSourceConnection);
-                using (DbCon db = DbCon.Create(src.ConnectionString, src.DbProvider))
-                    tablesSource = DbSchemaLoader.GetAllTables(db);
-
-                List<TableInfo> tablesDestination;
-                var dst = GetSelectedConnection(cmbDestinationConnection);
-                using (DbCon db = DbCon.Create(dst.ConnectionString, dst.DbProvider))
-                    tablesDestination = DbSchemaLoader.GetAllTables(db);
-
-                PopulateListView(tablesSource, tablesDestination);
-            }
-            catch (Exception err)
-            {
-                Dialogs.ShowError(err.Message);
-            }
-        }
-
-        public void PopulateListView(List<TableInfo> tablesSource, List<TableInfo> tablesDestination)
-        {
-            foreach (var tbSource in tablesSource)
-            {
-                if (!tableRows.Any(r => string.Equals(r.Source.FormattedTableName, tbSource.FormattedTableName, StringComparison.Ordinal)))
-                {
-                    tableRows.Add(new TableRow { Source = tbSource });
-                }
-            }
-
-            foreach (var tb in tablesDestination)
-            {
-                var row = tableRows.FirstOrDefault(r =>
-                    string.Equals(r.Source.FormattedTableName, tb.FormattedTableName, StringComparison.Ordinal));
-                if (row != null)
-                {
-                    row.DestinationText = tb.FormattedTableName;
-                    row.Source = tb;
-                }
-            }
-
-            RebindTables();
-        }
-
-        private void BtnSelectAll_Click()
-        {
-            foreach (var row in tableRows)
-            {
-                row.Source.Checked = true;
-            }
-            RebindTables();
-        }
-
-        private void BtnUnselect_Click()
-        {
-            foreach (var row in tableRows)
-            {
-                row.Source.Checked = false;
-            }
-            RebindTables();
-        }
-
-        private void BtnGraphMapping_Click()
-        {
-            int selectedIndex = lstTables.SelectedIndex;
-            if (selectedIndex >= 0 && selectedIndex < tableRows.Count)
-            {
-                StartGraphicMapping(tableRows[selectedIndex].Source);
-            }
-        }
-
-        private bool StartGraphicMapping(TableInfo tableInfo)
-        {
-            ReplicationTableEdit graphicMapping = new ReplicationTableEdit();
-            graphicMapping.SetTable(tableInfo);
-            graphicMapping.ReplicationTaskInfo(JobEditting);
-            graphicMapping.ShowDialog(Dialogs.ActiveWindow());
-            return graphicMapping.Confirmed;
-        }
-
-        private void BtnMoveUp_Click()
-        {
-            int selectedIndex = lstTables.SelectedIndex;
-            if (selectedIndex > 0 && selectedIndex < tableRows.Count)
-            {
-                var row = tableRows[selectedIndex];
-                tableRows.RemoveAt(selectedIndex);
-                tableRows.Insert(selectedIndex - 1, row);
-                RebindTables();
-                lstTables.SelectedIndex = selectedIndex - 1;
-            }
-        }
-
-        private void BtnMoveDown_Click()
-        {
-            int selectedIndex = lstTables.SelectedIndex;
-            if (selectedIndex >= 0 && selectedIndex < tableRows.Count - 1)
-            {
-                var row = tableRows[selectedIndex];
-                tableRows.RemoveAt(selectedIndex);
-                tableRows.Insert(selectedIndex + 1, row);
-                RebindTables();
-                lstTables.SelectedIndex = selectedIndex + 1;
-            }
-        }
-
-        private void TxtTableFilter_TextChanged()
-        {
-            // With the MewUI grid, matching rows are highlighted by scrolling the first
-            // matching row into view (the legacy implementation recolored matching rows).
-            var filter = txtTableFilter.Text ?? "";
-            if (string.IsNullOrEmpty(filter))
+            if (!Guid.TryParse(id, out var guid))
                 return;
 
-            int index = tableRows.FindIndex(r =>
-                r.Source.FormattedTableName != null &&
-                r.Source.FormattedTableName.Contains(filter, StringComparison.OrdinalIgnoreCase));
-            if (index >= 0)
-            {
-                lstTables.SelectedIndex = index;
-            }
-        }
-
-        private void ReloadConnectionsCombos()
-        {
-            var list = Settings.Default.Connections.OrderBy(c => c.Name).ToList();
-            cmbSourceConnection.ItemsSource = ItemsView.Create(list, c => c.Name);
-            cmbDestinationConnection.ItemsSource = ItemsView.Create(list, c => c.Name);
-        }
-
-        private void SelectComboById(ComboBox combo, Guid id)
-        {
             var view = combo.ItemsSource as IItemsView;
-            if (view == null) return;
+            if (view == null)
+                return;
+
             for (int i = 0; i < view.Count; i++)
             {
-                if (view.GetItem(i) is StoredConnection sc && sc.Id == id)
+                if (view.GetItem(i) is StoredConnection connection && connection.Id == guid)
                 {
                     combo.SelectedIndex = i;
                     return;
@@ -597,20 +420,332 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-        private StoredConnection GetSelectedConnection(ComboBox combo)
+        private void ReloadConnections()
         {
-            return combo?.SelectedItem as StoredConnection;
+            var list = Settings.Default.Connections.OrderBy(c => c.Name).ToList();
+            cmbSource.ItemsSource = ItemsView.Create(list, ConnectionLabel);
+            cmbDestination.ItemsSource = ItemsView.Create(list, ConnectionLabel);
         }
 
-        private void BtnManageConnections_Click()
+        private static string ConnectionLabel(StoredConnection connection)
         {
-            var frm = new ConnectionsManager();
-            frm.ShowDialog(Dialogs.ActiveWindow());
-            var selectedSource = GetSelectedConnection(cmbSourceConnection)?.Id;
-            var selectedDestination = GetSelectedConnection(cmbDestinationConnection)?.Id;
-            ReloadConnectionsCombos();
-            if (selectedSource.HasValue) SelectComboById(cmbSourceConnection, selectedSource.Value);
-            if (selectedDestination.HasValue) SelectComboById(cmbDestinationConnection, selectedDestination.Value);
+            var provider = connection.DbProvider?.DisplayName;
+            return string.IsNullOrEmpty(provider) ? connection.Name : $"{connection.Name}  ({provider})";
         }
+
+        private void ManageConnections()
+        {
+            var sourceId = (cmbSource.SelectedItem as StoredConnection)?.Id;
+            var destinationId = (cmbDestination.SelectedItem as StoredConnection)?.Id;
+
+            new ConnectionsManager().ShowDialog(this);
+
+            ReloadConnections();
+            if (sourceId.HasValue) SelectComboById(cmbSource, sourceId.Value.ToString());
+            if (destinationId.HasValue) SelectComboById(cmbDestination, destinationId.Value.ToString());
+        }
+
+        #endregion
+
+        #region Tables
+
+        private void RefreshTables()
+        {
+            var filter = (txtTableFilter.Text ?? "").Trim();
+
+            visibleRows = string.IsNullOrEmpty(filter)
+                ? tableRows.ToList()
+                : tableRows.Where(r => TableText(r).Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            tablesGrid.ItemsSource = ItemsView.Create(visibleRows, r => TableText(r), r => tableRows.IndexOf(r));
+
+            int selectedCount = tableRows.Count(r => r.Source.Checked);
+            string count = $"{visibleRows.Count} of {tableRows.Count} tables, {selectedCount} marked to replicate";
+            tablesCountLabel.Text(count);
+            tablesTabHeader.Text(tableRows.Count == 0 ? "Tables" : $"Tables ({tableRows.Count})");
+            UpdateTableButtons();
+        }
+
+        private static string TableText(TableRow row)
+        {
+            return (row.Source.FormattedTableName ?? "") + " " + (row.Source.TableName ?? "") + " " + row.DestinationText;
+        }
+
+        private TableRow SelectedTableRow => tablesGrid.SelectedItem as TableRow;
+
+        private void UpdateTableButtons()
+        {
+            int index = tableRows.IndexOf(SelectedTableRow);
+            bool hasSelection = index >= 0;
+            btnEditTable.IsEnabled(hasSelection);
+            btnRemoveTable.IsEnabled(hasSelection);
+            btnMoveUp.IsEnabled(hasSelection && index > 0);
+            btnMoveDown.IsEnabled(hasSelection && index < tableRows.Count - 1);
+        }
+
+        private void AddTable()
+        {
+            var table = new TableInfo();
+            if (!EditTable(table))
+                return;
+
+            int index = tableRows.IndexOf(SelectedTableRow);
+            if (index < 0)
+                tableRows.Add(new TableRow { Source = table });
+            else
+                tableRows.Insert(index, new TableRow { Source = table });
+            RefreshTables();
+        }
+
+        private void EditSelectedTable()
+        {
+            var row = SelectedTableRow;
+            if (row != null && EditTable(row.Source))
+                RefreshTables();
+        }
+
+        /// <summary>Opens the table editor; true when the user saved the table.</summary>
+        private bool EditTable(TableInfo table)
+        {
+            var source = cmbSource.SelectedItem as StoredConnection;
+            if (source == null)
+            {
+                Dialogs.Show("Select the source connection before editing tables.");
+                return false;
+            }
+
+            var editor = new ReplicationTableEdit(table, source.ConnectionString, source.DbProvider);
+            editor.ShowDialog(this);
+            return editor.Confirmed;
+        }
+
+        private void RemoveSelectedTable()
+        {
+            var row = SelectedTableRow;
+            if (row == null)
+                return;
+
+            tableRows.Remove(row);
+            RefreshTables();
+        }
+
+        private void MoveSelectedTable(int offset)
+        {
+            int index = tableRows.IndexOf(SelectedTableRow);
+            int target = index + offset;
+            if (index < 0 || target < 0 || target >= tableRows.Count)
+                return;
+
+            var row = tableRows[index];
+            tableRows.RemoveAt(index);
+            tableRows.Insert(target, row);
+            RefreshTables();
+            tablesGrid.SelectedItem = row;
+        }
+
+        private async Task LoadTablesAsync()
+        {
+            var source = cmbSource.SelectedItem as StoredConnection;
+            var destination = cmbDestination.SelectedItem as StoredConnection;
+            if (source == null || destination == null)
+            {
+                Dialogs.Show("Select the source and destination connections first.");
+                return;
+            }
+
+            tablesStatusLabel.Text($"Reading the tables of '{source.Name}' and '{destination.Name}'…");
+            tablesGrid.Disable();
+
+            try
+            {
+                var result = await Task.Run(() =>
+                {
+                    List<TableInfo> sourceTables;
+                    using (var db = DbCon.Create(source.ConnectionString, source.DbProvider))
+                        sourceTables = DbSchemaLoader.GetAllTables(db);
+
+                    List<TableInfo> destinationTables;
+                    using (var db = DbCon.Create(destination.ConnectionString, destination.DbProvider))
+                        destinationTables = DbSchemaLoader.GetAllTables(db);
+
+                    return (sourceTables, destinationTables);
+                });
+
+                MergeTables(result.sourceTables, result.destinationTables);
+                tablesStatusLabel.Text($"Loaded {result.sourceTables.Count} tables from '{source.Name}'.");
+            }
+            catch (Exception ex)
+            {
+                tablesStatusLabel.Text("");
+                Dialogs.ShowError(ex.Message);
+            }
+            finally
+            {
+                tablesGrid.Enable();
+                RefreshTables();
+            }
+        }
+
+        /// <summary>
+        /// Adds the source tables that are not listed yet and records which of them also
+        /// exist on the destination. Tables already in the list keep their settings.
+        /// </summary>
+        private void MergeTables(List<TableInfo> sourceTables, List<TableInfo> destinationTables)
+        {
+            var destinationNames = new HashSet<string>(
+                destinationTables.Select(t => t.FormattedTableName),
+                StringComparer.Ordinal);
+
+            foreach (var table in sourceTables)
+            {
+                if (string.IsNullOrEmpty(table.FormattedTableName))
+                    continue;
+
+                var row = tableRows.FirstOrDefault(r =>
+                    string.Equals(r.Source.FormattedTableName, table.FormattedTableName, StringComparison.Ordinal));
+                if (row == null)
+                {
+                    row = new TableRow { Source = table };
+                    tableRows.Add(row);
+                }
+
+                if (destinationNames.Contains(row.Source.FormattedTableName))
+                    row.DestinationText = row.Source.FormattedTableName;
+            }
+        }
+
+        #endregion
+
+        #region Ignored columns
+
+        private List<string> IgnoreFields
+        {
+            get
+            {
+                var fields = new List<string>();
+                var view = lstIgnoreFields.ItemsSource;
+                if (view != null)
+                {
+                    for (int i = 0; i < view.Count; i++)
+                        fields.Add(view.GetText(i));
+                }
+                return fields;
+            }
+        }
+
+        private void ShowIgnoreFields(List<string> fields)
+        {
+            lstIgnoreFields.ItemsSource = ItemsView.Create(fields, f => f, f => f);
+        }
+
+        private void UpdateIgnoreButtons()
+        {
+            btnRemoveIgnore.IsEnabled(lstIgnoreFields.SelectedItem != null);
+        }
+
+        private void AddIgnoreField()
+        {
+            var field = (txtIgnoreField.Text ?? "").Trim();
+            if (field.Length == 0)
+                return;
+
+            var fields = IgnoreFields;
+            if (!fields.Any(f => string.Equals(f, field, StringComparison.OrdinalIgnoreCase)))
+                fields.Add(field);
+            ShowIgnoreFields(fields);
+            txtIgnoreField.Text("");
+            txtIgnoreField.Focus();
+        }
+
+        private void RemoveIgnoreField()
+        {
+            var selected = lstIgnoreFields.SelectedItem as string;
+            if (selected == null)
+                return;
+
+            ShowIgnoreFields(IgnoreFields.Where(f => f != selected).ToList());
+            UpdateIgnoreButtons();
+        }
+
+        #endregion
+
+        #region Save
+
+        private void ClearErrors()
+        {
+            task.Errors.Clear();
+            RefreshErrors();
+        }
+
+        /// <summary>
+        /// Validates the form, reads the column definitions of the replicated tables from the
+        /// source database (the engine builds its statements from them) and closes the dialog.
+        /// </summary>
+        private async void Save()
+        {
+            string name = (txtName.Text ?? "").Trim();
+            if (name.Length == 0)
+            {
+                Dialogs.Show("Give the task a name.");
+                txtName.Focus();
+                return;
+            }
+
+            var source = cmbSource.SelectedItem as StoredConnection;
+            var destination = cmbDestination.SelectedItem as StoredConnection;
+            if (source == null || destination == null)
+            {
+                Dialogs.Show("Select the source and destination connections.");
+                return;
+            }
+
+            task.JobName = name;
+            task.SourceConnectionId = source.Id.ToString();
+            task.ConnectionStringSource = source.ConnectionString;
+            task.DbProviderSource = source.DbProvider;
+            task.DestinationConnectionId = destination.Id.ToString();
+            task.ConnectionStringDestination = destination.ConnectionString;
+            task.DbProviderDestination = destination.DbProvider;
+
+            task.SourceTables = tableRows.Select(r => r.Source).ToList();
+            task.IgnoreFields = IgnoreFields;
+            task.RetrieveDataCondition = txtRowFilter.Text;
+            task.PostUpdateSQL = txtPostUpdate.Text;
+
+            var pendingSchema = task.SourceTables.Where(t => t.Checked && !t.IsSchemaLoaded).ToList();
+            if (pendingSchema.Count > 0)
+            {
+                // An unreachable database must not look like a hung dialog.
+                IsEnabled = false;
+                tablesStatusLabel.Text($"Reading the columns of {pendingSchema.Count} table(s)…");
+                bool schemaLoaded = await Task.Run(() =>
+                {
+                    try
+                    {
+                        using var db = DbCon.Create(task.ConnectionStringSource, task.DbProviderSource);
+                        DbSchemaLoader.LoadTableInfoSchema(db, pendingSchema);
+                        return true;
+                    }
+                    catch (Exception)
+                    {
+                        return false;
+                    }
+                });
+                IsEnabled = true;
+
+                if (!schemaLoaded)
+                {
+                    tablesStatusLabel.Text("");
+                    Dialogs.ShowWarning(
+                        "The column definitions could not be read from the source database.\n\n" +
+                        "Open each table with Edit… and use “Reload columns” before running the task.");
+                }
+            }
+
+            Confirmed = true;
+            Close();
+        }
+
+        #endregion
     }
 }

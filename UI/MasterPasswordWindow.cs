@@ -6,17 +6,17 @@ using SimpleDatabaseReplicator.Util;
 namespace SimpleDatabaseReplicator.UI
 {
     /// <summary>
-    /// Master password setup (first use) and unlock window, mirroring the ImapSync UX.
+    /// Master password setup (first use) and unlock window.
     /// </summary>
     public class MasterPasswordWindow : Window
     {
         private readonly bool isFirstRun;
-        private readonly Label lblTitle;
-        private readonly TextBlock lblDescription;
-        private readonly PasswordBox txtMasterPassword;
-        private readonly CheckBox chkRememberPassword;
-        private readonly Button btnConfirm;
-        private readonly Label lblError;
+        private readonly Label lblTitle = new();
+        private readonly TextBlock lblDescription = new();
+        private readonly PasswordBox txtMasterPassword = new();
+        private readonly CheckBox chkRememberPassword = new();
+        private readonly Button btnConfirm = new();
+        private readonly Label lblError = new();
 
         public bool IsUnlocked { get; private set; }
 
@@ -24,77 +24,90 @@ namespace SimpleDatabaseReplicator.UI
         {
             this.isFirstRun = isFirstRun;
 
-            lblTitle = new Label().Bold().FontSize(16d);
-            lblDescription = new TextBlock().TextWrapping(TextWrapping.Wrap).MaxWidth(440);
-            txtMasterPassword = new PasswordBox();
-            chkRememberPassword = new CheckBox()
-                .Content("Do not ask again on this device (stores an OS-protected auto-unlock key)");
-            btnConfirm = new Button().Width(150).OnClick(btnConfirm_Click);
-            lblError = new Label().Foreground(Color.FromRgb(0xc0, 0x30, 0x30)).TextWrapping(TextWrapping.Wrap);
+            lblTitle.Bold().FontSize(16);
+            lblDescription.TextWrapping(TextWrapping.Wrap).MaxWidth(440);
+            chkRememberPassword.Content("Do not ask again on this device (stores an OS-protected auto-unlock key)");
+            btnConfirm.Width(170);
+            btnConfirm.Primary();
+            btnConfirm.OnClick(btnConfirm_Click);
+            lblError.TextWrapping(TextWrapping.Wrap);
+
+            var cancelButton = Ui.DialogButton("Cancel", btnCancel_Click, null);
+
+            var badge = new Border
+            {
+                Width = 44,
+                Height = 44,
+                CornerRadius = 22,
+                Child = Ui.IconElement(Icons.Lock, 22).CenterHorizontal().CenterVertical(),
+            };
+            badge.WithTheme((theme, element) => ((Border)element).Background = theme.Palette.Accent, true);
+
+            var header = new StackPanel();
+            header.Horizontal();
+            header.Spacing(14);
+            header.Children(badge.CenterVertical(), lblTitle);
+
+            var form = new StackPanel();
+            form.Vertical();
+            form.Spacing(10);
+            form.Children(
+                header,
+                lblDescription,
+                new Label().Text("Master password").SemiBold(),
+                txtMasterPassword.StretchHorizontal(),
+                chkRememberPassword,
+                lblError);
 
             this.Title("Master password")
-                .Fixed(480, 300)
+                .Fixed(520, 380)
                 .StartCenterScreen()
                 .Content(
                     new DockPanel()
-                        .Padding(16)
-                        .Spacing(10)
-                        .LastChildFill()
                         .Children(
-                            new StackPanel()
-                                .Horizontal()
-                                .Spacing(8)
-                                .DockBottom()
-                                .CenterHorizontal()
-                                .Children(
-                                    btnConfirm,
-                                    new Button().Content("_Cancel").Width(96).OnClick(btnCancel_Click)),
-
-                            new StackPanel()
-                                .Vertical()
-                                .Spacing(8)
-                                .Children(
-                                    lblTitle,
-                                    lblDescription,
-                                    new Label().Text("Master password:"),
-                                    txtMasterPassword.StretchHorizontal(),
-                                    chkRememberPassword,
-                                    lblError
-                                )));
+                            Ui.DialogFooter(cancelButton, btnConfirm).DockBottom(),
+                            form.Padding(20, 20, 20, 12)));
 
             ConfigureLayout();
 
             this.OnLoaded(() => txtMasterPassword.Focus());
+            PreviewKeyDown += e =>
+            {
+                if (e.Key == Key.Enter)
+                {
+                    e.Handled = true;
+                    btnConfirm_Click();
+                }
+            };
         }
 
         private void ConfigureLayout()
         {
             if (isFirstRun)
             {
-                lblTitle.Text = "Protect your saved credentials";
+                lblTitle.Text("Protect your saved credentials");
                 lblDescription.Text =
-                    "First run detected. Define a master password or choose not to be asked again on this device." +
-                    Environment.NewLine + Environment.NewLine +
+                    "First run detected. Define a master password or choose not to be asked again on this device.\n\n" +
                     "Connection strings are encrypted in the settings file. When the master password is requested " +
                     "on every startup, command line replication jobs are not able to unlock automatically.";
-                chkRememberPassword.IsVisible();
-                btnConfirm.Content("_Save configuration");
+                chkRememberPassword.IsVisible = true;
+                btnConfirm.Content(Ui.WithIcon(Icons.Check, "Save configuration"));
             }
             else
             {
-                lblTitle.Text = "Enter the master password";
+                lblTitle.Text("Enter the master password");
                 lblDescription.Text =
                     "This installation requires the master password on every startup. " +
                     "Without the correct password, the secrets cannot be decrypted.";
-                chkRememberPassword.IsVisible(false);
-                chkRememberPassword.IsChecked(false);
-                btnConfirm.Content("_Unlock");
+                chkRememberPassword.IsVisible = false;
+                chkRememberPassword.IsChecked = false;
+                btnConfirm.Content(Ui.WithIcon(Icons.Lock, "Unlock"));
             }
         }
 
         private void btnConfirm_Click()
         {
-            lblError.Text = "";
+            lblError.Text("");
             var password = txtMasterPassword.Password ?? "";
             var rememberPassword = chkRememberPassword.IsChecked == true;
 
@@ -102,6 +115,12 @@ namespace SimpleDatabaseReplicator.UI
             {
                 if (isFirstRun)
                 {
+                    if (password.Length == 0 && !rememberPassword)
+                    {
+                        lblError.Text("Enter a master password, or choose not to be asked again on this device.");
+                        return;
+                    }
+
                     MasterPasswordBootstrapService.ConfigureFirstUse(password, rememberPassword);
                     IsUnlocked = true;
                     Close();
@@ -121,7 +140,7 @@ namespace SimpleDatabaseReplicator.UI
             }
             catch (Exception ex)
             {
-                lblError.Text = "Failed to configure protection: " + ex.Message;
+                lblError.Text("Failed to configure protection: " + ex.Message);
             }
         }
 

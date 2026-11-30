@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using Aprillz.MewUI;
 using SimpleDatabaseReplicator.PgLogical;
 
 namespace SimpleDatabaseReplicator.Util
@@ -83,28 +84,108 @@ namespace SimpleDatabaseReplicator.Util
             Default.Connections ??= new List<StoredConnection>();
             Default.PgLogicalConfigurations ??= new List<PgLogicalReplicationConfiguration>();
 
+            ApplyCulture();
 
-
-            if (Default.Culture != null)
+            // Fix garbage data
+            foreach (var task in Default.ReplicationTasks)
             {
-                var culture = CultureInfo.GetCultureInfoByIetfLanguageTag(Default.Culture);
-                System.Threading.Thread.CurrentThread.CurrentCulture = culture;
-                System.Threading.Thread.CurrentThread.CurrentUICulture = culture;
-
-                // Fix garbage data
-                foreach (var task in Default.ReplicationTasks)
+                task.SourceTables = task.SourceTables.Where(t => !string.IsNullOrEmpty(t.TableName)).ToList();
+                foreach (var table in task.SourceTables)
                 {
-                    task.SourceTables = task.SourceTables.Where(t => !string.IsNullOrEmpty(t.TableName)).ToList();
-                    foreach (var table in task.SourceTables)
-                    {
-                        //foreach (var column in table.Columns)
-                        //{
-                        //}
-                        table.Columns = table.Columns.Where(c => !string.IsNullOrEmpty(c.Name)).ToList();
-                    }
+                    table.Columns = table.Columns.Where(c => !string.IsNullOrEmpty(c.Name)).ToList();
                 }
-
             }
+        }
+
+        /// <summary>
+        /// Culture of the operating system, captured before any saved preference is applied.
+        /// </summary>
+        public static CultureInfo SystemCulture { get; } = CultureInfo.DefaultThreadCurrentCulture ?? CultureInfo.CurrentCulture;
+
+        /// <summary>
+        /// Applies the saved regional format to the application threads. The interface text
+        /// itself is English; the culture drives number and date formatting.
+        /// </summary>
+        public static void ApplyCulture()
+        {
+            CultureInfo culture = SystemCulture;
+            if (!string.IsNullOrWhiteSpace(Default.Culture))
+            {
+                try
+                {
+                    culture = CultureInfo.GetCultureInfo(Default.Culture);
+                }
+                catch (CultureNotFoundException)
+                {
+                    // Unknown code in the settings file: fall back to the system format.
+                }
+            }
+
+            System.Threading.Thread.CurrentThread.CurrentCulture = culture;
+            System.Threading.Thread.CurrentThread.CurrentUICulture = culture;
+            CultureInfo.DefaultThreadCurrentCulture = culture;
+            CultureInfo.DefaultThreadCurrentUICulture = culture;
+        }
+
+        /// <summary>Accent color the framework starts with, used to restore the default.</summary>
+        public static Color DefaultAccent { get; private set; }
+
+        /// <summary>
+        /// Applies the saved theme mode and accent color to the running application. Safe to
+        /// call before the application exists (it then does nothing).
+        /// </summary>
+        public static void ApplyAppearance()
+        {
+            // Accessing Application.Current throws before the application starts.
+            if (!Application.IsRunning)
+                return;
+
+            var application = Application.Current;
+            if (application?.Theme == null)
+                return;
+
+            if (DefaultAccent.A == 0 && application.Theme.Palette?.Accent is Color initial)
+                DefaultAccent = initial;
+
+            if (Enum.TryParse<ThemeVariant>(Default.ThemeMode, out var themeMode))
+                application.SetThemeMode(themeMode);
+
+            if (TryParseColor(Default.AccentColor, out var accent))
+                application.SetAccent(accent, null);
+        }
+
+        /// <summary>Reads a "#RRGGBB" or "#AARRGGBB" color written by <see cref="Save"/>.</summary>
+        private static bool TryParseColor(string text, out Color color)
+        {
+            color = default;
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+
+            string hex = text.TrimStart('#');
+            if (hex.Length == 6)
+                hex = "FF" + hex;
+            if (hex.Length != 8)
+                return false;
+
+            try
+            {
+                color = new Color(
+                    Convert.ToByte(hex.Substring(0, 2), 16),
+                    Convert.ToByte(hex.Substring(2, 2), 16),
+                    Convert.ToByte(hex.Substring(4, 2), 16),
+                    Convert.ToByte(hex.Substring(6, 2), 16));
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Writes a color in the "#RRGGBB" form read by <see cref="ApplyAppearance"/>.</summary>
+        public static string FormatColor(Color color)
+        {
+            return $"#{color.R:X2}{color.G:X2}{color.B:X2}";
         }
 
         /// <summary>Brings a settings file written next to the executable to the new location.</summary>
@@ -187,6 +268,15 @@ namespace SimpleDatabaseReplicator.Util
         public Dictionary<int, int> ReplicationTasksColumnWidths { get; set; } = new Dictionary<int, int>();
 
         public string Culture { get; set; }
+
+        /// <summary>Theme mode: "System", "Light" or "Dark".</summary>
+        public string ThemeMode { get; set; } = nameof(ThemeVariant.System);
+
+        /// <summary>Accent color as "#RRGGBB", or empty for the application default.</summary>
+        public string AccentColor { get; set; } = "";
+
+        /// <summary>Maximum number of lines kept in the main log, 0 for the default (4,000).</summary>
+        public int LogMaxLines { get; set; }
         public Dictionary<int, int> TableEditColumnsColumnWidths { get; set; } = new Dictionary<int, int>();
         public string SchemaCompareSourceConnectionId { get; set; }
         public string SchemaCompareTargetConnectionId { get; set; }

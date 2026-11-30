@@ -18,13 +18,12 @@ namespace SimpleDatabaseReplicator.UI
 
         private readonly bool isExport;
 
-        private readonly TextBox txtFile;
-        private readonly TextBox txtFilePassword;
-        private readonly CheckBox chkIncludeSecrets;
-        private readonly Button btnOK;
-        private readonly Label lblError;
-        private readonly Label lblFilePassword;
-        private readonly Button btnBrowse;
+        private readonly TextBox txtFile = new();
+        private readonly PasswordBox txtFilePassword = new();
+        private readonly CheckBox chkIncludeSecrets = new();
+        private readonly Button btnOK = new();
+        private readonly Label lblError = new();
+        private readonly Label lblFilePassword = new();
 
         public bool Completed { get; private set; }
 
@@ -32,65 +31,74 @@ namespace SimpleDatabaseReplicator.UI
         {
             this.isExport = isExport;
 
-            txtFile = new TextBox().StretchHorizontal();
-            txtFilePassword = new TextBox().StretchHorizontal();
-            chkIncludeSecrets = new CheckBox()
-                .Content("Include secrets (connection strings) encrypted with the file password")
-                .OnCheckedChanged(_ => ChkIncludeSecrets_CheckedChanged());
-            lblError = new Label().Foreground(Color.FromRgb(0xc0, 0x30, 0x30)).TextWrapping(TextWrapping.Wrap);
-            lblFilePassword = new Label().Text("File password (only for encrypted files):");
-            btnBrowse = new Button().Content("_Browse...").Width(96).OnClick(BtnBrowse_Click);
-            btnOK = new Button().Width(110).OnClick(BtnOK_Click);
+            txtFile.Placeholder(isExport ? "Where to save the file" : "Path of the file to import");
+            txtFilePassword.PasswordChar = '●';
+            chkIncludeSecrets.Content("Include connection strings, encrypted with the file password");
+            chkIncludeSecrets.OnCheckedChanged(_ => txtFilePassword.IsEnabled(chkIncludeSecrets.IsChecked == true));
 
-            this.Title(isExport ? "Export settings" : "Import settings")
-                .Fixed(520, 300)
-                .StartCenterScreen()
-                .Content(
-                    new Grid()
-                        .Columns("Auto,*,Auto")
-                        .Rows("Auto,Auto,Auto,Auto,Auto,*")
-                        .Spacing(8)
-                        .Padding(16)
-                        .Children(
-                            new Label().Text("File:").GridPosition(0, 0).CenterVertical(),
-                            txtFile.GridPosition(0, 1),
-                            btnBrowse.GridPosition(0, 2),
+            var browse = new Button();
+            browse.Content(Ui.WithIcon(Icons.Folder, "Browse…"));
+            browse.OnClick(BtnBrowse_Click);
 
-                            chkIncludeSecrets.GridPosition(1, 0, 1, 3),
-                            lblFilePassword.GridPosition(2, 0).CenterVertical(),
-                            txtFilePassword.GridPosition(2, 1, 1, 2),
+            btnOK.Width(110);
+            btnOK.Primary();
+            btnOK.OnClick(BtnOK_Click);
 
-                            lblError.GridPosition(3, 0, 2, 3),
+            lblError.TextWrapping(TextWrapping.Wrap);
+            lblError.Foreground(Ui.ErrorColor);
 
-                            new StackPanel()
-                                .Horizontal()
-                                .Spacing(8)
-                                .CenterHorizontal()
-                                .GridPosition(4, 0, 2, 3)
-                                .Children(
-                                    btnOK.Content(isExport ? "_Export" : "_Import"),
-                                    new Button().Content("_Cancel").Width(96).OnClick(Close))));
+            var fileRow = new Grid();
+            fileRow.Columns("*,Auto");
+            fileRow.Spacing(8);
+            fileRow.Children(txtFile.GridPosition(0, 0).CenterVertical(), browse.GridPosition(0, 1));
 
-            ConfigureLayout();
-        }
+            var form = new StackPanel();
+            form.Vertical();
+            form.Spacing(8);
+            form.Padding(20, 18, 20, 10);
+            form.Children(
+                Ui.Caption("File"), fileRow);
 
-        private void ConfigureLayout()
-        {
+            string actionText = isExport ? "export" : "import";
             if (isExport)
             {
-                chkIncludeSecrets.IsVisible();
-                txtFilePassword.IsEnabled(false);
+                form.Children(
+                    chkIncludeSecrets.Margin(0, 8, 0, 0),
+                    lblFilePassword.Text("File password").SemiBold(),
+                    txtFilePassword.StretchHorizontal().IsEnabled(false),
+                    Ui.Hint("Required when secrets are included. Without it, the file leaves the connection strings out."));
             }
             else
             {
-                chkIncludeSecrets.IsVisible(false);
-                lblFilePassword.Text = "File password (only for encrypted files):";
+                form.Children(
+                    lblFilePassword.Text("File password").SemiBold(),
+                    txtFilePassword.StretchHorizontal(),
+                    Ui.Hint("Only needed when the file was exported with its secrets."));
             }
+
+            form.Children(
+                new TextBlock
+                {
+                    Text = $"Tasks, connections, pglogical configurations and preferences are part of the {actionText}.",
+                    TextWrapping = TextWrapping.Wrap,
+                }.Margin(0, 6, 0, 0),
+                lblError);
+
+            this.Title(isExport ? "Export settings" : "Import settings")
+                .Fixed(580, isExport ? 330 : 290)
+                .StartCenterScreen()
+                .Content(
+                    new DockPanel()
+                        .Children(
+                            Ui.DialogFooter(Ui.DialogButton("Cancel", () => Close(), null), btnOK).DockBottom(),
+                            form));
+
+            btnOK.Content(Ui.WithIcon(isExport ? Icons.Export : Icons.Import, isExport ? "Export" : "Import"));
         }
 
         private void BtnBrowse_Click()
         {
-            lblError.Text = "";
+            lblError.Text("");
             if (isExport)
             {
                 var file = FileDialog.SaveFile(new SaveFileDialogOptions
@@ -114,30 +122,38 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-        private void ChkIncludeSecrets_CheckedChanged()
-        {
-            txtFilePassword.IsEnabled(chkIncludeSecrets.IsChecked == true);
-        }
-
         private void BtnOK_Click()
         {
-            lblError.Text = "";
+            lblError.Text("");
+            string file = (txtFile.Text ?? "").Trim();
+            if (file.Length == 0)
+            {
+                lblError.Text = "Choose the file first.";
+                return;
+            }
+
+            if (isExport && chkIncludeSecrets.IsChecked == true && string.IsNullOrEmpty(txtFilePassword.Password))
+            {
+                lblError.Text = "Enter the file password to encrypt the connection strings.";
+                return;
+            }
+
             var service = new SettingsExportService();
 
             try
             {
                 if (isExport)
                 {
-                    service.Export(txtFile.Text.Trim(), new SettingsExportOptions
+                    service.Export(file, new SettingsExportOptions
                     {
                         IncludeSecrets = chkIncludeSecrets.IsChecked == true,
-                        FilePassword = txtFilePassword.Text ?? ""
+                        FilePassword = txtFilePassword.Password ?? ""
                     });
                     Dialogs.ShowInfo("Settings exported successfully.", "Export");
                 }
                 else
                 {
-                    var result = service.Import(txtFile.Text.Trim(), txtFilePassword.Text ?? "");
+                    var result = service.Import(file, txtFilePassword.Password ?? "");
                     Dialogs.ShowInfo(
                         "Settings imported successfully." + Environment.NewLine +
                         $"Tasks: {result.ImportedTasks}{Environment.NewLine}" +

@@ -7,150 +7,291 @@ using SimpleDatabaseReplicator.Util;
 namespace SimpleDatabaseReplicator.UI
 {
     /// <summary>
-    /// Manages the saved database connections: list, add, update and remove.
+    /// Manages the saved database connections: a searchable list on the left and the
+    /// editor of the selected connection on the right. Changes are kept only on Save.
     /// </summary>
     public class ConnectionsManager : Window
     {
         private readonly ListBox lst = new();
-        private readonly TextBox txtName = new();
-        private readonly Button btnAdd = new();
-        private readonly Button btnUpdate = new();
-        private readonly Button btnRemove = new();
-        private readonly Button btnClose = new();
+        private readonly TextBox txtSearch = new();
         private readonly ConnectionStringSetup editor = new();
+        private readonly Label paneHeader = new();
+        private readonly Button btnDelete = new();
+        private readonly Button btnNew = new();
+        private readonly TextBlock emptyHint = Ui.Hint("No connections yet. Fill in the form and click Save.");
+
+        /// <summary>Editor signature right after loading or resetting; anything else is unsaved.</summary>
+        private string baselineSignature = "";
+        private bool isSwitchingSelection;
+
+        /// <summary>The connection being edited, or null while adding a new one.</summary>
+        private StoredConnection current;
 
         public ConnectionsManager()
         {
-            editor.ShowManageButton = false;
+            lst.ItemTemplate<StoredConnection>(
+                ctx => new StackPanel()
+                    .Vertical()
+                    .Spacing(2)
+                    .Children(new Label(), new TextBlock()),
+                (element, item, index, context) =>
+                {
+                    var panel = (StackPanel)element;
+                    var children = panel.Children.ToArray();
+                    ((Label)children[0]).Text(item.Name).SemiBold();
+                    ((TextBlock)children[1]).Text(item.DbProvider?.DisplayName ?? "").Foreground(Ui.DimColor);
+                });
+            lst.VariableHeightPresenter();
+            lst.OnSelectionChanged(_ => ListSelectionChanged());
 
-            lst.StretchHorizontal()
-                .OnSelectionChanged(_ => Lst_SelectedIndexChanged());
+            txtSearch.Placeholder("Search connections…");
+            txtSearch.OnTextChanged(_ => RefreshList());
 
-            btnAdd.Content("_Add").Width(110).OnClick(BtnAdd_Click);
-            btnUpdate.Content("_Update").Width(110).OnClick(BtnUpdate_Click);
-            btnRemove.Content("_Remove").Width(110).OnClick(BtnRemove_Click);
-            btnClose.Content("_Close").Width(110).OnClick(Close);
+            btnNew.Content(Ui.WithIcon(Icons.Add, "New"));
+            btnNew.OnClick(() => StartNew());
 
-            txtName.StretchHorizontal();
+            btnDelete.Content(Ui.WithIcon(Icons.Delete, "Delete"));
+            btnDelete.OnClick(() => DeleteCurrent());
+
+            var closeButton = Ui.DialogButton("Close", () => TryClose(), null);
+            var saveButton = Ui.DialogButton("Save", () => Save(), Icons.Save).Primary();
 
             this.Title("Connections")
-                .Resizable(720, 520, 560, 420)
-                .StartCenterScreen()
+                .Resizable(900, 600, 760, 480)
                 .Content(
                     new DockPanel()
-                        .Padding(10)
-                        .Spacing(8)
                         .LastChildFill()
                         .Children(
-                            new StackPanel()
-                                .Horizontal()
-                                .Spacing(8)
-                                .DockBottom()
-                                .CenterHorizontal()
-                                .Children(btnAdd, btnUpdate, btnRemove, btnClose),
+                            Ui.DialogFooter(closeButton, saveButton).DockBottom(),
+                            BuildBody()));
 
-                            new SplitPanel()
-                                .First(
-                                    new DockPanel()
-                                        .Spacing(8)
-                                        .Children(
-                                            txtName.DockTop(),
-                                            lst.StretchHorizontal()))
-                                .Second(editor)
-                                .FirstLength(GridLength.Pixels(220))));
+            PreviewKeyDown += e =>
+            {
+                if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    TryClose();
+                }
+            };
 
             RefreshList();
 
-            this.OnLoaded(() => RefreshList());
+            // Open on the first connection; only a fresh installation starts on a new one.
+            if (current == null)
+            {
+                if (lst.SelectedItem is StoredConnection first)
+                    Edit(first);
+                else
+                    StartNew(askToDiscard: false);
+            }
         }
+
+        private Element BuildBody()
+        {
+            var listPane = new DockPanel()
+                .Spacing(10)
+                .Padding(16, 16, 12, 12)
+                .Children(
+                    txtSearch.StretchHorizontal().DockTop(),
+                    new StackPanel()
+                        .Horizontal()
+                        .Spacing(8)
+                        .Children(btnDelete, btnNew)
+                        .DockBottom(),
+                    new Grid().Children(
+                        lst,
+                        emptyHint.CenterHorizontal().CenterVertical().IsHitTestVisible(false)));
+
+            var editorPane = new DockPanel()
+                .Spacing(10)
+                .Padding(16, 16, 16, 12)
+                .Children(
+                    paneHeader.SemiBold().DockTop(),
+                    Ui.Card(editor.StretchHorizontal()));
+
+            return new Grid()
+                .Columns("280,Auto,*")
+                .Children(
+                    listPane.GridPosition(0, 0),
+                    Ui.VerticalRule().GridPosition(0, 1),
+                    editorPane.GridPosition(0, 2));
+        }
+
+        #region List
 
         private void RefreshList()
         {
-            var connections = Settings.Default.Connections.OrderBy(c => c.Name).ToList();
-            lst.ItemsSource = ItemsView.Create(connections, c => c.Name);
+            var filter = (txtSearch.Text ?? "").Trim();
+            var connections = Settings.Default.Connections
+                .Where(c => filter.Length == 0 || (c.Name ?? "").Contains(filter, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
 
-            if (lst.SelectedIndex < 0 && connections.Count > 0)
+            isSwitchingSelection = true;
+            try
             {
-                lst.SelectedIndex = 0;
+                lst.ItemsSource = ItemsView.Create(connections, c => c.Name, c => c.Id);
+
+                if (current != null)
+                {
+                    int index = connections.FindIndex(c => c.Id == current.Id);
+                    lst.SelectedIndex = index;
+                }
+                else if (connections.Count > 0)
+                {
+                    lst.SelectedIndex = 0;
+                }
             }
+            finally
+            {
+                isSwitchingSelection = false;
+            }
+
+            emptyHint.IsVisible = connections.Count == 0;
+            btnDelete.IsEnabled = current != null;
         }
 
-        private void Lst_SelectedIndexChanged()
+        private void ListSelectionChanged()
         {
-            if (lst.SelectedItem is StoredConnection sc)
-            {
-                txtName.Text = sc.Name;
-                editor.DbProvider = sc.DbProvider;
-                editor.ConnectionString = sc.ConnectionString;
-            }
-        }
+            if (isSwitchingSelection)
+                return;
 
-        private void BtnAdd_Click()
-        {
-            var name = (txtName.Text ?? "").Trim();
-            if (string.IsNullOrWhiteSpace(name))
+            var selected = lst.SelectedItem as StoredConnection;
+            if (selected == null || ReferenceEquals(selected, current))
+                return;
+
+            if (!ConfirmDiscardChanges())
             {
-                Dialogs.Show("Please provide a connection name.");
+                // Keep the editor on the connection the user is still editing.
+                isSwitchingSelection = true;
+                lst.SelectedItem = current;
+                isSwitchingSelection = false;
                 return;
             }
-            var sc = new StoredConnection
+
+            Edit(selected);
+        }
+
+        private void Edit(StoredConnection connection)
+        {
+            current = connection;
+            editor.Load(connection);
+            baselineSignature = editor.Signature;
+            paneHeader.Text("Edit connection");
+            btnDelete.IsEnabled(true);
+        }
+
+        private void StartNew()
+        {
+            StartNew(askToDiscard: true);
+        }
+
+        private void StartNew(bool askToDiscard)
+        {
+            if (askToDiscard && !ConfirmDiscardChanges())
+                return;
+
+            isSwitchingSelection = true;
+            try
             {
-                Name = name,
-                DbProvider = editor.DbProvider,
-                ConnectionString = editor.ConnectionString
-            };
-            Settings.Default.Connections.Add(sc);
+                lst.ClearSelection();
+            }
+            finally
+            {
+                isSwitchingSelection = false;
+            }
+
+            current = null;
+            editor.Reset();
+            baselineSignature = editor.Signature;
+            paneHeader.Text("New connection");
+            btnDelete.IsEnabled(false);
+        }
+
+        /// <summary>Asks before dropping unsaved edits. True when it is fine to continue.</summary>
+        private bool ConfirmDiscardChanges()
+        {
+            if (editor.Signature == baselineSignature)
+                return true;
+
+            string target = current?.Name ?? "the new connection";
+            return Dialogs.Confirm($"Discard the unsaved changes to '{target}'?", "Unsaved changes");
+        }
+
+        private void TryClose()
+        {
+            if (ConfirmDiscardChanges())
+                Close();
+        }
+
+        #endregion
+
+        #region Save and delete
+
+        private void Save()
+        {
+            string problem = editor.ValidationError;
+            if (problem != null)
+            {
+                Dialogs.Show(problem);
+                return;
+            }
+
+            string name = editor.Name;
+            bool nameTaken = Settings.Default.Connections.Any(c =>
+                !ReferenceEquals(c, current) && string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (nameTaken)
+            {
+                Dialogs.Show($"Another connection is already named '{name}'. Use a different name.");
+                return;
+            }
+
+            if (current == null)
+            {
+                current = new StoredConnection();
+                Settings.Default.Connections.Add(current);
+            }
+
+            current.Name = name;
+            current.DbProvider = editor.DbProvider;
+            current.ConnectionString = editor.ConnectionString;
             Settings.Save();
+
+            // Tasks keep their own copy of the connection details: refresh the edited one.
+            baselineSignature = editor.Signature;
+            paneHeader.Text("Edit connection");
             RefreshList();
-            SelectItem(sc);
         }
 
-        private void BtnUpdate_Click()
+        private void DeleteCurrent()
         {
-            if (lst.SelectedItem is StoredConnection sc)
-            {
-                var name = (txtName.Text ?? "").Trim();
-                if (string.IsNullOrWhiteSpace(name))
-                {
-                    Dialogs.Show("Please provide a connection name.");
-                    return;
-                }
-                sc.Name = name;
-                sc.DbProvider = editor.DbProvider;
-                sc.ConnectionString = editor.ConnectionString;
-                Settings.Save();
-                RefreshList();
-                SelectItem(sc);
-            }
-        }
-
-        private void BtnRemove_Click()
-        {
-            if (lst.SelectedItem is StoredConnection sc)
-            {
-                if (!Dialogs.Confirm($"Remove connection '{sc.Name}'?"))
-                {
-                    return;
-                }
-                Settings.Default.Connections.Remove(sc);
-                Settings.Save();
-                RefreshList();
-            }
-        }
-
-        private void SelectItem(StoredConnection sc)
-        {
-            var view = lst.ItemsSource as IItemsView;
-            if (view == null)
+            if (current == null)
                 return;
-            for (int i = 0; i < view.Count; i++)
-            {
-                if (view.GetItem(i) is StoredConnection v && v.Id == sc.Id)
-                {
-                    lst.SelectedIndex = i;
-                    break;
-                }
-            }
+
+            int usedBy = Settings.Default.ReplicationTasks.Count(t =>
+                string.Equals(t.SourceConnectionId, current.Id.ToString(), StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(t.DestinationConnectionId, current.Id.ToString(), StringComparison.OrdinalIgnoreCase));
+
+            string usage = usedBy == 0
+                ? ""
+                : $"\n\n{usedBy} task(s) use this connection and will keep the saved connection details.";
+
+            if (!Dialogs.Confirm($"Delete the connection '{current.Name}'?{usage}", "Delete connection"))
+                return;
+
+            Settings.Default.Connections.Remove(current);
+            Settings.Save();
+
+            current = null;
+            RefreshList();
+
+            var first = lst.SelectedItem as StoredConnection;
+            if (first != null)
+                Edit(first);
+            else
+                StartNew();
         }
+
+        #endregion
     }
 }

@@ -92,7 +92,12 @@ namespace SimpleDatabaseReplicator
                 if (!UnlockSecretsForUi())
                 {
                     Application.Shutdown();
+                    return;
                 }
+
+                // Restores the saved theme and accent as soon as the application is running.
+                Settings.ApplyAppearance();
+
             });
         }
 
@@ -119,6 +124,7 @@ namespace SimpleDatabaseReplicator
         private static bool UnlockSecretsForUi()
         {
             var state = MasterPasswordBootstrapService.GetState();
+
 
             if (!state.IsConfigured || state.RequiresPasswordOnStartup)
             {

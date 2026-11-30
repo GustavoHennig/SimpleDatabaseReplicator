@@ -101,6 +101,39 @@ namespace SimpleDatabaseReplicator
         }
 
 
+        /// <summary>
+        /// Independent copy of the table (columns and keys included), without the runtime
+        /// only values. Used by editors so that cancelling never changes the original.
+        /// </summary>
+        public TableInfo DeepClone()
+        {
+            var clone = System.Text.Json.JsonSerializer.Deserialize<TableInfo>(
+                System.Text.Json.JsonSerializer.Serialize(this));
+            clone.Columns ??= new List<TableColumn>();
+            clone.Keys ??= new List<string>();
+            return clone;
+        }
+
+        /// <summary>
+        /// Copies every persisted setting of this table onto <paramref name="other"/>, so
+        /// objects already referenced by a task see the new values.
+        /// </summary>
+        public void CopyTo(TableInfo other)
+        {
+            other.TableName = TableName;
+            other.FormattedTableName = FormattedTableName;
+            other.TableSchema = TableSchema;
+            other.Columns = Columns;
+            other.Keys = Keys;
+            other.EnableIdentitySync = EnableIdentitySync;
+            other.Checked = Checked;
+            other.SynchronizationMode = SynchronizationMode;
+            other.ColumnKeyName = ColumnKeyName;
+            other.ColumnOrderByName = ColumnOrderByName;
+            other.SyncRangeSize = SyncRangeSize;
+            other.IgnoreConflictErrors = IgnoreConflictErrors;
+        }
+
         public override string ToString()
         {
             return Columns.ToString();
