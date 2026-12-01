@@ -43,7 +43,7 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnRefreshSets = new();
         private readonly Button btnLoadA = new();
         private readonly Button btnLoadB = new();
-        private readonly Button btnApply = new();
+        private readonly Button btnReview = new();
         private readonly Label lblStatusA = new();
         private readonly Label lblStatusB = new();
         private readonly Label lblSummary = new();
@@ -75,8 +75,8 @@ namespace SimpleDatabaseReplicator.UI
             btnRefreshSets.Content(Ui.WithIcon(Icons.Refresh, "Reload sets"));
             btnLoadA.Content(Ui.WithIcon(Icons.Database, "Load"));
             btnLoadB.Content(Ui.WithIcon(Icons.Database, "Load"));
-            btnApply.Content(Ui.WithIcon(Icons.Check, "Apply changes"));
-            btnApply.Primary();
+            btnReview.Content(Ui.WithIcon(Icons.Script, "Review changes"));
+            btnReview.Primary();
 
             btnNew.OnClick(StartNewConfiguration);
             btnSave.OnClick(SaveConfiguration);
@@ -86,7 +86,7 @@ namespace SimpleDatabaseReplicator.UI
             btnRefreshSets.OnClick(() => _ = RefreshReplicationSetsAsync());
             btnLoadA.OnClick(() => _ = LoadSideAsync(true));
             btnLoadB.OnClick(() => _ = LoadSideAsync(false));
-            btnApply.OnClick(() => _ = ApplyChangesAsync());
+            btnReview.OnClick(ReviewChanges);
 
             cmbConfiguration.StretchHorizontal().OnSelectionChanged(_ => _ = CmbConfiguration_SelectedIndexChanged());
             txtName.StretchHorizontal();
@@ -215,7 +215,7 @@ namespace SimpleDatabaseReplicator.UI
 
             var bar = new DockPanel();
             bar.Spacing(12);
-            bar.Children(btnApply.DockRight(), lblSummary.CenterVertical());
+            bar.Children(btnReview.DockRight(), lblSummary.CenterVertical());
             return bar;
         }
 
@@ -430,7 +430,7 @@ namespace SimpleDatabaseReplicator.UI
             lblStatusB.Text = "";
             lblSummary.Text = "Load both servers and select their replication sets to list the tables. Then tick the directions to sync and apply.";
             btnDelete.Disable();
-            btnApply.Disable();
+            btnReview.Disable();
             loadingConfiguration = false;
         }
 
@@ -628,7 +628,7 @@ namespace SimpleDatabaseReplicator.UI
         {
             allRows.Clear();
             PopulateGrid();
-            btnApply.Disable();
+            btnReview.Disable();
             lblSummary.Text =
                 lblSummary.Text = "Load both servers and select their replication sets to list the tables. Then tick the directions to sync and apply.";
         }
@@ -745,7 +745,7 @@ namespace SimpleDatabaseReplicator.UI
             UpdateSummary();
         }
 
-        private async Task ApplyChangesAsync()
+        private void ReviewChanges()
         {
             var setA = (cmbSetA.SelectedItem as PgLogicalReplicationSet)?.Name;
             var setB = (cmbSetB.SelectedItem as PgLogicalReplicationSet)?.Name;
@@ -772,32 +772,49 @@ namespace SimpleDatabaseReplicator.UI
             var missingTargets = allRows.Count(r =>
                 (r.SyncAToB != r.OriginalSyncAToB && r.SyncAToB && !r.ExistsB) ||
                 (r.SyncBToA != r.OriginalSyncBToA && r.SyncBToA && !r.ExistsA));
-            var warning = missingTargets > 0
-                ? $"\n\nWarning: {missingTargets} addition(s) have no table on the target server."
-                : "";
-            if (!Dialogs.Confirm(
-                    $"Apply {changesA.Count + changesB.Count} change(s) to pglogical?{warning}\n\n" +
-                    "New tables are added with synchronize_data = false.",
-                    "Apply changes"))
-                return;
+            var review = new Window().Title("Review pglogical changes").Resizable(900, 600, 650, 420);
+            var tabs = new TabControl();
+            var panels = new List<TabItem>();
+            if (changesA.Count > 0)
+                panels.Add(BuildScriptTab("A", connectionA.Name, setA, changesA));
+            if (changesB.Count > 0)
+                panels.Add(BuildScriptTab("B", connectionB.Name, setB, changesB));
+            tabs.TabItems(panels.ToArray());
+            var warning = missingTargets > 0 ? $" {missingTargets} addition(s) have no table on the receiving server." : "";
+            review.Content(new DockPanel().LastChildFill().Padding(12).Spacing(8).Children(
+                Ui.Hint("Save each script and run it manually on the indicated server." + warning).DockTop(),
+                Ui.DialogFooter(Ui.DialogButton("Close", review.Close, null)).DockBottom(),
+                tabs));
+            review.ShowDialog(this);
+        }
 
-            SetBusy(true, "Applying changes…");
-            try
+        private static TabItem BuildScriptTab(string side, string connectionName, string set,
+            IReadOnlyCollection<PgLogicalTableChange> changes)
+        {
+            var script = PgLogicalService.BuildChangeScript(set, changes);
+            var header = $"Server {side} · {connectionName}";
+            var output = new MultiLineTextBox().IsReadOnly().Wrap(false).FontFamily("Consolas").Text(script);
+            var save = Ui.DialogButton("Save SQL…", () =>
             {
-                await service.ApplyChangesAsync(connectionA, setA, changesA, CancellationToken.None);
-                await service.ApplyChangesAsync(connectionB, setB, changesB, CancellationToken.None);
-                await RefreshDataAsync(setA, setB);
-                lblSummary.Text = "Changes applied.";
-            }
-            catch (Exception ex)
+                Ui.Guard(() =>
+                {
+                    var file = FileDialog.SaveFile(new SaveFileDialogOptions
+                    {
+                        Title = $"Save SQL for server {side}",
+                        FileName = $"pglogical-{side.ToLowerInvariant()}.sql",
+                        Filters = new[] { new FileFilter("SQL Files (*.sql)", "*.sql") }
+                    });
+                    if (file != null)
+                        System.IO.File.WriteAllText(file, script);
+                });
+            }, Icons.Export).Primary();
+            return new TabItem
             {
-                Dialogs.ShowError(ex.Message);
-                lblSummary.Text = "Failed to apply the changes. Reload to see the current state.";
-            }
-            finally
-            {
-                SetBusy(false);
-            }
+                Header = new Label().Text(header),
+                HeaderText = header,
+                Content = new DockPanel().LastChildFill().Spacing(8).Children(
+                    Ui.SectionHeader($"{changes.Count} change(s) · {set}", save).DockTop(), output)
+            };
         }
 
         private void OpenDataPreview(PgLogicalTableRow row, bool aToB)
@@ -895,7 +912,7 @@ namespace SimpleDatabaseReplicator.UI
             lblSummary.Text =
                 $"{visible} of {allRows.Count} tables | A → B: {aToB} | B → A: {bToA} | " +
                 $"Only on one server: {oneSide} | Pending: {pending}";
-            btnApply.IsEnabled(pending > 0);
+            btnReview.IsEnabled(pending > 0);
         }
 
         private void SetBusy(bool busy, string message = null)
@@ -904,7 +921,7 @@ namespace SimpleDatabaseReplicator.UI
             btnRefreshSets.IsEnabled(!busy);
             btnLoadA.IsEnabled(!busy);
             btnLoadB.IsEnabled(!busy);
-            btnApply.IsEnabled(!busy && allRows.Any(r => r.HasPendingChanges));
+            btnReview.IsEnabled(!busy && allRows.Any(r => r.HasPendingChanges));
             btnSave.IsEnabled(!busy);
             btnDelete.IsEnabled(!busy && cmbConfiguration.SelectedItem != null);
             grid.IsEnabled(!busy);

@@ -57,42 +57,28 @@ namespace SimpleDatabaseReplicator.PgLogical
             return result;
         }
 
-        public async Task ApplyChangesAsync(
-            StoredConnection connection,
-            string replicationSet,
-            IReadOnlyCollection<PgLogicalTableChange> changes,
-            CancellationToken cancellationToken)
+        internal static string BuildChangeScript(
+            string replicationSet, IReadOnlyCollection<PgLogicalTableChange> changes)
         {
-            if (connection == null)
-                throw new InvalidOperationException("Conexão não selecionada.");
             if (string.IsNullOrWhiteSpace(replicationSet))
-                throw new InvalidOperationException("Replication set não selecionado.");
-            if (changes == null || changes.Count == 0)
-                return;
+                throw new ArgumentException("Select a replication set.", nameof(replicationSet));
 
-            await using var db = new NpgsqlConnection(connection.ConnectionString);
-            await db.OpenAsync(cancellationToken);
-            await using var transaction = await db.BeginTransactionAsync(cancellationToken);
-
+            var script = new System.Text.StringBuilder();
+            script.AppendLine("BEGIN;");
             foreach (var change in changes)
             {
-                var sql = change.Add
-                    ? @"select pglogical.replication_set_add_table(
-                            set_name := cast(@set_name as name),
-                            relation := cast(@relation as regclass),
-                            synchronize_data := false)"
-                    : @"select pglogical.replication_set_remove_table(
-                            set_name := cast(@set_name as name),
-                            relation := cast(@relation as regclass))";
-
-                await using var command = new NpgsqlCommand(sql, db, transaction);
-                command.Parameters.AddWithValue("set_name", replicationSet);
-                command.Parameters.AddWithValue("relation", QuoteQualifiedName(change.Schema, change.Table));
-                await command.ExecuteScalarAsync(cancellationToken);
+                var function = change.Add ? "replication_set_add_table" : "replication_set_remove_table";
+                var set = QuoteLiteral(replicationSet);
+                var table = QuoteLiteral(QuoteQualifiedName(change.Schema, change.Table));
+                var synchronize = change.Add ? ", synchronize_data := false" : "";
+                script.AppendLine($"SELECT pglogical.{function}(set_name := {set}::name, relation := {table}::regclass{synchronize});");
             }
-
-            await transaction.CommitAsync(cancellationToken);
+            script.AppendLine("COMMIT;");
+            return script.ToString();
         }
+
+        private static string QuoteLiteral(string value)
+            => "E'" + value.Replace("\\", "\\\\").Replace("'", "''") + "'";
 
         private static async Task LoadTablesAsync(
             NpgsqlConnection db,

@@ -27,7 +27,7 @@ namespace SimpleDatabaseReplicator.UI
         /// <summary>The connection being edited, or null while adding a new one.</summary>
         private StoredConnection current;
 
-        public ConnectionsManager()
+        public ConnectionsManager(StoredConnection initialConnection = null)
         {
             lst.ItemTemplate<StoredConnection>(
                 ctx => new StackPanel()
@@ -75,6 +75,11 @@ namespace SimpleDatabaseReplicator.UI
             };
 
             RefreshList();
+            if (initialConnection != null)
+            {
+                Edit(initialConnection);
+                RefreshList();
+            }
 
             // Open on the first connection; only a fresh installation starts on a new one.
             if (current == null)

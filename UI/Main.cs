@@ -37,8 +37,10 @@ namespace SimpleDatabaseReplicator.UI
         private readonly List<JobRow> jobRows = new();
         private readonly List<Command> commands = new();
         private readonly Label statusLabel = new();
-        private readonly ComboBox homeConnection = new();
+        private readonly ListBox homeConnection = new();
         private readonly Label homeConnectionHint = new();
+        private readonly Label homeConnectionTitle = new();
+        private readonly List<Button> homeActions = new();
         private readonly Grid workspace = new();
         private UIElement homePage;
         private UIElement jobsPage;
@@ -82,8 +84,8 @@ namespace SimpleDatabaseReplicator.UI
                         .LastChildFill()
                         .Children(
                             BuildMenu().DockTop(),
-                            BuildWorkspaceNavigation().DockTop(),
                             BuildStatusBar().DockBottom(),
+                            BuildWorkspaceNavigation().DockLeft(),
                             BuildWorkspace()));
 
             this.OnLoaded(LoadData);
@@ -222,9 +224,9 @@ namespace SimpleDatabaseReplicator.UI
         {
             homeButton = Ui.DialogButton("Home", ShowHome, null);
             jobsButton = Ui.DialogButton("Replication jobs", ShowJobs, Icons.Play);
-            return new StackPanel().Horizontal().Spacing(6).Padding(12, 8)
+            return new StackPanel().Vertical().Spacing(6).Padding(12, 8).Width(174)
                 .Children(homeButton,
-                    Ui.DialogButton("Connections", OpenConnections, Icons.Plug),
+                    Ui.DialogButton("Connections", () => OpenConnections(), Icons.Plug),
                     Ui.DialogButton("Schema compare", () => OpenSchemaCompare(), Icons.Compare),
                     Ui.DialogButton("DDL export", () => OpenDdlExporter(), Icons.Script),
                     Ui.DialogButton("Data compare", () => OpenDataCompare(), Icons.Eye),
@@ -235,18 +237,21 @@ namespace SimpleDatabaseReplicator.UI
 
         private Element BuildWorkspace()
         {
-            homeConnection.Placeholder("Choose a connection…");
             homeConnection.OnSelectionChanged(_ => RefreshHomeSelection());
-            homePage = new StackPanel().Vertical().Spacing(12).Padding(24)
+            homeActions.Add(Ui.DialogButton("Compare schemas", () => OpenSchemaCompare(SelectedHomeConnection), Icons.Compare));
+            homeActions.Add(Ui.DialogButton("Compare rows", () => OpenDataCompare(SelectedHomeConnection), Icons.Eye));
+            homeActions.Add(Ui.DialogButton("Export DDL", () => OpenDdlExporter(SelectedHomeConnection), Icons.Script));
+            homeActions.Add(Ui.DialogButton("Connection details", () => OpenConnections(SelectedHomeConnection), Icons.Plug));
+            homePage = new DockPanel().LastChildFill().Spacing(12).Padding(20)
                 .Children(
-                    new Label().Text("Choose a database").SemiBold(),
-                    homeConnection,
-                    homeConnectionHint,
-                    new StackPanel().Horizontal().Spacing(8).Children(
-                        Ui.DialogButton("Compare schemas", () => OpenSchemaCompare(SelectedHomeConnection), Icons.Compare),
-                        Ui.DialogButton("Compare rows", () => OpenDataCompare(SelectedHomeConnection), Icons.Eye),
-                        Ui.DialogButton("Export DDL", () => OpenDdlExporter(SelectedHomeConnection), Icons.Script)),
-                    Ui.DialogButton("Manage connections", OpenConnections, Icons.Plug).Left());
+                    Ui.SectionHeader("Choose a database",
+                        Ui.DialogButton("Manage connections", () => OpenConnections(), Icons.Plug)).DockTop(),
+                    new Grid().Columns("*,1.35*").Spacing(16).Children(
+                        homeConnection.GridPosition(0, 0),
+                        new StackPanel().Vertical().Spacing(8).Children(
+                            homeConnectionTitle.SemiBold(), homeConnectionHint,
+                            homeActions[0].Left(), homeActions[1].Left(),
+                            homeActions[2].Left(), homeActions[3].Left()).GridPosition(0, 1)));
 
             jobsPage = new DockPanel().LastChildFill().Children(BuildToolbar().DockTop(), BuildBody());
             workspace.Children(homePage, jobsPage);
@@ -284,9 +289,13 @@ namespace SimpleDatabaseReplicator.UI
 
         private void RefreshHomeSelection()
         {
-            homeConnectionHint.Text(SelectedHomeConnection is { } connection
-                ? $"Use {connection.Name} as the source for a database tool."
-                : "Add a connection to start working with a database.");
+            var connection = SelectedHomeConnection;
+            homeConnectionTitle.Text(connection?.Name ?? "No saved connections");
+            homeConnectionHint.Text(connection == null
+                ? "Add a connection to start working with a database."
+                : connection.DbProvider?.DisplayName ?? "");
+            foreach (var action in homeActions)
+                action.IsVisible = connection != null;
         }
 
         private Element BuildBody()
@@ -795,9 +804,9 @@ namespace SimpleDatabaseReplicator.UI
         private void OpenDdlExporter(StoredConnection source = null)
             => OpenTool(() => new DdlExporter(source));
 
-        private void OpenConnections()
+        private void OpenConnections(StoredConnection connection = null)
         {
-            new ConnectionsManager().ShowDialog(this);
+            new ConnectionsManager(connection).ShowDialog(this);
             ReloadHomeConnections();
             RefreshControls();
         }

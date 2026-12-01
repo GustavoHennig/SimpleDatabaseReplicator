@@ -28,6 +28,8 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnExport = new();
         private readonly Button btnCopy = new();
         private readonly Button btnCompareRows = new();
+        private StoredConnection comparedSource;
+        private StoredConnection comparedTarget;
         private readonly Label lblSummary = new();
         private readonly Label emptyHint = new();
 
@@ -59,14 +61,11 @@ namespace SimpleDatabaseReplicator.UI
             btnCopy.Disable();
             btnCompareRows.Content(Ui.WithIcon(Icons.Eye, "Compare rows"));
             btnCompareRows.IsVisible = compareRows != null;
+            btnCompareRows.Disable();
             btnCompareRows.OnClick(() =>
             {
-                var selectedSource = GetSelected(cmbSource);
-                var selectedTarget = GetSelected(cmbTarget);
-                if (selectedSource != null && selectedTarget != null && selectedSource.Id != selectedTarget.Id)
-                    compareRows?.Invoke(selectedSource, selectedTarget);
-                else
-                    Dialogs.Show("Select two different connections.");
+                if (comparedSource != null && comparedTarget != null)
+                    compareRows?.Invoke(comparedSource, comparedTarget);
             });
 
             lblSummary.Text("The script runs on the target and makes it match the source.");
@@ -93,6 +92,20 @@ namespace SimpleDatabaseReplicator.UI
             SelectSaved(cmbSource, source?.Id.ToString() ?? Settings.Default.SchemaCompareSourceConnectionId);
             if (source == null || Settings.Default.SchemaCompareTargetConnectionId != source.Id.ToString())
                 SelectSaved(cmbTarget, Settings.Default.SchemaCompareTargetConnectionId);
+            cmbSource.OnSelectionChanged(_ => InvalidateResult());
+            cmbTarget.OnSelectionChanged(_ => InvalidateResult());
+        }
+
+        private void InvalidateResult()
+        {
+            comparedSource = null;
+            comparedTarget = null;
+            rtbResults.Text("");
+            btnCompareRows.Disable();
+            btnCopy.Disable();
+            btnExport.Disable();
+            emptyHint.IsVisible = true;
+            lblSummary.Text("The script runs on the target and makes it match the source.");
         }
 
         #region Layout
@@ -167,9 +180,9 @@ namespace SimpleDatabaseReplicator.UI
         {
             var src = GetSelected(cmbSource);
             var tgt = GetSelected(cmbTarget);
-            if (src is null || tgt is null)
+            if (src is null || tgt is null || src.Id == tgt.Id)
             {
-                Dialogs.Show("Select connections for Source and Target.");
+                Dialogs.Show("Select two different connections for Source and Target.");
                 return;
             }
             if (src.DbProvider != tgt.DbProvider)
@@ -186,6 +199,7 @@ namespace SimpleDatabaseReplicator.UI
                 UseIfExistsGuards = chkUseGuards.IsChecked == true
             };
 
+            InvalidateResult();
             ToggleUi(false);
             lblSummary.Text($"Comparing '{src.Name}' with '{tgt.Name}'…");
 
@@ -234,6 +248,8 @@ namespace SimpleDatabaseReplicator.UI
                 btnExport.IsEnabled(true);
                 btnCopy.IsEnabled(true);
                 emptyHint.IsVisible = false;
+                comparedSource = src;
+                comparedTarget = tgt;
             }
             catch (Exception ex)
             {
@@ -267,7 +283,7 @@ namespace SimpleDatabaseReplicator.UI
             chkIncludeFks.IsEnabled(enabled);
             chkUseGuards.IsEnabled(enabled);
             btnCompare.IsEnabled(enabled);
-            btnCompareRows.IsEnabled(enabled);
+            btnCompareRows.IsEnabled(enabled && comparedSource != null);
             btnExport.IsEnabled(enabled && !string.IsNullOrEmpty(rtbResults.Text));
             btnCopy.IsEnabled(enabled && !string.IsNullOrEmpty(rtbResults.Text));
         }
