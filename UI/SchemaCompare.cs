@@ -37,7 +37,7 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Label lblSummary = new();
         private readonly Label emptyHint = new();
 
-        public SchemaCompare(StoredConnection source = null, Action<StoredConnection, StoredConnection> compareRows = null)
+        public SchemaCompare(StoredConnection source = null, Action<StoredConnection, StoredConnection, Window> compareRows = null)
         {
             chkIncludePartitions.Content("Table partitions");
             chkIncludeIndexes.Content("Indexes").Check();
@@ -69,7 +69,7 @@ namespace SimpleDatabaseReplicator.UI
             btnCompareRows.OnClick(() =>
             {
                 if (comparedSource != null && comparedTarget != null)
-                    compareRows?.Invoke(comparedSource, comparedTarget);
+                    compareRows?.Invoke(comparedSource, comparedTarget, this);
             });
 
             lblSummary.Text("The script runs on the target and makes it match the source.");

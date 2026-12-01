@@ -864,8 +864,20 @@ namespace SimpleDatabaseReplicator.UI
         private void OpenSchemaCompare(StoredConnection source = null)
             => OpenTool(() => new SchemaCompare(source, OpenDataCompare));
 
-        private void OpenDataCompare(StoredConnection source = null, StoredConnection target = null)
-            => OpenTool(() => new DataPreview(source, target, EditNewJob, standalone: true));
+        private void OpenDataCompare(StoredConnection source = null, StoredConnection target = null, Window previous = null)
+            => OpenTool(() => new DataPreview(source, target, (draft, owner) =>
+            {
+                if (!EditNewJob(draft, owner))
+                    return false;
+
+                if (previous != null)
+                    Application.Current.Dispatcher.BeginInvoke(() =>
+                    {
+                        previous.Close();
+                        Activate();
+                    });
+                return true;
+            }, standalone: true));
 
         private void OpenDdlExporter(StoredConnection source = null)
             => OpenTool(() => new DdlExporter(source));
