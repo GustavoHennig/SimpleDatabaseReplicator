@@ -19,6 +19,7 @@ namespace SimpleDatabaseReplicator.UI
     /// </summary>
     public class PgLogicalReplicationManager : Window
     {
+        private const string SetupHint = "Load both servers and select their replication sets. Then select the directions to sync and review the SQL.";
         private readonly PgLogicalService service = new PgLogicalService();
         private List<PgLogicalTableRow> allRows = new List<PgLogicalTableRow>();
         private PgLogicalNodeSnapshot snapshotA;
@@ -431,7 +432,7 @@ namespace SimpleDatabaseReplicator.UI
             PopulateGrid();
             lblStatusA.Text = "";
             lblStatusB.Text = "";
-            lblSummary.Text = "Load both servers and select their replication sets to list the tables. Then tick the directions to sync and apply.";
+            lblSummary.Text = SetupHint;
             btnDelete.Disable();
             btnReview.Disable();
             loadingConfiguration = false;
@@ -632,8 +633,7 @@ namespace SimpleDatabaseReplicator.UI
             allRows.Clear();
             PopulateGrid();
             btnReview.Disable();
-            lblSummary.Text =
-                lblSummary.Text = "Load both servers and select their replication sets to list the tables. Then tick the directions to sync and apply.";
+            lblSummary.Text = SetupHint;
         }
 
         private void BindReplicationSets(
