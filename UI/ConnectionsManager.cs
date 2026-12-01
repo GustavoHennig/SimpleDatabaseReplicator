@@ -26,8 +26,11 @@ namespace SimpleDatabaseReplicator.UI
 
         /// <summary>The connection being edited, or null while adding a new one.</summary>
         private StoredConnection current;
+        private StackPanel toolActions;
 
-        public ConnectionsManager(StoredConnection initialConnection = null)
+        public ConnectionsManager(StoredConnection initialConnection = null,
+            Action<StoredConnection> compareSchemas = null, Action<StoredConnection> exportDdl = null,
+            Action<StoredConnection> compareRows = null)
         {
             lst.ItemTemplate<StoredConnection>(
                 ctx => new StackPanel()
@@ -55,6 +58,10 @@ namespace SimpleDatabaseReplicator.UI
 
             var closeButton = Ui.DialogButton("Close", () => TryClose(), null);
             var saveButton = Ui.DialogButton("Save", () => Save(), Icons.Save).Primary();
+            toolActions = new StackPanel().Horizontal().Spacing(8);
+            AddTool("Compare schemas", Icons.Compare, compareSchemas);
+            AddTool("Export DDL", Icons.Script, exportDdl);
+            AddTool("Compare rows", Icons.Eye, compareRows);
 
             this.Title("Connections")
                 .Resizable(900, 600, 760, 480)
@@ -91,6 +98,21 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
+        private void AddTool(string label, IconTemplate icon, Action<StoredConnection> open)
+        {
+            if (open == null)
+                return;
+
+            toolActions.Children(Ui.DialogButton(label, () =>
+            {
+                if (current == null || !ConfirmDiscardChanges())
+                    return;
+                var connection = current;
+                Close();
+                Application.Current.Dispatcher.BeginInvoke(() => open(connection));
+            }, icon, 140));
+        }
+
         private Element BuildBody()
         {
             var listPane = new DockPanel()
@@ -112,6 +134,7 @@ namespace SimpleDatabaseReplicator.UI
                 .Padding(16, 16, 16, 12)
                 .Children(
                     paneHeader.SemiBold().DockTop(),
+                        toolActions.DockBottom(),
                     Ui.Card(editor.StretchHorizontal()));
 
             return new Grid()
@@ -183,6 +206,7 @@ namespace SimpleDatabaseReplicator.UI
             editor.Load(connection);
             baselineSignature = editor.Signature;
             paneHeader.Text("Edit connection");
+            toolActions.IsVisible = true;
             btnDelete.IsEnabled(true);
         }
 
@@ -210,6 +234,7 @@ namespace SimpleDatabaseReplicator.UI
             editor.Reset();
             baselineSignature = editor.Signature;
             paneHeader.Text("New connection");
+            toolActions.IsVisible = false;
             btnDelete.IsEnabled(false);
         }
 
@@ -265,6 +290,7 @@ namespace SimpleDatabaseReplicator.UI
             // Tasks keep their own copy of the connection details: refresh the edited one.
             baselineSignature = editor.Signature;
             paneHeader.Text("Edit connection");
+            toolActions.IsVisible = true;
             RefreshList();
         }
 

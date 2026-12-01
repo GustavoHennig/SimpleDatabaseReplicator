@@ -44,8 +44,10 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Grid workspace = new();
         private UIElement homePage;
         private UIElement jobsPage;
+        private UIElement schemaPage;
         private Button homeButton;
         private Button jobsButton;
+        private Button schemaButton;
         private bool showingJobs;
 
         private GridView jobsGrid;
@@ -225,11 +227,11 @@ namespace SimpleDatabaseReplicator.UI
             const int navigationWidth = 150;
             homeButton = Ui.DialogButton("Home", ShowHome, null, navigationWidth);
             jobsButton = Ui.DialogButton("Replication jobs", ShowJobs, Icons.Play, navigationWidth);
+            schemaButton = Ui.DialogButton("Schema & DDL", () => ShowPage(schemaPage), Icons.Compare, navigationWidth);
             return new StackPanel().Vertical().Spacing(6).Padding(12, 8).Width(174)
                 .Children(homeButton,
                     Ui.DialogButton("Connections", () => OpenConnections(), Icons.Plug, navigationWidth),
-                    Ui.DialogButton("Schema compare", () => OpenSchemaCompare(), Icons.Compare, navigationWidth),
-                    Ui.DialogButton("DDL export", () => OpenDdlExporter(), Icons.Script, navigationWidth),
+                    schemaButton,
                     Ui.DialogButton("Data compare", () => OpenDataCompare(), Icons.Eye, navigationWidth),
                     jobsButton,
                     Ui.DialogButton("pglogical", () => OpenTool(() => new PgLogicalReplicationManager()), Icons.Link, navigationWidth),
@@ -256,27 +258,28 @@ namespace SimpleDatabaseReplicator.UI
                             homeActions[2].Left(), homeActions[3].Left()).GridPosition(0, 1)));
 
             jobsPage = new DockPanel().LastChildFill().Children(BuildToolbar().DockTop(), BuildBody());
-            workspace.Children(homePage, jobsPage);
+            schemaPage = new StackPanel().Vertical().Spacing(12).Padding(20).Children(
+                new Label().Text("Schema & DDL").SemiBold(),
+                Ui.DialogButton("Compare schemas", () => OpenSchemaCompare(), Icons.Compare, actionWidth).Left(),
+                Ui.DialogButton("Export DDL", () => OpenDdlExporter(), Icons.Script, actionWidth).Left());
+            workspace.Children(homePage, jobsPage, schemaPage);
             ShowHome();
             return workspace;
         }
 
-        private void ShowHome()
-        {
-            showingJobs = false;
-            jobsPage.IsVisible = false;
-            homePage.IsVisible = true;
-            homeButton.IsEnabled(false);
-            jobsButton.IsEnabled(true);
-        }
+        private void ShowHome() => ShowPage(homePage);
 
-        private void ShowJobs()
+        private void ShowJobs() => ShowPage(jobsPage);
+
+        private void ShowPage(UIElement page)
         {
-            showingJobs = true;
-            homePage.IsVisible = false;
-            jobsPage.IsVisible = true;
-            homeButton.IsEnabled(true);
-            jobsButton.IsEnabled(false);
+            showingJobs = page == jobsPage;
+            homePage.IsVisible = page == homePage;
+            jobsPage.IsVisible = showingJobs;
+            schemaPage.IsVisible = page == schemaPage;
+            homeButton.IsEnabled(page != homePage);
+            jobsButton.IsEnabled(!showingJobs);
+            schemaButton.IsEnabled(page != schemaPage);
         }
 
         private void ReloadHomeConnections()
@@ -808,7 +811,8 @@ namespace SimpleDatabaseReplicator.UI
 
         private void OpenConnections(StoredConnection connection = null)
         {
-            new ConnectionsManager(connection).ShowDialog(this);
+            new ConnectionsManager(connection, OpenSchemaCompare, OpenDdlExporter,
+                source => OpenDataCompare(source)).ShowDialog(this);
             ReloadHomeConnections();
             RefreshControls();
         }
