@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
 using SimpleDatabaseReplicator.DB;
+using SimpleDatabaseReplicator.Util;
 
 namespace SimpleDatabaseReplicator.UI
 {
@@ -34,13 +35,21 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnRunComparison = new();
         private readonly Button btnApplyChangesToDB = new();
         private readonly Button btnAbort = new();
+        private readonly Button btnCreateJob = new();
+        private readonly ComboBox sourceConnection = new();
+        private readonly ComboBox targetConnection = new();
+        private readonly Button loadTables = new();
+        private Button manageConnections;
+        private readonly bool standalone;
         private readonly Label lblStatusBar = new();
         private readonly Label emptyHint = new();
         private readonly Color normalTextColor = Ui.Palette.WindowText;
         private GridView grid;
 
-        public DataPreview()
+        public DataPreview(StoredConnection source = null, StoredConnection target = null,
+            Action<ReplicationTaskInfo, Window> createJob = null, bool standalone = false)
         {
+            this.standalone = standalone;
             messageHandler = new MessageHandler(marshal => MarshalToUi(marshal), LogStatus, LogError);
             replicator = new Replicator(messageHandler);
 
@@ -50,6 +59,22 @@ namespace SimpleDatabaseReplicator.UI
             btnApplyChangesToDB.Content(Ui.WithIcon(Icons.Transfer, "Apply to destination"));
             btnApplyChangesToDB.OnClick(() => _ = ApplyChangesToDB_Click());
             btnApplyChangesToDB.Disable();
+            btnApplyChangesToDB.IsVisible = !standalone;
+            btnCreateJob.Content(Ui.WithIcon(Icons.Add, "Create job from comparison"));
+            btnCreateJob.IsVisible = createJob != null;
+            btnCreateJob.Disable();
+            btnCreateJob.OnClick(() =>
+            {
+                var table = GetSelectedTableInfo();
+                if (previewResult == null || table == null)
+                    return;
+                var draft = replicationTaskInfo.DeepClone();
+                draft.JobName = $"Replicate {table.FormattedTableName}";
+                draft.SourceTables = new List<TableInfo> { table.DeepClone() };
+                draft.Errors.Clear();
+                draft.LastReplicationTime = Settings.Default.MinDateTime;
+                createJob?.Invoke(draft, this);
+            });
 
             btnAbort.Content(Ui.WithIcon(Icons.Stop, "Abort"));
             btnAbort.OnClick(BtnAbort_Click);
@@ -69,15 +94,15 @@ namespace SimpleDatabaseReplicator.UI
             emptyHint.Text("Select a table and click Compare to list the rows that differ between source and destination.");
             emptyHint.TextWrapping(TextWrapping.Wrap);
 
-            this.Title("Data preview")
+            var layout = new DockPanel().LastChildFill();
+            if (standalone)
+                layout.Children(BuildConnectionPicker(source, target).DockTop());
+            layout.Children(BuildToolbar().DockTop(),
+                BuildStatusBar().DockBottom(),
+                new Grid().Children(grid, emptyHint.CenterHorizontal().CenterVertical().IsHitTestVisible(false)));
+            this.Title(standalone ? "Data compare" : "Data preview")
                 .Resizable(1000, 680, 720, 460)
-                .Content(
-                    new DockPanel()
-                        .LastChildFill()
-                        .Children(
-                            BuildToolbar().DockTop(),
-                            BuildStatusBar().DockBottom(),
-                            new Grid().Children(grid, emptyHint.CenterHorizontal().CenterVertical().IsHitTestVisible(false))));
+                .Content(layout);
 
             // Placeholder so the grid renders before the first preview.
             grid.ItemsSource = ItemsView.Create(new List<object[]>());
@@ -96,7 +121,7 @@ namespace SimpleDatabaseReplicator.UI
             var actions = new StackPanel();
             actions.Horizontal();
             actions.Spacing(8);
-            actions.Children(btnRunComparison.Primary(), btnApplyChangesToDB, btnAbort);
+            actions.Children(btnRunComparison.Primary(), btnApplyChangesToDB, btnCreateJob, btnAbort);
 
             var row = new DockPanel();
             row.Spacing(12);
@@ -106,6 +131,88 @@ namespace SimpleDatabaseReplicator.UI
             bar.Padding(12);
             bar.Children(row);
             return bar;
+        }
+
+        private Element BuildConnectionPicker(StoredConnection source, StoredConnection target)
+        {
+            void Reload(StoredConnection selectedSource, StoredConnection selectedTarget)
+            {
+                var connections = Settings.Default.Connections.OrderBy(connection => connection.Name).ToList();
+                sourceConnection.ItemsSource = ItemsView.Create(connections);
+                targetConnection.ItemsSource = ItemsView.Create(connections);
+                SchemaCompare.SelectSaved(sourceConnection, selectedSource?.Id.ToString());
+                SchemaCompare.SelectSaved(targetConnection, selectedTarget?.Id.ToString());
+            }
+
+            Reload(source, target);
+            sourceConnection.Placeholder("Choose a source…");
+            targetConnection.Placeholder("Choose a target…");
+            sourceConnection.OnSelectionChanged(_ => SetData(null));
+            targetConnection.OnSelectionChanged(_ => SetData(null));
+            loadTables.Content(Ui.WithIcon(Icons.Database, "Load tables"));
+            loadTables.OnClick(() => _ = LoadTablesAsync());
+            manageConnections = Ui.DialogButton("Manage connections", () =>
+            {
+                var selectedSource = sourceConnection.SelectedItem as StoredConnection;
+                var selectedTarget = targetConnection.SelectedItem as StoredConnection;
+                new ConnectionsManager().ShowDialog(this);
+                SetData(null);
+                Reload(selectedSource, selectedTarget);
+            }, Icons.Plug);
+            return new Grid().Columns("*,*,Auto,Auto").Spacing(8).Padding(12, 8)
+                .Children(Field("Source", sourceConnection).GridPosition(0, 0),
+                    Field("Target", targetConnection).GridPosition(0, 1),
+                    loadTables.GridPosition(0, 2).CenterVertical(),
+                    manageConnections.GridPosition(0, 3).CenterVertical());
+        }
+
+        private async Task LoadTablesAsync()
+        {
+            if (sourceConnection.SelectedItem is not StoredConnection source ||
+                targetConnection.SelectedItem is not StoredConnection target || source.Id == target.Id)
+            {
+                Dialogs.Show("Select two different connections.");
+                return;
+            }
+
+            SetData(null);
+            SetBusy(true);
+            lblStatusBar.Text("Reading tables…");
+            try
+            {
+                var tables = await Task.Run(() =>
+                {
+                    using var sourceDb = DbCon.Create(source.ConnectionString, source.DbProvider);
+                    using var targetDb = DbCon.Create(target.ConnectionString, target.DbProvider);
+                    var targetTables = DbSchemaLoader.GetAllTables(targetDb)
+                        .Select(table => (table.TableSchema, table.TableName)).ToHashSet();
+                    return DbSchemaLoader.GetAllTables(sourceDb)
+                        .Where(table => targetTables.Contains((table.TableSchema, table.TableName)))
+                        .OrderBy(table => table.FormattedTableName).ToList();
+                });
+                foreach (var table in tables)
+                    table.Checked = true;
+                SetData(new ReplicationTaskInfo("Data comparison")
+                {
+                    SourceConnectionId = source.Id.ToString(),
+                    DestinationConnectionId = target.Id.ToString(),
+                    ConnectionStringSource = source.ConnectionString,
+                    ConnectionStringDestination = target.ConnectionString,
+                    DbProviderSource = source.DbProvider,
+                    DbProviderDestination = target.DbProvider,
+                    SourceTables = tables
+                });
+                lblStatusBar.Text(tables.Count == 0 ? "No matching tables found." : "Select a table to compare.");
+            }
+            catch (Exception ex)
+            {
+                lblStatusBar.Text("Could not load tables.");
+                Dialogs.ShowError(ex.Message);
+            }
+            finally
+            {
+                SetBusy(false);
+            }
         }
 
         /// <summary>Stacks a small caption over a control.</summary>
@@ -147,14 +254,15 @@ namespace SimpleDatabaseReplicator.UI
         {
             this.replicationTaskInfo = replicationTaskInfo;
 
-            var tableNames = replicationTaskInfo.SourceTables
+            var tableNames = replicationTaskInfo?.SourceTables
                 .Where(t => t.Checked)
                 .Select(t => t.FormattedTableName)
-                .ToList();
+                .ToList() ?? new List<string>();
             cmbTables.ItemsSource = ItemsView.Create(tableNames);
 
             if (tableNames.Count > 0)
                 cmbTables.SelectedIndex = 0;
+            CmbTables_SelectedIndexChanged();
         }
 
         private string DestinationName
@@ -174,6 +282,11 @@ namespace SimpleDatabaseReplicator.UI
             btnAbort.IsEnabled(isBusy);
             btnApplyChangesToDB.IsEnabled(!isBusy && previewResult?.ModifiedRows?.Count > 0);
             cmbTables.IsEnabled(!isBusy);
+            sourceConnection.IsEnabled(!isBusy);
+            targetConnection.IsEnabled(!isBusy);
+            loadTables.IsEnabled(!isBusy);
+            manageConnections?.IsEnabled(!isBusy);
+            btnCreateJob.IsEnabled(!isBusy && previewResult != null);
         }
 
         private async Task RunComparison_Click()
@@ -184,6 +297,10 @@ namespace SimpleDatabaseReplicator.UI
                 Dialogs.ShowInfo("Select a table first", "Table selection");
                 return;
             }
+            previewResult = null;
+            currentModifiedRows = null;
+            grid.ItemsSource = ItemsView.Create(new List<object[]>());
+            emptyHint.IsVisible = false;
 
             cancellationTokenSource = new CancellationTokenSource();
             var cancellationToken = cancellationTokenSource.Token;
@@ -207,10 +324,25 @@ namespace SimpleDatabaseReplicator.UI
             try
             {
                 SetBusy(true);
+                if (standalone && !selectedTable.IsSchemaLoaded)
+                {
+                    await Task.Run(() =>
+                    {
+                        using var db = DbCon.Create(replicationTaskInfo.ConnectionStringSource, replicationTaskInfo.DbProviderSource);
+                        DbSchemaLoader.LoadTableInfoSchema(db, selectedTable);
+                    });
+                    BindKeyFields(selectedTable);
+                }
+                if (standalone && string.IsNullOrWhiteSpace(selectedTable.ColumnKeyName))
+                {
+                    Dialogs.ShowWarning("The table needs a primary key to match rows.");
+                    return;
+                }
                 lblStatusBar.Text($"Comparing {selectedTable.FormattedTableName}…");
                 previewResult = await Task.Run(() => replicator.Preview(replicationTaskInfo, selectedTable, syncParameters, cancellationToken));
 
-                DisplayPreviewResults(selectedTable);
+                if (previewResult != null)
+                    DisplayPreviewResults(selectedTable);
             }
             catch (OperationCanceledException)
             {
@@ -382,24 +514,22 @@ namespace SimpleDatabaseReplicator.UI
 
         private void CmbTables_SelectedIndexChanged()
         {
+            previewResult = null;
+            currentModifiedRows = null;
+            btnCreateJob.Disable();
+            btnApplyChangesToDB.Disable();
+            grid.ItemsSource = ItemsView.Create(new List<object[]>());
+            emptyHint.Text("Select a table and click Compare to list the rows that differ between source and destination.");
+            emptyHint.IsVisible = true;
             var tableInfo = GetSelectedTableInfo();
-            if (tableInfo == null)
-                return;
+            BindKeyFields(tableInfo);
+        }
 
-            cmbFilterFields.ItemsSource = ItemsView.Create(
-                tableInfo.Columns.Select(c => c.Name).ToList());
-
-            int keyIndex = -1;
-            var items = tableInfo.Columns.Select(c => c.Name).ToList();
-            for (int i = 0; i < items.Count; i++)
-            {
-                if (items[i] == tableInfo.ColumnKeyName)
-                {
-                    keyIndex = i;
-                    break;
-                }
-            }
-            cmbFilterFields.SelectedIndex = keyIndex;
+        private void BindKeyFields(TableInfo table)
+        {
+            var items = table?.Columns.Select(column => column.Name).ToList() ?? new List<string>();
+            cmbFilterFields.ItemsSource = ItemsView.Create(items);
+            cmbFilterFields.SelectedIndex = items.IndexOf(table?.ColumnKeyName);
         }
 
         private async Task ApplyChangesToDB_Click()

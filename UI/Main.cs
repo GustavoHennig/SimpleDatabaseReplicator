@@ -37,6 +37,14 @@ namespace SimpleDatabaseReplicator.UI
         private readonly List<JobRow> jobRows = new();
         private readonly List<Command> commands = new();
         private readonly Label statusLabel = new();
+        private readonly ComboBox homeConnection = new();
+        private readonly Label homeConnectionHint = new();
+        private readonly Grid workspace = new();
+        private UIElement homePage;
+        private UIElement jobsPage;
+        private Button homeButton;
+        private Button jobsButton;
+        private bool showingJobs;
 
         private GridView jobsGrid;
         private List<GridViewColumn<JobRow>> jobsGridColumns;
@@ -74,9 +82,9 @@ namespace SimpleDatabaseReplicator.UI
                         .LastChildFill()
                         .Children(
                             BuildMenu().DockTop(),
-                            BuildToolbar().DockTop(),
+                            BuildWorkspaceNavigation().DockTop(),
                             BuildStatusBar().DockBottom(),
-                            BuildBody()));
+                            BuildWorkspace()));
 
             this.OnLoaded(LoadData);
 
@@ -99,6 +107,8 @@ namespace SimpleDatabaseReplicator.UI
             // F5 runs the checked tasks and Delete removes the selected one, the usual list shortcuts.
             PreviewKeyDown += e =>
             {
+                if (!showingJobs)
+                    return;
                 if (e.Key == Key.F5)
                 {
                     e.Handled = true;
@@ -125,14 +135,15 @@ namespace SimpleDatabaseReplicator.UI
 
         private void CreateCommands()
         {
-            Register("main.new", "New task", Icons.Add, () => AddJob(), "Create a new replication task");
+            Register("main.new", "New task", Icons.Add, () => { ShowJobs(); AddJob(); }, "Create a new replication task");
             Register("main.edit", "Edit", Icons.Edit, () => EditSelected(), "Edit the selected task", CanEditSelected);
             Register("main.duplicate", "Duplicate", Icons.Duplicate, () => DuplicateSelected(), "Create a copy of the selected task", CanEditSelected);
             Register("main.delete", "Delete", Icons.Delete, () => DeleteSelected(), "Delete the selected task", CanEditSelected);
             Register("main.run", "Run checked", Icons.Play, () => RunChecked(), "Run every task marked with a check");
             Register("main.abort", "Abort", Icons.Stop, () => AbortAll(), "Stop all running tasks", () => jobRows.Any(r => r.Job.IsRunning));
             Register("main.preview", "Preview changes", Icons.Eye, () => PreviewSelected(), "Compare source and destination data of the selected task", () => SelectedRow() != null);
-            Register("main.schemaCompare", "Schema compare", Icons.Compare, () => OpenTool(() => new SchemaCompare()), "Compare two schemas and generate the alignment script");
+            Register("main.schemaCompare", "Schema compare", Icons.Compare, () => OpenSchemaCompare(), "Compare two schemas and generate the alignment script");
+            Register("main.dataCompare", "Data compare", Icons.Eye, () => OpenDataCompare(), "Compare rows between saved connections");
             Register("main.ddlExporter", "DDL export", Icons.Script, () => OpenTool(() => new DdlExporter()), "Export CREATE TABLE scripts from a database");
             Register("main.connections", "Connections", Icons.Plug, () => OpenConnections(), "Manage the saved database connections");
             Register("main.pglogical", "pglogical", Icons.Link, () => OpenTool(() => new PgLogicalReplicationManager()), "Manage bidirectional PostgreSQL replication with pglogical");
@@ -160,6 +171,7 @@ namespace SimpleDatabaseReplicator.UI
             var toolsMenu = new Menu()
                 .Item(CommandById("main.connections"))
                 .Item(CommandById("main.preview"))
+                .Item(CommandById("main.dataCompare"))
                 .Item(CommandById("main.schemaCompare"))
                 .Item(CommandById("main.ddlExporter"))
                 .Item(CommandById("main.pglogical"))
@@ -187,8 +199,7 @@ namespace SimpleDatabaseReplicator.UI
             bar.Band(
                 Group("main.new", "main.edit", "main.duplicate", "main.delete"),
                 Group("main.run", "main.abort"),
-                Group("main.preview", "main.schemaCompare", "main.ddlExporter"),
-                Group("main.connections", "main.pglogical"));
+                Group("main.preview"));
 
             return bar;
         }
@@ -204,6 +215,79 @@ namespace SimpleDatabaseReplicator.UI
         #endregion
 
         #region Layout
+
+        private StoredConnection SelectedHomeConnection => homeConnection.SelectedItem as StoredConnection;
+
+        private Element BuildWorkspaceNavigation()
+        {
+            homeButton = Ui.DialogButton("Home", ShowHome, null);
+            jobsButton = Ui.DialogButton("Replication jobs", ShowJobs, Icons.Play);
+            return new StackPanel().Horizontal().Spacing(6).Padding(12, 8)
+                .Children(homeButton,
+                    Ui.DialogButton("Connections", OpenConnections, Icons.Plug),
+                    Ui.DialogButton("Schema compare", () => OpenSchemaCompare(), Icons.Compare),
+                    Ui.DialogButton("DDL export", () => OpenDdlExporter(), Icons.Script),
+                    Ui.DialogButton("Data compare", () => OpenDataCompare(), Icons.Eye),
+                    jobsButton,
+                    Ui.DialogButton("pglogical", () => OpenTool(() => new PgLogicalReplicationManager()), Icons.Link),
+                    Ui.DialogButton("Settings", OpenSettings, Icons.Settings));
+        }
+
+        private Element BuildWorkspace()
+        {
+            homeConnection.Placeholder("Choose a connection…");
+            homeConnection.OnSelectionChanged(_ => RefreshHomeSelection());
+            homePage = new StackPanel().Vertical().Spacing(12).Padding(24)
+                .Children(
+                    new Label().Text("Choose a database").SemiBold(),
+                    homeConnection,
+                    homeConnectionHint,
+                    new StackPanel().Horizontal().Spacing(8).Children(
+                        Ui.DialogButton("Compare schemas", () => OpenSchemaCompare(SelectedHomeConnection), Icons.Compare),
+                        Ui.DialogButton("Compare rows", () => OpenDataCompare(SelectedHomeConnection), Icons.Eye),
+                        Ui.DialogButton("Export DDL", () => OpenDdlExporter(SelectedHomeConnection), Icons.Script)),
+                    Ui.DialogButton("Manage connections", OpenConnections, Icons.Plug).Left());
+
+            jobsPage = new DockPanel().LastChildFill().Children(BuildToolbar().DockTop(), BuildBody());
+            workspace.Children(homePage, jobsPage);
+            ShowHome();
+            return workspace;
+        }
+
+        private void ShowHome()
+        {
+            showingJobs = false;
+            jobsPage.IsVisible = false;
+            homePage.IsVisible = true;
+            homeButton.IsEnabled(false);
+            jobsButton.IsEnabled(true);
+        }
+
+        private void ShowJobs()
+        {
+            showingJobs = true;
+            homePage.IsVisible = false;
+            jobsPage.IsVisible = true;
+            homeButton.IsEnabled(true);
+            jobsButton.IsEnabled(false);
+        }
+
+        private void ReloadHomeConnections()
+        {
+            var selectedId = SelectedHomeConnection?.Id;
+            var connections = Settings.Default.Connections.OrderBy(connection => connection.Name).ToList();
+            homeConnection.ItemsSource = ItemsView.Create(connections, c => $"{c.Name}  ({c.DbProvider?.DisplayName})");
+            var index = connections.FindIndex(connection => connection.Id == selectedId);
+            homeConnection.SelectedIndex = index >= 0 ? index : connections.Count > 0 ? 0 : -1;
+            RefreshHomeSelection();
+        }
+
+        private void RefreshHomeSelection()
+        {
+            homeConnectionHint.Text(SelectedHomeConnection is { } connection
+                ? $"Use {connection.Name} as the source for a database tool."
+                : "Add a connection to start working with a database.");
+        }
 
         private Element BuildBody()
         {
@@ -269,7 +353,7 @@ namespace SimpleDatabaseReplicator.UI
                     Ui.Divider(),
                     new DockPanel()
                         .Padding(12, 4, 12, 6)
-                        .Children(statusLabel));
+                .Children(Ui.DialogButton("View jobs", ShowJobs, Icons.Play).DockRight(), statusLabel));
         }
 
         private GridView BuildJobsGrid()
@@ -386,6 +470,7 @@ namespace SimpleDatabaseReplicator.UI
 
         private void LoadData()
         {
+            ReloadHomeConnections();
             SyncRows();
             RebindJobs();
 
@@ -535,16 +620,19 @@ namespace SimpleDatabaseReplicator.UI
         }
 
         private void AddJob()
+            => EditNewJob(new ReplicationTaskInfo("New task"), this);
+
+        private void EditNewJob(ReplicationTaskInfo draft, Window owner)
         {
-            var draft = new ReplicationTaskInfo("New task");
             var editor = new ReplicationTaskEdit(draft);
-            editor.ShowDialog(this);
+            editor.ShowDialog(owner);
             if (!editor.Confirmed)
                 return;
 
             Settings.Default.ReplicationTasks.Add(draft);
             Settings.Save();
             RefreshControls();
+            ShowJobs();
             SelectJob(draft.Uid);
         }
 
@@ -687,8 +775,8 @@ namespace SimpleDatabaseReplicator.UI
 
             Ui.Guard(() =>
             {
-                var preview = new DataPreview();
-                preview.SetData(row.Job);
+                var preview = new DataPreview(createJob: EditNewJob);
+                preview.SetData(row.Job.DeepClone(newUid: false));
                 preview.Show(this);
             });
         }
@@ -698,9 +786,19 @@ namespace SimpleDatabaseReplicator.UI
             Ui.Guard(() => factory().Show(this));
         }
 
+        private void OpenSchemaCompare(StoredConnection source = null)
+            => OpenTool(() => new SchemaCompare(source, OpenDataCompare));
+
+        private void OpenDataCompare(StoredConnection source = null, StoredConnection target = null)
+            => OpenTool(() => new DataPreview(source, target, EditNewJob, standalone: true));
+
+        private void OpenDdlExporter(StoredConnection source = null)
+            => OpenTool(() => new DdlExporter(source));
+
         private void OpenConnections()
         {
             new ConnectionsManager().ShowDialog(this);
+            ReloadHomeConnections();
             RefreshControls();
         }
 

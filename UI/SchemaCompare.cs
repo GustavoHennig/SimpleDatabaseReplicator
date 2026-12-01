@@ -27,10 +27,11 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnCompare = new();
         private readonly Button btnExport = new();
         private readonly Button btnCopy = new();
+        private readonly Button btnCompareRows = new();
         private readonly Label lblSummary = new();
         private readonly Label emptyHint = new();
 
-        public SchemaCompare()
+        public SchemaCompare(StoredConnection source = null, Action<StoredConnection, StoredConnection> compareRows = null)
         {
             chkIncludePartitions.Content("Table partitions");
             chkIncludeIndexes.Content("Indexes").Check();
@@ -56,6 +57,17 @@ namespace SimpleDatabaseReplicator.UI
             btnCopy.Content(Ui.WithIcon(Icons.Copy, "Copy"));
             btnCopy.OnClick(() => Application.Current.PlatformServices.Clipboard?.TrySetText(rtbResults.Text));
             btnCopy.Disable();
+            btnCompareRows.Content(Ui.WithIcon(Icons.Eye, "Compare rows"));
+            btnCompareRows.IsVisible = compareRows != null;
+            btnCompareRows.OnClick(() =>
+            {
+                var selectedSource = GetSelected(cmbSource);
+                var selectedTarget = GetSelected(cmbTarget);
+                if (selectedSource != null && selectedTarget != null && selectedSource.Id != selectedTarget.Id)
+                    compareRows?.Invoke(selectedSource, selectedTarget);
+                else
+                    Dialogs.Show("Select two different connections.");
+            });
 
             lblSummary.Text("The script runs on the target and makes it match the source.");
 
@@ -73,13 +85,14 @@ namespace SimpleDatabaseReplicator.UI
                         .Children(
                             BuildConnectionsRow().DockTop(),
                             BuildOptionsRow().DockTop(),
-                            Ui.SectionHeader("Generated script", lblSummary, btnCopy, btnExport).DockTop(),
+                            Ui.SectionHeader("Generated script", lblSummary, btnCompareRows, btnCopy, btnExport).DockTop(),
                             Ui.DialogFooter(closeButton).DockBottom(),
                             new Grid().Children(rtbResults, emptyHint.CenterHorizontal().CenterVertical().IsHitTestVisible(false))));
 
             ReloadCombos();
-            SelectSaved(cmbSource, Settings.Default.SchemaCompareSourceConnectionId);
-            SelectSaved(cmbTarget, Settings.Default.SchemaCompareTargetConnectionId);
+            SelectSaved(cmbSource, source?.Id.ToString() ?? Settings.Default.SchemaCompareSourceConnectionId);
+            if (source == null || Settings.Default.SchemaCompareTargetConnectionId != source.Id.ToString())
+                SelectSaved(cmbTarget, Settings.Default.SchemaCompareTargetConnectionId);
         }
 
         #region Layout
@@ -254,6 +267,7 @@ namespace SimpleDatabaseReplicator.UI
             chkIncludeFks.IsEnabled(enabled);
             chkUseGuards.IsEnabled(enabled);
             btnCompare.IsEnabled(enabled);
+            btnCompareRows.IsEnabled(enabled);
             btnExport.IsEnabled(enabled && !string.IsNullOrEmpty(rtbResults.Text));
             btnCopy.IsEnabled(enabled && !string.IsNullOrEmpty(rtbResults.Text));
         }
@@ -281,7 +295,7 @@ namespace SimpleDatabaseReplicator.UI
 
         private StoredConnection GetSelected(ComboBox combo) => combo.SelectedItem as StoredConnection;
 
-        private static void SelectSaved(ComboBox combo, string id)
+        internal static void SelectSaved(ComboBox combo, string id)
         {
             if (!Guid.TryParse(id, out var guid))
                 return;

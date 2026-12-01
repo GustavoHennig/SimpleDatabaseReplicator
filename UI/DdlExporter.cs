@@ -41,7 +41,7 @@ namespace SimpleDatabaseReplicator.UI
 
         private readonly List<ObjectRow> objectRows = new();
 
-        public DdlExporter()
+        public DdlExporter(StoredConnection source = null)
         {
             lvObjects = BuildObjectsGrid();
 
@@ -97,6 +97,7 @@ namespace SimpleDatabaseReplicator.UI
                                     BuildScriptPane().GridPosition(0, 2))));
 
             ReloadCombos();
+            SchemaCompare.SelectSaved(cmbSource, source?.Id.ToString());
         }
 
         #region Layout
