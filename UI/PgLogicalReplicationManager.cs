@@ -66,9 +66,9 @@ namespace SimpleDatabaseReplicator.UI
             "With pending changes"
         };
 
-        private readonly Action<ReplicationTaskInfo, Window> createJob;
+        private readonly Func<ReplicationTaskInfo, Window, bool> createJob;
 
-        public PgLogicalReplicationManager(Action<ReplicationTaskInfo, Window> createJob = null)
+        public PgLogicalReplicationManager(Func<ReplicationTaskInfo, Window, bool> createJob = null)
         {
             this.createJob = createJob;
             btnNew.Content(Ui.WithIcon(Icons.Add, "New"));

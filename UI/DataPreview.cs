@@ -47,7 +47,7 @@ namespace SimpleDatabaseReplicator.UI
         private GridView grid;
 
         public DataPreview(StoredConnection source = null, StoredConnection target = null,
-            Action<ReplicationTaskInfo, Window> createJob = null, bool standalone = false)
+            Func<ReplicationTaskInfo, Window, bool> createJob = null, bool standalone = false)
         {
             this.standalone = standalone;
             messageHandler = new MessageHandler(marshal => MarshalToUi(marshal), LogStatus, LogError);
@@ -74,7 +74,8 @@ namespace SimpleDatabaseReplicator.UI
                 draft.Errors.Clear();
                 draft.StatusLog.Clear();
                 draft.LastReplicationTime = Settings.Default.MinDateTime;
-                createJob?.Invoke(draft, this);
+                if (createJob?.Invoke(draft, this) == true)
+                    Close();
             });
 
             btnAbort.Content(Ui.WithIcon(Icons.Stop, "Abort"));

@@ -682,18 +682,21 @@ namespace SimpleDatabaseReplicator.UI
         private void AddJob()
             => EditNewJob(new ReplicationTaskInfo("New task"), this);
 
-        private void EditNewJob(ReplicationTaskInfo draft, Window owner)
+        private bool EditNewJob(ReplicationTaskInfo draft, Window owner)
         {
             var editor = new ReplicationTaskEdit(draft);
             editor.ShowDialog(owner);
             if (!editor.Confirmed)
-                return;
+                return false;
 
             Settings.Default.ReplicationTasks.Add(draft);
             Settings.Save();
             RefreshControls();
             ShowJobs();
             SelectJob(draft.Uid);
+            if (owner != this)
+                Application.Current.Dispatcher.BeginInvoke(() => Activate());
+            return true;
         }
 
         private void EditSelected()
