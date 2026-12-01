@@ -121,7 +121,7 @@ namespace SimpleDatabaseReplicator
                     UpdateSyncRanges(selectedTable, ref syncParams);
 
                     // Load tables using the same method as replication
-                    var tableData = LoadSourceAndDestinationTables(job, selectedTable, dbSource, dbDest, syncParams, cancellationToken);
+                    var tableData = LoadSourceAndDestinationTables(job, selectedTable, dbSource, dbDest, syncParams, cancellationToken, throwOnReadError: true);
                     Table sourceTable = tableData.SourceTable;
                     destTable = tableData.DestinationTable;
 
@@ -136,6 +136,10 @@ namespace SimpleDatabaseReplicator
                     ModifiedRows = modifiedRows,
                     TableDestination = destTable
                 };
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception e)
             {
@@ -239,7 +243,8 @@ namespace SimpleDatabaseReplicator
             DbCon dbSource, 
             DbCon dbDest, 
             SyncParameters syncParams,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool throwOnReadError = false)
         {
             // Load Source Table (Async)
             var dbSourceLoader = new DbTableDataLoader(dbSource, _messageHandler);
@@ -255,13 +260,13 @@ namespace SimpleDatabaseReplicator
                     job.RetrieveDataCondition, 
                     table.SyncRangeSize, 
                     syncParams.Offset,
-                    cancellationToken
+                    cancellationToken,
+                    throwOnReadError
                 );
             }, cancellationToken);
 
-            // Load Destination Table (Sync)
             var dbDestLoader = new DbTableDataLoader(dbDest, _messageHandler);
-            Table destTable = dbDestLoader.LoadTableData(
+            var taskDestTable = Task.Run(() => dbDestLoader.LoadTableData(
                 table, 
                 table, 
                 syncParams.KeyField ?? table.ColumnKeyName, 
@@ -271,17 +276,17 @@ namespace SimpleDatabaseReplicator
                 job.RetrieveDataCondition, 
                 table.SyncRangeSize, 
                 syncParams.Offset,
-                cancellationToken
-            );
+                cancellationToken,
+                throwOnReadError
+            ), cancellationToken);
 
-            // Wait for source table to finish loading
-            taskSourceTable.Wait(cancellationToken);
-            Table sourceTable = taskSourceTable.Result;
+            // Keep both connections alive until both readers finish, including when one fails.
+            Task.WhenAll(taskSourceTable, taskDestTable).GetAwaiter().GetResult();
 
             return new TableLoadResult
             {
-                SourceTable = sourceTable,
-                DestinationTable = destTable
+                SourceTable = taskSourceTable.Result,
+                DestinationTable = taskDestTable.Result
             };
         }
 

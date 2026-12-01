@@ -71,7 +71,10 @@ namespace SimpleDatabaseReplicator.PgLogical
                 var set = QuoteLiteral(replicationSet);
                 var table = QuoteLiteral(QuoteQualifiedName(change.Schema, change.Table));
                 var synchronize = change.Add ? ", synchronize_data := false" : "";
-                script.AppendLine($"SELECT pglogical.{function}(set_name := {set}::name, relation := {table}::regclass{synchronize});");
+                script.AppendLine($"SELECT pglogical.{function}(");
+                script.AppendLine($"    set_name := {set}::name,");
+                script.AppendLine($"    relation := {table}::regclass{synchronize}");
+                script.AppendLine(");");
             }
             script.AppendLine("COMMIT;");
             return script.ToString();

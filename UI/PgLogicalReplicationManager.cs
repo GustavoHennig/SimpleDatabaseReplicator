@@ -779,9 +779,9 @@ namespace SimpleDatabaseReplicator.UI
             var tabs = new TabControl();
             var panels = new List<TabItem>();
             if (changesA.Count > 0)
-                panels.Add(BuildScriptTab("A", connectionA.Name, setA, changesA));
+                panels.Add(BuildScriptTab(review, "A", connectionA.Name, setA, changesA));
             if (changesB.Count > 0)
-                panels.Add(BuildScriptTab("B", connectionB.Name, setB, changesB));
+                panels.Add(BuildScriptTab(review, "B", connectionB.Name, setB, changesB));
             tabs.TabItems(panels.ToArray());
             var warning = missingTargets > 0 ? $" {missingTargets} addition(s) have no table on the receiving server." : "";
             review.Content(new DockPanel().LastChildFill().Padding(12).Spacing(8).Children(
@@ -791,24 +791,30 @@ namespace SimpleDatabaseReplicator.UI
             review.ShowDialog(this);
         }
 
-        private static TabItem BuildScriptTab(string side, string connectionName, string set,
+        private static TabItem BuildScriptTab(Window owner, string side, string connectionName, string set,
             IReadOnlyCollection<PgLogicalTableChange> changes)
         {
             var script = PgLogicalService.BuildChangeScript(set, changes);
             var header = $"Server {side} · {connectionName}";
             var output = new MultiLineTextBox().IsReadOnly().Wrap(false).FontFamily("Consolas").Text(script);
+            var status = new Label();
             var save = Ui.DialogButton("Save SQL…", () =>
             {
                 Ui.Guard(() =>
                 {
                     var file = FileDialog.SaveFile(new SaveFileDialogOptions
                     {
+                        Owner = owner,
                         Title = $"Save SQL for server {side}",
                         FileName = $"pglogical-{side.ToLowerInvariant()}.sql",
+                        DefaultExtension = "sql",
                         Filters = new[] { new FileFilter("SQL Files (*.sql)", "*.sql") }
                     });
                     if (file != null)
+                    {
                         System.IO.File.WriteAllText(file, script);
+                        status.Text($"Saved {System.IO.Path.GetFileName(file)}");
+                    }
                 });
             }, Icons.Export, 122).Primary();
             return new TabItem
@@ -816,7 +822,7 @@ namespace SimpleDatabaseReplicator.UI
                 Header = new Label().Text(header),
                 HeaderText = header,
                 Content = new DockPanel().LastChildFill().Spacing(8).Children(
-                    Ui.SectionHeader($"{changes.Count} change(s) · {set}", save).DockTop(), output)
+                    Ui.SectionHeader($"{changes.Count} change(s) · {set}", status, save).DockTop(), output)
             };
         }
 

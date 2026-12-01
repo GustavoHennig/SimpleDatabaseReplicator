@@ -341,6 +341,8 @@ namespace SimpleDatabaseReplicator.UI
 
                 if (previewResult != null)
                     DisplayPreviewResults(selectedTable);
+                else
+                    lblStatusBar.Text("Comparison failed.");
             }
             catch (OperationCanceledException)
             {
@@ -349,7 +351,7 @@ namespace SimpleDatabaseReplicator.UI
             catch (Exception ex)
             {
                 Dialogs.ShowError(ex.Message);
-                lblStatusBar.Text("Ready");
+                lblStatusBar.Text("Comparison failed.");
             }
             finally
             {

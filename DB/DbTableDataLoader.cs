@@ -44,7 +44,8 @@ namespace SimpleDatabaseReplicator.DB
                                    string retrieveDataCondition,
                                    int limit,
                                    long offset,
-                                   CancellationToken cancellationToken)
+                                   CancellationToken cancellationToken,
+                                   bool throwOnReadError = false)
         {
 
             //SqlConnection con = new SqlConnection(ConnectionString);
@@ -155,7 +156,7 @@ namespace SimpleDatabaseReplicator.DB
             {
                 throw;
             }
-            catch (Exception e)
+            catch (Exception e) when (!throwOnReadError)
             {
                 messageHandler.SendError(e.Message, null);
                 Debug.WriteLine(e.Message);
