@@ -57,17 +57,50 @@ namespace SimpleDatabaseReplicator.Util
             new FileInfo(Assembly.GetExecutingAssembly().Location).DirectoryName ?? ".",
             SettingsFileName);
 
+        private static readonly object SaveLock = new();
+
         public static void Save()
+        {
+            lock (SaveLock)
+                File.WriteAllText(SettingsFile, SerializeForSave());
+        }
+
+        internal static void SaveProtection(SettingsCryptoConfig crypto, byte[] key)
+        {
+            lock (SaveLock)
+            {
+                var content = SerializeForSave(crypto, key);
+                var temporaryFile = SettingsFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllText(temporaryFile, content);
+                    File.Move(temporaryFile, SettingsFile, overwrite: true);
+                }
+                catch
+                {
+                    try { File.Delete(temporaryFile); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                    throw;
+                }
+
+                Default.Crypto = crypto;
+                SecretsCrypto.SetSessionKey(key);
+            }
+        }
+
+        private static string SerializeForSave(SettingsCryptoConfig crypto = null, byte[] key = null)
         {
             var dir = Path.GetDirectoryName(SettingsFile);
             if (!string.IsNullOrWhiteSpace(dir))
                 Directory.CreateDirectory(dir);
 
-            // Persist a copy with the secret fields encrypted; the in-memory values stay
-            // usable (plaintext) for replication, schema compare, etc.
+            // Encrypt the persisted copy while keeping in-memory connection strings usable.
             var persisted = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(Default));
-            persisted.EncryptSecrets();
-            File.WriteAllText(SettingsFile, JsonSerializer.Serialize(persisted));
+            if (crypto is not null)
+                persisted.Crypto = crypto;
+            persisted.EncryptSecrets(key);
+            return JsonSerializer.Serialize(persisted);
         }
 
         public static void Load()
@@ -214,21 +247,21 @@ namespace SimpleDatabaseReplicator.Util
         }
 
         /// <summary>Encrypts the secret fields with the active session key (no-op when not configured).</summary>
-        public void EncryptSecrets()
+        public void EncryptSecrets(byte[] encryptionKey = null)
         {
             if (!IsCryptoConfigured())
                 return;
 
             foreach (var connection in Connections)
                 connection.ConnectionString = SecretsCrypto.EncryptSecret(
-                    connection.ConnectionString, Aad($"Connection.{connection.Id}", "ConnectionString"));
+                    connection.ConnectionString, Aad($"Connection.{connection.Id}", "ConnectionString"), encryptionKey);
 
             foreach (var task in ReplicationTasks)
             {
                 task.ConnectionStringSource = SecretsCrypto.EncryptSecret(
-                    task.ConnectionStringSource ?? "", Aad($"Task.{task.Uid}", "ConnectionStringSource"));
+                    task.ConnectionStringSource ?? "", Aad($"Task.{task.Uid}", "ConnectionStringSource"), encryptionKey);
                 task.ConnectionStringDestination = SecretsCrypto.EncryptSecret(
-                    task.ConnectionStringDestination ?? "", Aad($"Task.{task.Uid}", "ConnectionStringDestination"));
+                    task.ConnectionStringDestination ?? "", Aad($"Task.{task.Uid}", "ConnectionStringDestination"), encryptionKey);
             }
         }
 

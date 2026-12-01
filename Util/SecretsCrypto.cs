@@ -50,6 +50,7 @@ namespace SimpleDatabaseReplicator.Util
 
         public static void SetSessionKey(byte[] key)
         {
+            ClearSessionKey();
             sessionEncryptionKey = key;
         }
 
@@ -60,14 +61,20 @@ namespace SimpleDatabaseReplicator.Util
             sessionEncryptionKey = null;
         }
 
-        public static string EncryptSecret(string plaintext, string aadContext)
+        internal static bool MatchesSessionKey(byte[] key)
+        {
+            return sessionEncryptionKey is not null &&
+                CryptographicOperations.FixedTimeEquals(key, sessionEncryptionKey);
+        }
+
+        public static string EncryptSecret(string plaintext, string aadContext, byte[] encryptionKey = null)
         {
             if (string.IsNullOrEmpty(plaintext))
                 return plaintext;
-            if (plaintext.StartsWith(EncryptedPrefix, StringComparison.Ordinal))
+            if (encryptionKey is null && plaintext.StartsWith(EncryptedPrefix, StringComparison.Ordinal))
                 return plaintext;
 
-            var key = RequireSessionKey();
+            var key = encryptionKey ?? RequireSessionKey();
             var nonce = RandomNumberGenerator.GetBytes(NonceSize);
             var plainBytes = Encoding.UTF8.GetBytes(plaintext);
             var ciphertext = new byte[plainBytes.Length];

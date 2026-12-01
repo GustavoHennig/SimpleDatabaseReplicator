@@ -111,13 +111,19 @@ namespace SimpleDatabaseReplicator
             if (!Settings.Default.IsCryptoConfigured())
                 return true;
 
-            if (string.Equals(Settings.Default.Crypto!.ProtectionMode, SettingsProtectionMode.SavedAutoUnlock, StringComparison.Ordinal) &&
-                MasterPasswordBootstrapService.TryAutoUnlock(out _))
+            var isAutoUnlockMode = string.Equals(
+                Settings.Default.Crypto!.ProtectionMode,
+                SettingsProtectionMode.SavedAutoUnlock,
+                StringComparison.Ordinal);
+
+            if (isAutoUnlockMode && MasterPasswordBootstrapService.TryAutoUnlock(out _))
                 return true;
 
-            Console.WriteLine(
-                "The settings secrets are protected with a master password, which cannot be entered in command line mode. " +
-                "Open the application once to configure the remembered auto-unlock, or run the task from the UI.");
+            Console.WriteLine(isAutoUnlockMode
+                ? "The saved auto-unlock key could not be recovered on this device (the settings may have been copied from another computer or Windows user). " +
+                  "Open the application once to enter the master password or reset the protection."
+                : "The settings secrets are protected with a master password, which cannot be entered in command line mode. " +
+                  "Open the application once to configure the remembered auto-unlock, or run the task from the UI.");
             return false;
         }
 
@@ -133,16 +139,15 @@ namespace SimpleDatabaseReplicator
                 return window.IsUnlocked;
             }
 
-            if (MasterPasswordBootstrapService.TryAutoUnlock(out var error))
+            if (MasterPasswordBootstrapService.TryAutoUnlock(out var autoUnlockError))
                 return true;
 
-            MessageBox.Notify(
-                "Failed to recover the saved auto-unlock key. The encrypted secrets cannot be opened." +
-                Environment.NewLine + Environment.NewLine +
-                "Details: " + (string.IsNullOrWhiteSpace(error) ? "unknown error" : error),
-                PromptIconKind.Error,
-                "Security failure");
-            return false;
+            // The OS-protected auto-unlock key cannot be opened on this device (settings
+            // copied from another computer or Windows user, or a damaged key). Ask for the
+            // master password instead of shutting the application down.
+            var recoveryWindow = new MasterPasswordWindow(isFirstRun: false, autoUnlockError: autoUnlockError);
+            recoveryWindow.ShowDialog();
+            return recoveryWindow.IsUnlocked;
         }
     }
 }

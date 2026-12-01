@@ -47,6 +47,9 @@ namespace SimpleDatabaseReplicator.UI
         private readonly ComboBox cmbLogSize = new();
         private readonly SegmentedControl segTheme = new();
         private readonly ColorPicker accentPicker = new();
+        private readonly TextBlock protectionStatus = new() { TextWrapping = TextWrapping.Wrap };
+        private readonly Button changeProtection = new();
+        private readonly Button changePassword = new();
 
         /// <summary>Suppresses saving while the controls are being filled from the settings.</summary>
         private bool isLoading = true;
@@ -159,10 +162,18 @@ namespace SimpleDatabaseReplicator.UI
                 .Build());
             page.Children(Ui.Divider());
 
+            changeProtection.OnClick(ChangeProtection);
+            changePassword.Content(Ui.WithIcon(Icons.Edit, "Change master password…"));
+            changePassword.OnClick(ChangeMasterPassword);
+            UpdateProtectionControls();
+
             page.Children(Ui.SectionHeader("Credential protection"));
             page.Children(new Ui.Form()
-                .Add("Saved passwords", ProtectionStatusText())
-                .AddHint("The protection mode is defined the first time the application runs. Reinstalling or deleting the settings file starts that setup again.")
+                .Add("At startup", protectionStatus)
+                .Add("Change mode", changeProtection)
+                .Add("Master password", changePassword)
+                .AddHint("Changing the password re-encrypts the saved credentials and keeps the startup mode. " +
+                         "With automatic unlock, the new password also recovers the settings on other computers.")
                 .Build());
 
             return page;
@@ -197,7 +208,7 @@ namespace SimpleDatabaseReplicator.UI
             return page;
         }
 
-        private static TextBlock ProtectionStatusText()
+        private void UpdateProtectionControls()
         {
             var state = MasterPasswordBootstrapService.GetState();
 
@@ -215,13 +226,37 @@ namespace SimpleDatabaseReplicator.UI
             }
             else
             {
-                text = "Master password — this device unlocks automatically.";
+                text = "This device unlocks automatically.";
                 color = Ui.SuccessColor;
             }
 
-            var block = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
-            block.Foreground(color);
-            return block;
+            protectionStatus.Text = text;
+            protectionStatus.Foreground(color);
+            changeProtection.IsVisible = state.IsConfigured;
+            changeProtection.IsEnabled = SecretsCrypto.IsUnlocked &&
+                (!state.RequiresPasswordOnStartup || OperatingSystem.IsWindows());
+            changeProtection.Content(state.RequiresPasswordOnStartup
+                ? "Unlock automatically…"
+                : "Ask for the password every time…");
+
+            // Re-encrypting needs no OS secure area in "ask every time" mode; keeping the
+            // automatic unlock stores an OS-protected copy of the new password.
+            changePassword.IsVisible = state.IsConfigured;
+            changePassword.IsEnabled = SecretsCrypto.IsUnlocked &&
+                (state.RequiresPasswordOnStartup || OperatingSystem.IsWindows());
+        }
+
+        private void ChangeProtection()
+        {
+            var state = MasterPasswordBootstrapService.GetState();
+            new StartupProtectionDialog(rememberPassword: state.RequiresPasswordOnStartup).ShowDialog(this);
+            UpdateProtectionControls();
+        }
+
+        private void ChangeMasterPassword()
+        {
+            new ChangeMasterPasswordDialog().ShowDialog(this);
+            UpdateProtectionControls();
         }
 
         #endregion

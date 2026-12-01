@@ -8,6 +8,8 @@ namespace SimpleDatabaseReplicator.Util
         /// <summary>
         /// A random auto-unlock secret derives the encryption key; the secret itself is
         /// protected by the OS secure area (DPAPI, current user), so the app unlocks itself.
+        /// When a master password was defined, the OS-protected material is the password
+        /// itself, so typing it on any device still recovers the secrets.
         /// </summary>
         public const string SavedAutoUnlock = "SavedAutoUnlock";
     }
@@ -19,7 +21,10 @@ namespace SimpleDatabaseReplicator.Util
         public string KdfSaltBase64 { get; set; } = "";
         public int KdfIterations { get; set; } = SecretsCrypto.DefaultKdfIterations;
 
-        /// <summary>Only used with SavedAutoUnlock mode (OS-protected auto-unlock secret).</summary>
+        /// <summary>
+        /// Only used with SavedAutoUnlock mode: an OS-protected (DPAPI) copy of the
+        /// auto-unlock secret, or of the master password when one was defined.
+        /// </summary>
         public string ProtectedAutoUnlockSecret { get; set; }
     }
 }
