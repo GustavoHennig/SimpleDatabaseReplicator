@@ -27,6 +27,8 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnGenerate = new();
         private readonly Button btnExport = new();
         private readonly Button btnCopy = new();
+        private readonly Button manage = new();
+        private bool busy;
         private readonly Label lblObjects = new();
         private readonly Label lblScript = new();
         private readonly Label emptyHint = new();
@@ -98,18 +100,24 @@ namespace SimpleDatabaseReplicator.UI
 
             ReloadCombos();
             SchemaCompare.SelectSaved(cmbSource, source?.Id.ToString());
+            cmbSource.OnSelectionChanged(_ => ResetSource());
+            chkIncludeIndexes.OnCheckStateChanged(_ => InvalidateScript());
+            chkIncludeFks.OnCheckStateChanged(_ => InvalidateScript());
+            chkUseGuards.OnCheckStateChanged(_ => InvalidateScript());
         }
 
         #region Layout
 
         private Element BuildSourceRow()
         {
-            var manage = new Button();
             manage.Content(Ui.WithIcon(Icons.Plug, "Manage connections…"));
             manage.OnClick(() =>
             {
+                var sourceId = SelectedSource?.Id.ToString();
                 new ConnectionsManager().ShowDialog(this);
                 ReloadCombos();
+                SchemaCompare.SelectSaved(cmbSource, sourceId);
+                ResetSource();
             });
 
             var comboHost = new DockPanel();
@@ -224,21 +232,50 @@ namespace SimpleDatabaseReplicator.UI
         private void MarkSelectionChanged()
         {
             UpdateObjectCounts();
-            if (!string.IsNullOrEmpty(rtbResults.Text) && objectRows.Any(o => !o.Checked) && btnGenerate.IsEnabled)
-                lblScript.Text("Selection changed. Generate the script again to update it.");
+            InvalidateScript();
+            btnGenerate.IsEnabled(!busy && objectRows.Any(row => row.Checked));
         }
 
         private void SetAll(bool check)
         {
+            if (busy)
+                return;
             foreach (var row in objectRows)
                 row.Checked = check;
             RebindObjects();
+            MarkSelectionChanged();
+        }
+
+        private void ResetSource()
+        {
+            objectRows.Clear();
+            RebindObjects();
+            btnGenerate.Disable();
+            InvalidateScript();
+            lblScript.Text("");
+        }
+
+        private void InvalidateScript()
+        {
+            rtbResults.Text("");
+            btnCopy.Disable();
+            btnExport.Disable();
+            emptyHint.IsVisible = true;
+            if (!busy)
+                lblScript.Text("");
         }
 
         private void SetBusy(bool isBusy, string status)
         {
-            btnLoad.IsEnabled(!isBusy);
-            btnGenerate.IsEnabled(!isBusy && objectRows.Count > 0);
+            busy = isBusy;
+            cmbSource.IsEnabled(!busy);
+            manage.IsEnabled(!busy);
+            lvObjects.IsEnabled(!busy);
+            chkIncludeIndexes.IsEnabled(!busy);
+            chkIncludeFks.IsEnabled(!busy);
+            chkUseGuards.IsEnabled(!busy);
+            btnLoad.IsEnabled(!busy);
+            btnGenerate.IsEnabled(!busy && objectRows.Any(row => row.Checked));
             lblScript.Text(status);
         }
 
@@ -251,6 +288,7 @@ namespace SimpleDatabaseReplicator.UI
                 return;
             }
 
+            ResetSource();
             SetBusy(true, $"Reading the tables of '{src.Name}'…");
             try
             {
@@ -264,15 +302,10 @@ namespace SimpleDatabaseReplicator.UI
                         .ToList();
                 });
 
-                objectRows.Clear();
                 foreach (var name in tables)
                     objectRows.Add(new ObjectRow { Name = name });
                 RebindObjects();
 
-                rtbResults.Text("");
-                btnExport.Disable();
-                btnCopy.Disable();
-                emptyHint.IsVisible = true;
                 SetBusy(false, tables.Count == 0 ? "The source has no tables." : "");
             }
             catch (Exception ex)
@@ -305,6 +338,7 @@ namespace SimpleDatabaseReplicator.UI
                 UseIfExistsGuards = chkUseGuards.IsChecked == true
             };
 
+            InvalidateScript();
             SetBusy(true, $"Generating the script for {selected.Count} table(s)…");
             try
             {

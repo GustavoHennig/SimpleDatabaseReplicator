@@ -30,6 +30,8 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnExport = new();
         private readonly Button btnCopy = new();
         private readonly Button btnCompareRows = new();
+        private readonly Button manage = new();
+        private readonly Button swap = new();
         private StoredConnection comparedSource;
         private StoredConnection comparedTarget;
         private readonly Label lblSummary = new();
@@ -101,6 +103,10 @@ namespace SimpleDatabaseReplicator.UI
                 SelectSaved(cmbTarget, Settings.Default.SchemaCompareTargetConnectionId);
             cmbSource.OnSelectionChanged(_ => InvalidateResult());
             cmbTarget.OnSelectionChanged(_ => InvalidateResult());
+            chkIncludePartitions.OnCheckStateChanged(_ => InvalidateResult());
+            chkIncludeIndexes.OnCheckStateChanged(_ => InvalidateResult());
+            chkIncludeFks.OnCheckStateChanged(_ => InvalidateResult());
+            chkUseGuards.OnCheckStateChanged(_ => InvalidateResult());
         }
 
         private void InvalidateResult()
@@ -129,15 +135,18 @@ namespace SimpleDatabaseReplicator.UI
 
         private Element BuildConnectionsRow()
         {
-            var manage = new Button();
             manage.Content(Ui.WithIcon(Icons.Plug, "Manage connections…"));
             manage.OnClick(() =>
             {
+                var sourceId = GetSelected(cmbSource)?.Id.ToString();
+                var targetId = GetSelected(cmbTarget)?.Id.ToString();
                 new ConnectionsManager().ShowDialog(this);
                 ReloadCombos();
+                SelectSaved(cmbSource, sourceId);
+                SelectSaved(cmbTarget, targetId);
+                InvalidateResult();
             });
 
-            var swap = new Button();
             swap.ToolTip("Swap source and target");
             swap.Content(Ui.IconElement(Icons.Transfer, 16));
             swap.OnClick(() => (cmbSource.SelectedItem, cmbTarget.SelectedItem) = (cmbTarget.SelectedItem, cmbSource.SelectedItem));
@@ -308,6 +317,8 @@ namespace SimpleDatabaseReplicator.UI
         {
             cmbSource.IsEnabled(enabled);
             cmbTarget.IsEnabled(enabled);
+            manage.IsEnabled(enabled);
+            swap.IsEnabled(enabled);
             chkIncludePartitions.IsEnabled(enabled);
             chkIncludeIndexes.IsEnabled(enabled);
             chkIncludeFks.IsEnabled(enabled);

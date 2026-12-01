@@ -72,6 +72,7 @@ namespace SimpleDatabaseReplicator.UI
                 draft.JobName = $"Replicate {table.FormattedTableName}";
                 draft.SourceTables = new List<TableInfo> { table.DeepClone() };
                 draft.Errors.Clear();
+                draft.StatusLog.Clear();
                 draft.LastReplicationTime = Settings.Default.MinDateTime;
                 createJob?.Invoke(draft, this);
             });
