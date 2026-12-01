@@ -123,13 +123,10 @@ namespace SimpleDatabaseReplicator.UI
             actions.Spacing(8);
             actions.Children(btnRunComparison.Primary(), btnApplyChangesToDB, btnCreateJob, btnAbort);
 
-            var row = new DockPanel();
-            row.Spacing(12);
-            row.Children(actions.DockRight(), fields.CenterVertical());
-
             var bar = new StackPanel();
             bar.Padding(12);
-            bar.Children(row);
+            bar.Spacing(8);
+            bar.Children(fields, actions);
             return bar;
         }
 
@@ -158,7 +155,7 @@ namespace SimpleDatabaseReplicator.UI
                 new ConnectionsManager().ShowDialog(this);
                 SetData(null);
                 Reload(selectedSource, selectedTarget);
-            }, Icons.Plug);
+            }, Icons.Plug, 152);
             return new Grid().Columns("*,*,Auto,Auto").Spacing(8).Padding(12, 8)
                 .Children(Field("Source", sourceConnection).GridPosition(0, 0),
                     Field("Target", targetConnection).GridPosition(0, 1),
@@ -333,7 +330,7 @@ namespace SimpleDatabaseReplicator.UI
                     });
                     BindKeyFields(selectedTable);
                 }
-                if (standalone && string.IsNullOrWhiteSpace(selectedTable.ColumnKeyName))
+                if (standalone && selectedTable.Keys.Count == 0 && string.IsNullOrWhiteSpace(selectedTable.ColumnKeyName))
                 {
                     Dialogs.ShowWarning("The table needs a primary key to match rows.");
                     return;
@@ -421,13 +418,18 @@ namespace SimpleDatabaseReplicator.UI
             {
                 var values = new object[columnNames.Count];
                 values[0] = row.NotExistsInDestination ? "INSERT" : "UPDATE";
+                previewResult.TableDestination.Data.TryGetValue(row.KeyValue, out var targetRow);
 
                 for (int c = 1; c < columnNames.Count; c++)
                 {
                     var columnName = columnNames[c];
-                    values[c] = row.Data.TryGetValue(columnName, out var cell)
-                        ? FormatPreviewValue(cell.Value)
-                        : "";
+                    if (!row.Data.TryGetValue(columnName, out var cell))
+                        continue;
+
+                    var sourceValue = FormatPreviewValue(cell.Value);
+                    values[c] = cell.IsDifferent && targetRow != null && targetRow.Data.TryGetValue(columnName, out var targetCell)
+                        ? $"{FormatPreviewValue(targetCell.Value)} → {sourceValue}"
+                        : sourceValue;
                 }
                 rows.Add(values);
             }
@@ -440,7 +442,7 @@ namespace SimpleDatabaseReplicator.UI
             int updates = modifiedRows.Count(r => !r.NotExistsInDestination);
             lblStatusBar.Text(
                 $"{modifiedRows.Count} differences: {inserts} insert(s), {updates} update(s). " +
-                $"Red values are the ones that differ.");
+                "Changed values show target → source.");
         }
 
         private void BuildGridColumns(List<string> columnNames)

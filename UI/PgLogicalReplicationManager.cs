@@ -807,7 +807,7 @@ namespace SimpleDatabaseReplicator.UI
                     if (file != null)
                         System.IO.File.WriteAllText(file, script);
                 });
-            }, Icons.Export).Primary();
+            }, Icons.Export, 122).Primary();
             return new TabItem
             {
                 Header = new Label().Text(header),

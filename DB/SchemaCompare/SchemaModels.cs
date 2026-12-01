@@ -165,7 +165,7 @@ WHERE table_schema = '{qSchema}' AND table_name = '{qTable}'";
             {
                 string tableName = Convert.ToString(dr["name"]);
                 string createSql = Convert.ToString(dr["sql"]) ?? string.Empty;
-                var key = $".{tableName}";
+                var key = $"main.{tableName}";
                 if (!schema.Tables.TryGetValue(key, out var st)) continue;
 
                 int open = createSql.IndexOf('(');

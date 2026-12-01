@@ -222,30 +222,32 @@ namespace SimpleDatabaseReplicator.UI
 
         private Element BuildWorkspaceNavigation()
         {
-            homeButton = Ui.DialogButton("Home", ShowHome, null);
-            jobsButton = Ui.DialogButton("Replication jobs", ShowJobs, Icons.Play);
+            const int navigationWidth = 150;
+            homeButton = Ui.DialogButton("Home", ShowHome, null, navigationWidth);
+            jobsButton = Ui.DialogButton("Replication jobs", ShowJobs, Icons.Play, navigationWidth);
             return new StackPanel().Vertical().Spacing(6).Padding(12, 8).Width(174)
                 .Children(homeButton,
-                    Ui.DialogButton("Connections", () => OpenConnections(), Icons.Plug),
-                    Ui.DialogButton("Schema compare", () => OpenSchemaCompare(), Icons.Compare),
-                    Ui.DialogButton("DDL export", () => OpenDdlExporter(), Icons.Script),
-                    Ui.DialogButton("Data compare", () => OpenDataCompare(), Icons.Eye),
+                    Ui.DialogButton("Connections", () => OpenConnections(), Icons.Plug, navigationWidth),
+                    Ui.DialogButton("Schema compare", () => OpenSchemaCompare(), Icons.Compare, navigationWidth),
+                    Ui.DialogButton("DDL export", () => OpenDdlExporter(), Icons.Script, navigationWidth),
+                    Ui.DialogButton("Data compare", () => OpenDataCompare(), Icons.Eye, navigationWidth),
                     jobsButton,
-                    Ui.DialogButton("pglogical", () => OpenTool(() => new PgLogicalReplicationManager()), Icons.Link),
-                    Ui.DialogButton("Settings", OpenSettings, Icons.Settings));
+                    Ui.DialogButton("pglogical", () => OpenTool(() => new PgLogicalReplicationManager()), Icons.Link, navigationWidth),
+                    Ui.DialogButton("Settings", OpenSettings, Icons.Settings, navigationWidth));
         }
 
         private Element BuildWorkspace()
         {
             homeConnection.OnSelectionChanged(_ => RefreshHomeSelection());
-            homeActions.Add(Ui.DialogButton("Compare schemas", () => OpenSchemaCompare(SelectedHomeConnection), Icons.Compare));
-            homeActions.Add(Ui.DialogButton("Compare rows", () => OpenDataCompare(SelectedHomeConnection), Icons.Eye));
-            homeActions.Add(Ui.DialogButton("Export DDL", () => OpenDdlExporter(SelectedHomeConnection), Icons.Script));
-            homeActions.Add(Ui.DialogButton("Connection details", () => OpenConnections(SelectedHomeConnection), Icons.Plug));
+            const int actionWidth = 170;
+            homeActions.Add(Ui.DialogButton("Compare schemas", () => OpenSchemaCompare(SelectedHomeConnection), Icons.Compare, actionWidth));
+            homeActions.Add(Ui.DialogButton("Compare rows", () => OpenDataCompare(SelectedHomeConnection), Icons.Eye, actionWidth));
+            homeActions.Add(Ui.DialogButton("Export DDL", () => OpenDdlExporter(SelectedHomeConnection), Icons.Script, actionWidth));
+            homeActions.Add(Ui.DialogButton("Connection details", () => OpenConnections(SelectedHomeConnection), Icons.Plug, actionWidth));
             homePage = new DockPanel().LastChildFill().Spacing(12).Padding(20)
                 .Children(
                     Ui.SectionHeader("Choose a database",
-                        Ui.DialogButton("Manage connections", () => OpenConnections(), Icons.Plug)).DockTop(),
+                        Ui.DialogButton("Manage connections", () => OpenConnections(), Icons.Plug, actionWidth)).DockTop(),
                     new Grid().Columns("*,1.35*").Spacing(16).Children(
                         homeConnection.GridPosition(0, 0),
                         new StackPanel().Vertical().Spacing(8).Children(

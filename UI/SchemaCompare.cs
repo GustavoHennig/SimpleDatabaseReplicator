@@ -24,6 +24,8 @@ namespace SimpleDatabaseReplicator.UI
         private readonly CheckBox chkIncludeFks = new();
         private readonly CheckBox chkUseGuards = new();
         private readonly MultiLineTextBox rtbResults = new();
+        private readonly ListBox differences = new();
+        private readonly TabControl resultsTabs = new();
         private readonly Button btnCompare = new();
         private readonly Button btnExport = new();
         private readonly Button btnCopy = new();
@@ -74,6 +76,10 @@ namespace SimpleDatabaseReplicator.UI
             emptyHint.TextWrapping(TextWrapping.Wrap);
 
             var closeButton = Ui.DialogButton("Close", () => Close(), null);
+            resultsTabs.TabItems(
+                new TabItem { Header = new Label().Text("Differences"), HeaderText = "Differences", Content = differences },
+                new TabItem { Header = new Label().Text("SQL script"), HeaderText = "SQL script", Content = rtbResults });
+            resultsTabs.IsVisible = false;
 
             this.Title("Schema compare")
                 .Resizable(960, 720, 760, 520)
@@ -84,9 +90,10 @@ namespace SimpleDatabaseReplicator.UI
                         .Children(
                             BuildConnectionsRow().DockTop(),
                             BuildOptionsRow().DockTop(),
-                            Ui.SectionHeader("Generated script", lblSummary, btnCompareRows, btnCopy, btnExport).DockTop(),
+                            Ui.SectionHeader("Comparison results", btnCompareRows, btnCopy, btnExport).DockTop(),
+                            lblSummary.DockTop(),
                             Ui.DialogFooter(closeButton).DockBottom(),
-                            new Grid().Children(rtbResults, emptyHint.CenterHorizontal().CenterVertical().IsHitTestVisible(false))));
+                            new Grid().Children(resultsTabs, emptyHint.CenterHorizontal().CenterVertical().IsHitTestVisible(false))));
 
             ReloadCombos();
             SelectSaved(cmbSource, source?.Id.ToString() ?? Settings.Default.SchemaCompareSourceConnectionId);
@@ -104,6 +111,7 @@ namespace SimpleDatabaseReplicator.UI
             btnCompareRows.Disable();
             btnCopy.Disable();
             btnExport.Disable();
+            resultsTabs.IsVisible = false;
             emptyHint.IsVisible = true;
             lblSummary.Text("The script runs on the target and makes it match the source.");
         }
@@ -244,6 +252,12 @@ namespace SimpleDatabaseReplicator.UI
                 lblSummary.Text(result.diffs.Count == 0
                     ? $"No differences between '{src.Name}' and '{tgt.Name}'."
                     : Summarize(result.diffs));
+                var entries = result.diffs.Select(DescribeDifference).ToList();
+                if (entries.Count == 0)
+                    entries.Add("No schema differences found.");
+                differences.ItemsSource = ItemsView.Create(entries);
+                resultsTabs.SelectedIndex = 0;
+                resultsTabs.IsVisible = true;
 
                 btnExport.IsEnabled(true);
                 btnCopy.IsEnabled(true);
@@ -260,6 +274,22 @@ namespace SimpleDatabaseReplicator.UI
             {
                 ToggleUi(true);
             }
+        }
+
+        private static string DescribeDifference(DiffItem diff)
+        {
+            var table = string.IsNullOrEmpty(diff.Schema) ? diff.Table : $"{diff.Schema}.{diff.Table}";
+            return diff.Type switch
+            {
+                DiffType.CreateTable => $"Create table {table}",
+                DiffType.AddColumn => $"Add column {table}.{diff.Column}",
+                DiffType.AlterColumnType => $"Change type of {table}.{diff.Column}",
+                DiffType.AlterColumnNullability => $"Change nullability of {table}.{diff.Column}",
+                DiffType.AddPrimaryKey => $"Add primary key to {table}",
+                DiffType.AddIndex => $"Create index {diff.Index?.Name} on {table}",
+                DiffType.AddForeignKey => $"Add foreign key {diff.ForeignKey?.Name} to {table}",
+                _ => table
+            };
         }
 
         private static string Summarize(System.Collections.Generic.List<DiffItem> diffs)

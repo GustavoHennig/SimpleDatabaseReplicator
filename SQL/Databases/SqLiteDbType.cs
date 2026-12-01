@@ -21,6 +21,10 @@ namespace SimpleDatabaseReplicator.SQL.Databases
 {
     public class SqLiteDbType : BaseDbType
     {
+        public SqLiteDbType()
+        {
+            KataCompiler = new SqlKata.Compilers.SqliteCompiler();
+        }
 
         public override string GetIdentityCommand(string name)
         {
@@ -41,7 +45,7 @@ namespace SimpleDatabaseReplicator.SQL.Databases
         {
             get
             {
-                return "SELECT name as table_name FROM sqlite_master WHERE type='table'";
+                return "SELECT 'main' AS schema_name, name AS table_name FROM main.sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*'";
             }
         }
 
