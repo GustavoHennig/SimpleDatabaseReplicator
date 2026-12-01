@@ -765,6 +765,11 @@ namespace SimpleDatabaseReplicator.UI
 
             if (changesA.Count == 0 && changesB.Count == 0)
                 return;
+            if (connectionA == null || connectionB == null || connectionA.Id == connectionB.Id)
+            {
+                Dialogs.ShowWarning("Select two different PostgreSQL connections.");
+                return;
+            }
             if ((changesA.Count > 0 && string.IsNullOrWhiteSpace(setA)) ||
                 (changesB.Count > 0 && string.IsNullOrWhiteSpace(setB)))
             {
@@ -798,6 +803,11 @@ namespace SimpleDatabaseReplicator.UI
             var header = $"Server {side} · {connectionName}";
             var output = new MultiLineTextBox().IsReadOnly().Wrap(false).FontFamily("Consolas").Text(script);
             var status = new Label();
+            var copy = Ui.DialogButton("Copy SQL", () =>
+            {
+                if (Application.Current.PlatformServices.Clipboard?.TrySetText(script) == true)
+                    status.Text("SQL copied");
+            }, Icons.Copy, 115);
             var save = Ui.DialogButton("Save SQL…", () =>
             {
                 Ui.Guard(() =>
@@ -822,7 +832,7 @@ namespace SimpleDatabaseReplicator.UI
                 Header = new Label().Text(header),
                 HeaderText = header,
                 Content = new DockPanel().LastChildFill().Spacing(8).Children(
-                    Ui.SectionHeader($"{changes.Count} change(s) · {set}", status, save).DockTop(), output)
+                    Ui.SectionHeader($"{changes.Count} change(s) · {set}", status, copy, save).DockTop(), output)
             };
         }
 
