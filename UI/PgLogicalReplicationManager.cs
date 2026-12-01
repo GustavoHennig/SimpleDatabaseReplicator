@@ -65,8 +65,11 @@ namespace SimpleDatabaseReplicator.UI
             "With pending changes"
         };
 
-        public PgLogicalReplicationManager()
+        private readonly Action<ReplicationTaskInfo, Window> createJob;
+
+        public PgLogicalReplicationManager(Action<ReplicationTaskInfo, Window> createJob = null)
         {
+            this.createJob = createJob;
             btnNew.Content(Ui.WithIcon(Icons.Add, "New"));
             btnSave.Content(Ui.WithIcon(Icons.Save, "Save"));
             btnDelete.Content(Ui.WithIcon(Icons.Delete, "Delete"));
@@ -875,7 +878,7 @@ namespace SimpleDatabaseReplicator.UI
                 DestinationTables = new List<TableInfo> { destinationTable }
             };
 
-            var preview = new DataPreview();
+            var preview = new DataPreview(createJob: createJob);
             preview.SetData(task);
             preview.Show(this);
         }

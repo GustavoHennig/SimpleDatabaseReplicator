@@ -32,8 +32,6 @@ namespace SimpleDatabaseReplicator.UI
 
         public LogView()
         {
-            Build();
-
             list = new ListBox()
                 .VariableHeightPresenter()
                 .ItemTemplate<LogLine>(
@@ -44,6 +42,7 @@ namespace SimpleDatabaseReplicator.UI
                         block.Text(line.Text);
                         block.Foreground(line.Color);
                     });
+            Build();
         }
 
         protected override Element OnBuild()

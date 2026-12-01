@@ -53,6 +53,13 @@ namespace SimpleDatabaseReplicator.UI
         private GridView jobsGrid;
         private List<GridViewColumn<JobRow>> jobsGridColumns;
         private SplitPanel splitPanel;
+        private Border jobsBody;
+        private UIElement jobListPane;
+        private readonly Button toggleLogButton = new();
+        private readonly Label selectedJobLabel = new();
+        private readonly Button jobActivityButton = new();
+        private bool logVisible;
+        private int lastRunningCount;
 
         /// <summary>Row view for the job list.</summary>
         private sealed class JobRow
@@ -94,7 +101,7 @@ namespace SimpleDatabaseReplicator.UI
 
             this.OnClosing(e =>
             {
-                if (jobRows.Any(r => r.Job.IsRunning) &&
+                if (jobRows.Any(IsJobActive) &&
                     !Dialogs.Confirm("Replication tasks are still running. Stop them and close anyway?", "Close"))
                 {
                     e.Cancel = true;
@@ -143,14 +150,15 @@ namespace SimpleDatabaseReplicator.UI
             Register("main.edit", "Edit", Icons.Edit, () => EditSelected(), "Edit the selected task", CanEditSelected);
             Register("main.duplicate", "Duplicate", Icons.Duplicate, () => DuplicateSelected(), "Create a copy of the selected task", CanEditSelected);
             Register("main.delete", "Delete", Icons.Delete, () => DeleteSelected(), "Delete the selected task", CanEditSelected);
-            Register("main.run", "Run checked", Icons.Play, () => RunChecked(), "Run every task marked with a check");
-            Register("main.abort", "Abort", Icons.Stop, () => AbortAll(), "Stop all running tasks", () => jobRows.Any(r => r.Job.IsRunning));
+            Register("main.run", "Run checked", Icons.Play, () => RunChecked(), "Run every task marked with a check",
+                () => jobRows.Any(CanRunChecked));
+            Register("main.abort", "Abort", Icons.Stop, () => AbortAll(), "Stop all running tasks", () => jobRows.Any(IsJobActive));
             Register("main.preview", "Preview changes", Icons.Eye, () => PreviewSelected(), "Compare source and destination data of the selected task", () => SelectedRow() != null);
             Register("main.schemaCompare", "Schema compare", Icons.Compare, () => OpenSchemaCompare(), "Compare two schemas and generate the alignment script");
             Register("main.dataCompare", "Data compare", Icons.Eye, () => OpenDataCompare(), "Compare rows between saved connections");
             Register("main.ddlExporter", "DDL export", Icons.Script, () => OpenTool(() => new DdlExporter()), "Export CREATE TABLE scripts from a database");
             Register("main.connections", "Connections", Icons.Plug, () => OpenConnections(), "Manage the saved database connections");
-            Register("main.pglogical", "pglogical", Icons.Link, () => OpenTool(() => new PgLogicalReplicationManager()), "Manage bidirectional PostgreSQL replication with pglogical");
+            Register("main.pglogical", "pglogical", Icons.Link, OpenPgLogical, "Manage bidirectional PostgreSQL replication with pglogical");
             Register("main.settings", "Settings", Icons.Settings, () => OpenSettings(), "Application settings");
             Register("main.exportSettings", "Export settings...", Icons.Export, () => new SettingsExportImportDialog(isExport: true).ShowDialog(this), "Save tasks, connections and preferences to a file");
             Register("main.importSettings", "Import settings...", Icons.Import, () => ImportSettings(), "Load tasks, connections and preferences from a file");
@@ -234,7 +242,7 @@ namespace SimpleDatabaseReplicator.UI
                     schemaButton,
                     Ui.DialogButton("Data compare", () => OpenDataCompare(), Icons.Eye, navigationWidth),
                     jobsButton,
-                    Ui.DialogButton("pglogical", () => OpenTool(() => new PgLogicalReplicationManager()), Icons.Link, navigationWidth),
+                    Ui.DialogButton("pglogical", OpenPgLogical, Icons.Link, navigationWidth),
                     Ui.DialogButton("Settings", OpenSettings, Icons.Settings, navigationWidth));
         }
 
@@ -305,14 +313,27 @@ namespace SimpleDatabaseReplicator.UI
 
         private Element BuildBody()
         {
+            jobListPane = BuildTasksPane();
+            jobsBody = new Border { Child = jobListPane };
             splitPanel = new SplitPanel()
-                .First(BuildTasksPane())
                 .Second(BuildLogPane())
                 .MinFirst(260)
                 .MinSecond(140);
 
             ApplyDefaultSplit();
-            return splitPanel;
+            return jobsBody;
+        }
+
+        private void ShowLog(bool visible)
+        {
+            if (logVisible == visible)
+                return;
+
+            logVisible = visible;
+            jobsBody.Child = null;
+            splitPanel.First = visible ? jobListPane : null;
+            jobsBody.Child = visible ? splitPanel : jobListPane;
+            toggleLogButton.Content(Ui.WithIcon(null, visible ? "Hide log" : "Show log"));
         }
 
         private void ApplyDefaultSplit()
@@ -336,8 +357,12 @@ namespace SimpleDatabaseReplicator.UI
                         .DockRight(),
                     new Label().Text("Replication tasks").SemiBold());
 
-            return new DockPanel()
-                .Children(header.DockTop(), jobsGrid);
+            toggleLogButton.Content(Ui.WithIcon(null, "Show log"));
+            toggleLogButton.OnClick(() => ShowLog(!logVisible));
+            var details = new DockPanel().Padding(12, 6).Spacing(8).Children(
+                toggleLogButton.DockRight(), selectedJobLabel);
+            return new DockPanel().LastChildFill()
+                .Children(header.DockTop(), details.DockBottom(), jobsGrid);
         }
 
         private UIElement BuildLogPane()
@@ -360,6 +385,8 @@ namespace SimpleDatabaseReplicator.UI
         private Element BuildStatusBar()
         {
             statusLabel.Text("Ready");
+            jobActivityButton.OnClick(OpenJobActivity);
+            jobActivityButton.Content(Ui.WithIcon(Icons.Play, "View jobs"));
 
             return new StackPanel()
                 .Vertical()
@@ -367,7 +394,18 @@ namespace SimpleDatabaseReplicator.UI
                     Ui.Divider(),
                     new DockPanel()
                         .Padding(12, 4, 12, 6)
-                .Children(Ui.DialogButton("View jobs", ShowJobs, Icons.Play).DockRight(), statusLabel));
+                        .Children(jobActivityButton.DockRight(), statusLabel));
+        }
+
+        private void OpenJobActivity()
+        {
+            ShowJobs();
+            var active = jobRows.FirstOrDefault(IsJobActive);
+            if (active == null)
+                return;
+
+            SelectJob(active.Job.Uid);
+            ShowLog(true);
         }
 
         private GridView BuildJobsGrid()
@@ -380,8 +418,8 @@ namespace SimpleDatabaseReplicator.UI
                     (CheckBox cb, JobRow row, int idx, TemplateContext tctx) =>
                     {
                         cb.IsChecked(row.IsChecked);
-                        cb.IsEnabled(!row.Job.IsRunning);
-                        Action<bool?> handler = v => { row.IsChecked = v == true; UpdateStatusText(); };
+                        cb.IsEnabled(!IsJobActive(row));
+                        Action<bool?> handler = v => { row.IsChecked = v == true; UpdateStatusText(); RefreshCommands(); };
                         cb.Tag = handler;
                         cb.OnCheckStateChanged(handler);
                     },
@@ -458,6 +496,9 @@ namespace SimpleDatabaseReplicator.UI
 
         private void RefreshCommands()
         {
+            var job = SelectedRow()?.Job;
+            selectedJobLabel.Text(job == null ? "" :
+                $"{job.JobName}   ·   {ConnectionName(job.SourceConnectionId)} → {ConnectionName(job.DestinationConnectionId)}");
             this.RequerySuggested();
         }
 
@@ -563,7 +604,7 @@ namespace SimpleDatabaseReplicator.UI
             foreach (var row in jobRows)
             {
                 var job = row.Job;
-                bool isRunning = job.IsRunning;
+                bool isRunning = IsJobActive(row);
                 bool hasErrors = job.Errors.Count > 0;
 
                 string status;
@@ -605,14 +646,19 @@ namespace SimpleDatabaseReplicator.UI
         private void UpdateStatusText()
         {
             int checkedCount = jobRows.Count(r => r.IsChecked);
-            int runningCount = jobRows.Count(r => r.Job.IsRunning);
+            int runningCount = jobRows.Count(IsJobActive);
             int failedCount = jobRows.Count(r => r.Job.Errors.Count > 0);
 
             var parts = new List<string> { Plural(jobRows.Count, "task") };
             if (checkedCount > 0) parts.Add(Plural(checkedCount, "checked task"));
-            if (runningCount > 0) parts.Add(Plural(runningCount, "running task"));
             if (failedCount > 0) parts.Add(Plural(failedCount, "task with errors"));
             statusLabel.Text(string.Join("   ", parts));
+            if (runningCount != lastRunningCount)
+            {
+                lastRunningCount = runningCount;
+                jobActivityButton.Content(Ui.WithIcon(Icons.Play,
+                    runningCount > 0 ? $"{Plural(runningCount, "job")} running" : "View jobs"));
+            }
 
         }
 
@@ -630,7 +676,7 @@ namespace SimpleDatabaseReplicator.UI
         private bool CanEditSelected()
         {
             var row = SelectedRow();
-            return row != null && !row.Job.IsRunning;
+            return row != null && !IsJobActive(row);
         }
 
         private void AddJob()
@@ -724,31 +770,38 @@ namespace SimpleDatabaseReplicator.UI
         {
             foreach (var row in jobRows)
             {
-                if (!row.Job.IsRunning)
+                if (!IsJobActive(row))
                     row.IsChecked = isChecked;
             }
 
             (jobsGrid.ItemsSource as IItemsView)?.Invalidate();
             UpdateStatusText();
+            RefreshCommands();
         }
+
+        private static bool IsJobActive(JobRow row) => row.RunCancellation != null || row.Job.IsRunning;
+
+        private static bool CanRunChecked(JobRow row) => row.IsChecked && !IsJobActive(row);
 
         private void RunChecked()
         {
-            var toRun = jobRows.Where(r => r.IsChecked && !r.Job.IsRunning).ToList();
+            var toRun = jobRows.Where(CanRunChecked).ToList();
             if (toRun.Count == 0)
             {
                 Dialogs.Show("Mark at least one task with a check to run it.");
                 return;
             }
 
+            ShowLog(true);
             foreach (var row in toRun)
                 StartRun(row);
         }
 
         private void StartRun(JobRow row)
         {
-            row.RunCancellation = new CancellationTokenSource();
-            var token = row.RunCancellation.Token;
+            var cancellation = new CancellationTokenSource();
+            row.RunCancellation = cancellation;
+            var token = cancellation.Token;
             var job = row.Job;
             job.Errors.Clear();
             job.Status = "Starting...";
@@ -762,7 +815,12 @@ namespace SimpleDatabaseReplicator.UI
                 }
                 finally
                 {
-                    MarshalToUi(() => { row.RunCancellation = null; RefreshControls(); });
+                    MarshalToUi(() =>
+                    {
+                        row.RunCancellation = null;
+                        cancellation.Dispose();
+                        RefreshControls();
+                    });
                 }
             })
             { Name = "Replicator", IsBackground = true };
@@ -808,6 +866,9 @@ namespace SimpleDatabaseReplicator.UI
 
         private void OpenDdlExporter(StoredConnection source = null)
             => OpenTool(() => new DdlExporter(source));
+
+        private void OpenPgLogical()
+            => OpenTool(() => new PgLogicalReplicationManager(EditNewJob));
 
         private void OpenConnections(StoredConnection connection = null)
         {
