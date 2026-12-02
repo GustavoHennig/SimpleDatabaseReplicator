@@ -50,11 +50,26 @@ namespace SimpleDatabaseReplicator.DB
         }
         public IDbConnection DB => dbConnection;
 
+        /// <summary>
+        /// Command timeout applied to commands created through <see cref="DbCon"/>.
+        /// The provider default (30s on Npgsql/SqlClient) is too tight for large tables
+        /// over remote or shared hosting connections.
+        /// </summary>
+        public static int CommandTimeoutSeconds { get; set; } = 120;
+
+        /// <summary>Creates a command with the shared command timeout applied.</summary>
+        private IDbCommand CreateCommand(string sql)
+        {
+            IDbCommand com = dbConnection.CreateCommand();
+            com.CommandText = sql;
+            com.CommandTimeout = CommandTimeoutSeconds;
+            return com;
+        }
+
         public object ExecuteScalar(string sql)
         {
-            using (IDbCommand com = dbConnection.CreateCommand())
+            using (IDbCommand com = CreateCommand(sql))
             {
-                com.CommandText = sql;
                 return com.ExecuteScalar();
             }
         }
@@ -63,10 +78,8 @@ namespace SimpleDatabaseReplicator.DB
         {
 
             CheckConnection();
-            using (IDbCommand com = dbConnection.CreateCommand())
+            using (IDbCommand com = CreateCommand(SQL))
             {
-                com.CommandText = SQL;
-
                 return com.ExecuteNonQuery();
             }
 
@@ -93,8 +106,7 @@ namespace SimpleDatabaseReplicator.DB
         {
 
             CheckConnection();
-            IDbCommand com = dbConnection.CreateCommand();
-            com.CommandText = sql;
+            IDbCommand com = CreateCommand(sql);
             //SqlDataReader dr = com.ExecuteReader(System.Data.CommandBehavior.KeyInfo);
             //
 

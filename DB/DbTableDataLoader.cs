@@ -72,12 +72,10 @@ namespace SimpleDatabaseReplicator.DB
 
 
                 //SqlQueryBuilder query = new SqlQueryBuilder(dbType).Select().From(table.TableName);
-                string whereForCount = "";
 
                 if (!string.IsNullOrWhiteSpace(retrieveDataCondition))
                 {
                     query = query.Where(retrieveDataCondition);
-                    whereForCount = retrieveDataCondition;
                 }
                 if (!string.IsNullOrWhiteSpace(columnKeyName) && minValue > -1 && maxValue > 0 && !columnKeyName.Contains(','))
                 {
@@ -92,9 +90,6 @@ namespace SimpleDatabaseReplicator.DB
                 {
                     query = query.OrderBy(columnOrderByName);
                 }
-
-                cancellationToken.ThrowIfCancellationRequested();
-                int progressMax = (int)dbConnection.CountRegs(table.TableSchema, table.TableName, whereForCount, cancellationToken);
 
                 string sql1 = dbType.KataCompiler.Compile(query).ToString();
 
