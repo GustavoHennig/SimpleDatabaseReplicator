@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
 
@@ -288,6 +289,83 @@ namespace SimpleDatabaseReplicator.UI
             {
                 Dialogs.ShowError(ex.Message);
             }
+        }
+
+        /// <summary>
+        /// Enables keyboard type-ahead on a combo box: typing letters/digits selects the
+        /// first matching item, Backspace drops the last typed character and Escape clears
+        /// the search. The buffer resets after a short idle so "sq" finds "SqlTable".
+        /// </summary>
+        public static void EnableTypeAhead(ComboBox combo)
+        {
+            var buffer = new StringBuilder();
+            var lastKeyTime = DateTime.MinValue;
+
+            combo.OnKeyDown(e =>
+            {
+                if (e.ControlKey || e.AltKey || e.MetaKey)
+                    return;
+
+                if (e.Key == Key.Escape && !combo.IsDropDownOpen)
+                {
+                    buffer.Clear();
+                    e.Handled = true;
+                    return;
+                }
+
+                if (e.Key == Key.Backspace)
+                {
+                    if (buffer.Length > 0)
+                        buffer.Remove(buffer.Length - 1, 1);
+                    e.Handled = true;
+                    SelectMatch(combo, buffer.ToString());
+                    return;
+                }
+
+                char? typed = e.Key switch
+                {
+                    Key.Space => ' ',
+                    >= Key.A and <= Key.Z => char.ToLowerInvariant((char)((int)e.Key - (int)Key.A + 'a')),
+                    >= Key.D0 and <= Key.D9 => (char)('0' + ((int)e.Key - (int)Key.D0)),
+                    _ => null
+                };
+                if (typed == null)
+                    return;
+
+                // Restart the search when the keys stop arriving in quick succession.
+                if ((DateTime.UtcNow - lastKeyTime).TotalMilliseconds > TypeAheadIdleMs)
+                    buffer.Clear();
+                lastKeyTime = DateTime.UtcNow;
+
+                buffer.Append(typed.Value);
+                e.Handled = true;
+                SelectMatch(combo, buffer.ToString());
+            });
+        }
+
+        private const int TypeAheadIdleMs = 1000;
+
+        private static void SelectMatch(ComboBox combo, string search)
+        {
+            var items = combo.ItemsSource;
+            if (search.Length == 0 || items == null || items.Count == 0)
+                return;
+
+            int exact = -1, partial = -1;
+            for (int i = 0; i < items.Count; i++)
+            {
+                string text = items.GetText(i) ?? string.Empty;
+                if (exact < 0 && text.StartsWith(search, StringComparison.OrdinalIgnoreCase))
+                    exact = i;
+                if (partial < 0 && text.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0)
+                    partial = i;
+                if (exact >= 0)
+                    break;
+            }
+
+            int match = exact >= 0 ? exact : partial;
+            if (match >= 0)
+                combo.SelectedIndex = match;
         }
     }
 }

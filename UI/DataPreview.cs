@@ -28,6 +28,12 @@ namespace SimpleDatabaseReplicator.UI
 
         private CancellationTokenSource cancellationTokenSource;
 
+        // Background schema fetches for the key column editor; cancelled when the user
+        // picks another table.
+        private CancellationTokenSource schemaLoadCts;
+        private readonly SemaphoreSlim schemaLoadGate = new(1, 1);
+        private bool isBusy;
+
         private readonly ComboBox cmbTables = new();
         private readonly ComboBox cmbFilterFields = new();
         private readonly TextBox txtFilterMin = new();
@@ -87,7 +93,9 @@ namespace SimpleDatabaseReplicator.UI
             cmbTables.Width(220);
             cmbTables.Placeholder("Select a table…");
             cmbTables.OnSelectionChanged(_ => CmbTables_SelectedIndexChanged());
+            Ui.EnableTypeAhead(cmbTables);
             cmbFilterFields.Width(160);
+            Ui.EnableTypeAhead(cmbFilterFields);
             txtFilterMin.Width(90);
             txtFilterMin.Placeholder("min");
             txtFilterMax.Width(90);
@@ -225,6 +233,9 @@ namespace SimpleDatabaseReplicator.UI
             finally
             {
                 SetBusy(false);
+                // The selection change fired while still busy, so fetch the first
+                // table's schema now that the screen is idle again.
+                _ = LoadSchemaInBackground(GetSelectedTableInfo());
             }
         }
 
@@ -289,17 +300,18 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-        private void SetBusy(bool isBusy)
+        private void SetBusy(bool busy)
         {
-            btnRunComparison.IsEnabled(!isBusy);
-            btnAbort.IsEnabled(isBusy);
-            btnApplyChangesToDB.IsEnabled(!isBusy && previewResult?.ModifiedRows?.Count > 0);
-            cmbTables.IsEnabled(!isBusy);
-            sourceConnection.IsEnabled(!isBusy);
-            targetConnection.IsEnabled(!isBusy);
-            loadTables.IsEnabled(!isBusy);
-            manageConnections?.IsEnabled(!isBusy);
-            btnCreateJob.IsEnabled(!isBusy && previewResult != null);
+            isBusy = busy;
+            btnRunComparison.IsEnabled(!busy);
+            btnAbort.IsEnabled(busy);
+            btnApplyChangesToDB.IsEnabled(!busy && previewResult?.ModifiedRows?.Count > 0);
+            cmbTables.IsEnabled(!busy);
+            sourceConnection.IsEnabled(!busy);
+            targetConnection.IsEnabled(!busy);
+            loadTables.IsEnabled(!busy);
+            manageConnections?.IsEnabled(!busy);
+            btnCreateJob.IsEnabled(!busy && previewResult != null);
         }
 
         private async Task RunComparison_Click()
@@ -339,11 +351,7 @@ namespace SimpleDatabaseReplicator.UI
                 SetBusy(true);
                 if (standalone && !selectedTable.IsSchemaLoaded)
                 {
-                    await Task.Run(() =>
-                    {
-                        using var db = DbCon.Create(replicationTaskInfo.ConnectionStringSource, replicationTaskInfo.DbProviderSource);
-                        DbSchemaLoader.LoadTableInfoSchema(db, selectedTable, cancellationToken);
-                    }, cancellationToken);
+                    await EnsureSchemaLoadedAsync(selectedTable, cancellationToken);
                     BindKeyFields(selectedTable);
                 }
                 if (standalone && selectedTable.Keys.Count == 0 && string.IsNullOrWhiteSpace(selectedTable.ColumnKeyName))
@@ -351,11 +359,12 @@ namespace SimpleDatabaseReplicator.UI
                     Dialogs.ShowWarning("The table needs a primary key to match rows.");
                     return;
                 }
-                lblStatusBar.Text($"Comparing {selectedTable.FormattedTableName}…");
-                previewResult = await Task.Run(() => replicator.Preview(replicationTaskInfo, selectedTable, syncParameters, cancellationToken));
+                var previewTable = ApplySelectedKey(selectedTable);
+                lblStatusBar.Text($"Comparing {previewTable.FormattedTableName}…");
+                previewResult = await Task.Run(() => replicator.Preview(replicationTaskInfo, previewTable, syncParameters, cancellationToken));
 
                 if (previewResult != null)
-                    DisplayPreviewResults(selectedTable);
+                    DisplayPreviewResults(previewTable);
                 else
                     lblStatusBar.Text("Comparison failed.");
             }
@@ -551,6 +560,7 @@ namespace SimpleDatabaseReplicator.UI
             emptyHint.IsVisible = true;
             var tableInfo = GetSelectedTableInfo();
             BindKeyFields(tableInfo);
+            _ = LoadSchemaInBackground(tableInfo);
         }
 
         private void BindKeyFields(TableInfo table)
@@ -558,6 +568,92 @@ namespace SimpleDatabaseReplicator.UI
             var items = table?.Columns.Select(column => column.Name).ToList() ?? new List<string>();
             cmbFilterFields.ItemsSource = ItemsView.Create(items);
             cmbFilterFields.SelectedIndex = items.IndexOf(table?.ColumnKeyName);
+        }
+
+        /// <summary>
+        /// Fetches the table schema in the background right after it is selected, so the
+        /// key column editor is populated without waiting for the user to click Compare.
+        /// </summary>
+        private async Task LoadSchemaInBackground(TableInfo table)
+        {
+            if (table == null || table.IsSchemaLoaded || replicationTaskInfo == null || isBusy)
+                return;
+
+            schemaLoadCts?.Cancel();
+            schemaLoadCts = new CancellationTokenSource();
+            var cancellationToken = schemaLoadCts.Token;
+
+            try
+            {
+                lblStatusBar.Text($"Loading schema of {table.FormattedTableName}…");
+                await EnsureSchemaLoadedAsync(table, cancellationToken);
+                // Ignore the result if the user picked another table or started an
+                // operation meanwhile (the operation rebinds and reports on its own).
+                if (isBusy || GetSelectedTableInfo() != table)
+                    return;
+                BindKeyFields(table);
+                lblStatusBar.Text("Ready");
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!cancellationToken.IsCancellationRequested)
+                {
+                    lblStatusBar.Text("Could not load the table schema.");
+                    Dialogs.ShowError(ex.Message);
+                }
+            }
+        }
+
+        /// <summary>Loads the table schema once, serializing concurrent callers.</summary>
+        private async Task EnsureSchemaLoadedAsync(TableInfo table, CancellationToken cancellationToken)
+        {
+            if (table == null || table.IsSchemaLoaded || replicationTaskInfo == null)
+                return;
+
+            await schemaLoadGate.WaitAsync(cancellationToken);
+            try
+            {
+                if (table.IsSchemaLoaded)
+                    return;
+                await Task.Run(() =>
+                {
+                    using var db = DbCon.Create(replicationTaskInfo.ConnectionStringSource, replicationTaskInfo.DbProviderSource);
+                    DbSchemaLoader.LoadTableInfoSchema(db, table, cancellationToken);
+                }, cancellationToken);
+            }
+            finally
+            {
+                schemaLoadGate.Release();
+            }
+        }
+
+        /// <summary>
+        /// Swaps the effective key of the compared table to the column picked in the
+        /// "Key column" editor. Works on a clone that replaces the list entry, so a job's
+        /// own key definition stays untouched when this screen is embedded.
+        /// </summary>
+        private TableInfo ApplySelectedKey(TableInfo table)
+        {
+            var selectedKey = Convert.ToString(cmbFilterFields.SelectedItem);
+            if (string.IsNullOrWhiteSpace(selectedKey))
+                return table;
+
+            bool isSameKey =
+                (table.Keys.Count == 1 && string.Equals(table.Keys[0], selectedKey, StringComparison.OrdinalIgnoreCase)) ||
+                (table.Keys.Count == 0 && string.Equals(table.ColumnKeyName, selectedKey, StringComparison.OrdinalIgnoreCase));
+            if (isSameKey)
+                return table;
+
+            var keyed = table.DeepClone();
+            keyed.Keys = new List<string> { selectedKey };
+            keyed.ColumnKeyName = selectedKey;
+            int index = replicationTaskInfo.SourceTables.IndexOf(table);
+            if (index >= 0)
+                replicationTaskInfo.SourceTables[index] = keyed;
+            return keyed;
         }
 
         private async Task ApplyChangesToDB_Click()
