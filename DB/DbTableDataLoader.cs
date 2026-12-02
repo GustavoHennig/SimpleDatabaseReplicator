@@ -93,12 +93,13 @@ namespace SimpleDatabaseReplicator.DB
                     query = query.OrderBy(columnOrderByName);
                 }
 
-                int progressMax = (int)dbConnection.CountRegs(table.TableSchema, table.TableName, whereForCount);
+                cancellationToken.ThrowIfCancellationRequested();
+                int progressMax = (int)dbConnection.CountRegs(table.TableSchema, table.TableName, whereForCount, cancellationToken);
 
                 string sql1 = dbType.KataCompiler.Compile(query).ToString();
 
-
-                using (IDataReader dr = dbConnection.ExecuteDataReader(sql1))
+                cancellationToken.ThrowIfCancellationRequested();
+                using (IDataReader dr = dbConnection.ExecuteDataReader(sql1, cancellationToken))
                 {
 
                     object[] col = new object[dr.FieldCount];
@@ -134,6 +135,9 @@ namespace SimpleDatabaseReplicator.DB
 
                     }
 
+                    // Command.Cancel can end the result set without an exception; never
+                    // return a partially read table as if it were complete.
+                    cancellationToken.ThrowIfCancellationRequested();
 
                     if (table.EnableIdentitySync)
                     {
@@ -156,8 +160,14 @@ namespace SimpleDatabaseReplicator.DB
             {
                 throw;
             }
-            catch (Exception e) when (!throwOnReadError)
+            catch (Exception e)
             {
+                // A cancelled command surfaces as a provider error; report it as cancellation.
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (throwOnReadError)
+                    throw;
+
                 messageHandler.SendError(e.Message, null);
                 Debug.WriteLine(e.Message);
             }

@@ -175,6 +175,8 @@ namespace SimpleDatabaseReplicator.UI
             }
 
             SetData(null);
+            cancellationTokenSource = new CancellationTokenSource();
+            var cancellationToken = cancellationTokenSource.Token;
             SetBusy(true);
             lblStatusBar.Text("Reading tables…");
             try
@@ -183,12 +185,12 @@ namespace SimpleDatabaseReplicator.UI
                 {
                     using var sourceDb = DbCon.Create(source.ConnectionString, source.DbProvider);
                     using var targetDb = DbCon.Create(target.ConnectionString, target.DbProvider);
-                    var targetTables = DbSchemaLoader.GetAllTables(targetDb)
+                    var targetTables = DbSchemaLoader.GetAllTables(targetDb, cancellationToken)
                         .Select(table => (table.TableSchema, table.TableName)).ToHashSet();
-                    return DbSchemaLoader.GetAllTables(sourceDb)
+                    return DbSchemaLoader.GetAllTables(sourceDb, cancellationToken)
                         .Where(table => targetTables.Contains((table.TableSchema, table.TableName)))
                         .OrderBy(table => table.FormattedTableName).ToList();
-                });
+                }, cancellationToken);
                 foreach (var table in tables)
                     table.Checked = true;
                 SetData(new ReplicationTaskInfo("Data comparison")
@@ -203,10 +205,22 @@ namespace SimpleDatabaseReplicator.UI
                 });
                 lblStatusBar.Text(tables.Count == 0 ? "No matching tables found." : "Select a table to compare.");
             }
+            catch (OperationCanceledException)
+            {
+                lblStatusBar.Text("Cancelled.");
+            }
             catch (Exception ex)
             {
-                lblStatusBar.Text("Could not load tables.");
-                Dialogs.ShowError(ex.Message);
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    // A cancelled command surfaces as a provider error.
+                    lblStatusBar.Text("Cancelled.");
+                }
+                else
+                {
+                    lblStatusBar.Text("Could not load tables.");
+                    Dialogs.ShowError(ex.Message);
+                }
             }
             finally
             {
@@ -328,8 +342,8 @@ namespace SimpleDatabaseReplicator.UI
                     await Task.Run(() =>
                     {
                         using var db = DbCon.Create(replicationTaskInfo.ConnectionStringSource, replicationTaskInfo.DbProviderSource);
-                        DbSchemaLoader.LoadTableInfoSchema(db, selectedTable);
-                    });
+                        DbSchemaLoader.LoadTableInfoSchema(db, selectedTable, cancellationToken);
+                    }, cancellationToken);
                     BindKeyFields(selectedTable);
                 }
                 if (standalone && selectedTable.Keys.Count == 0 && string.IsNullOrWhiteSpace(selectedTable.ColumnKeyName))
@@ -351,8 +365,16 @@ namespace SimpleDatabaseReplicator.UI
             }
             catch (Exception ex)
             {
-                Dialogs.ShowError(ex.Message);
-                lblStatusBar.Text("Comparison failed.");
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    // A cancelled command surfaces as a provider error.
+                    lblStatusBar.Text("Comparison cancelled.");
+                }
+                else
+                {
+                    Dialogs.ShowError(ex.Message);
+                    lblStatusBar.Text("Comparison failed.");
+                }
             }
             finally
             {
@@ -552,14 +574,14 @@ namespace SimpleDatabaseReplicator.UI
                     "Apply changes"))
                 return;
 
+            cancellationTokenSource = new CancellationTokenSource();
+            var cancellationToken = cancellationTokenSource.Token;
+
             try
             {
                 SetBusy(true);
                 btnAbort.Enable();
                 lblStatusBar.Text("Applying the changes…");
-
-                cancellationTokenSource = new CancellationTokenSource();
-                var cancellationToken = cancellationTokenSource.Token;
 
                 var destinationConnectionInfo = new DbConnectionInfo(
                     replicationTaskInfo.ConnectionStringDestination,
@@ -589,8 +611,16 @@ namespace SimpleDatabaseReplicator.UI
             }
             catch (Exception ex)
             {
-                lblStatusBar.Text("Ready");
-                Dialogs.ShowError($"An error occurred: {ex.Message}");
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    // A cancelled command surfaces as a provider error.
+                    lblStatusBar.Text("Apply cancelled. Compare again to see the remaining differences.");
+                }
+                else
+                {
+                    lblStatusBar.Text("Ready");
+                    Dialogs.ShowError($"An error occurred: {ex.Message}");
+                }
             }
             finally
             {
@@ -600,7 +630,13 @@ namespace SimpleDatabaseReplicator.UI
 
         private void BtnAbort_Click()
         {
-            cancellationTokenSource?.Cancel();
+            if (cancellationTokenSource == null)
+                return;
+
+            // Feedback so the user knows the request was received; the operation ends
+            // as soon as the running database call notices the cancellation.
+            lblStatusBar.Text("Cancelling…");
+            cancellationTokenSource.Cancel();
         }
     }
 }

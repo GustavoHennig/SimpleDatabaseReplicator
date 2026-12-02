@@ -17,6 +17,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Data;
+using System.Threading;
 using SimpleDatabaseReplicator.SQL;
 using System.Data.Common;
 using SimpleDatabaseReplicator.SQL.Databases;
@@ -86,8 +87,9 @@ namespace SimpleDatabaseReplicator.DB
         /// Must be disposed
         /// </summary>
         /// <param name="sql"></param>
+        /// <param name="cancellationToken">Optionally cancels the running command via IDbCommand.Cancel.</param>
         /// <returns></returns>
-        public IDataReader ExecuteDataReader(string sql)
+        public IDataReader ExecuteDataReader(string sql, CancellationToken cancellationToken = default)
         {
 
             CheckConnection();
@@ -95,17 +97,46 @@ namespace SimpleDatabaseReplicator.DB
             com.CommandText = sql;
             //SqlDataReader dr = com.ExecuteReader(System.Data.CommandBehavior.KeyInfo);
             //
-            return com.ExecuteReader(System.Data.CommandBehavior.KeyInfo | CommandBehavior.SequentialAccess);
 
+            // Interrupt the blocking DB call when cancellation is requested. Providers
+            // (SqlClient, Npgsql, Oracle, SQLite) implement this cooperatively, so a pending
+            // ExecuteReader/Read aborts instead of waiting on the server. Providers that do
+            // not support it are still covered by the row-level token checks in the callers.
+            CancellationTokenRegistration registration = cancellationToken.CanBeCanceled
+                ? cancellationToken.Register(() =>
+                {
+                    try
+                    {
+                        com.Cancel();
+                    }
+                    catch
+                    {
+                        // Cancel is best-effort; ignore providers that reject it.
+                    }
+                })
+                : default;
+
+            try
+            {
+                return new CancellableDataReader(
+                    com.ExecuteReader(System.Data.CommandBehavior.KeyInfo | CommandBehavior.SequentialAccess),
+                    com, registration);
+            }
+            catch
+            {
+                registration.Dispose();
+                com.Dispose();
+                throw;
+            }
         }
 
 
-        public long CountRegs(string tableSchema, string tableName, string RetrieveDataCondition)
+        public long CountRegs(string tableSchema, string tableName, string RetrieveDataCondition, CancellationToken cancellationToken = default)
         {
             string sql = @$"
 select count(*) 
 from {DbConnectionInfo.DbType.FormatDbObj(tableSchema)}.{DbConnectionInfo.DbType.FormatDbObj(tableName)} {RetrieveDataCondition}";
-            using (IDataReader dr = this.ExecuteDataReader(sql))
+            using (IDataReader dr = this.ExecuteDataReader(sql, cancellationToken))
                 if (dr.Read())
                 {
                     return Convert.ToInt64(dr.GetValue(0));
@@ -174,5 +205,96 @@ from {DbConnectionInfo.DbType.FormatDbObj(tableSchema)}.{DbConnectionInfo.DbType
         }
 
 
+    }
+
+    /// <summary>
+    /// Wraps a provider reader so its command (and the command-cancel registration) live
+    /// exactly as long as the reader, keeping cancellation wired while rows are being read.
+    /// </summary>
+    internal class CancellableDataReader : IDataReader
+    {
+        private readonly IDataReader inner;
+        private readonly IDbCommand command;
+        private readonly CancellationTokenRegistration registration;
+
+        public CancellableDataReader(IDataReader inner, IDbCommand command, CancellationTokenRegistration registration)
+        {
+            this.inner = inner;
+            this.command = command;
+            this.registration = registration;
+        }
+
+        public void Dispose()
+        {
+            inner.Dispose();
+            registration.Dispose();
+            command.Dispose();
+        }
+
+        public void Close() => inner.Close();
+
+        public DataTable GetSchemaTable() => inner.GetSchemaTable();
+
+        public bool NextResult() => inner.NextResult();
+
+        public bool Read() => inner.Read();
+
+        public int Depth => inner.Depth;
+
+        public bool IsClosed => inner.IsClosed;
+
+        public int RecordsAffected => inner.RecordsAffected;
+
+        public int FieldCount => inner.FieldCount;
+
+        public object this[int i] => inner[i];
+
+        public object this[string name] => inner[name];
+
+        public bool GetBoolean(int i) => inner.GetBoolean(i);
+
+        public byte GetByte(int i) => inner.GetByte(i);
+
+        public long GetBytes(int i, long fieldOffset, byte[] buffer, int bufferoffset, int length) =>
+            inner.GetBytes(i, fieldOffset, buffer, bufferoffset, length);
+
+        public char GetChar(int i) => inner.GetChar(i);
+
+        public long GetChars(int i, long fieldoffset, char[] buffer, int bufferoffset, int length) =>
+            inner.GetChars(i, fieldoffset, buffer, bufferoffset, length);
+
+        public IDataReader GetData(int i) => inner.GetData(i);
+
+        public string GetDataTypeName(int i) => inner.GetDataTypeName(i);
+
+        public DateTime GetDateTime(int i) => inner.GetDateTime(i);
+
+        public decimal GetDecimal(int i) => inner.GetDecimal(i);
+
+        public double GetDouble(int i) => inner.GetDouble(i);
+
+        public Type GetFieldType(int i) => inner.GetFieldType(i);
+
+        public float GetFloat(int i) => inner.GetFloat(i);
+
+        public Guid GetGuid(int i) => inner.GetGuid(i);
+
+        public short GetInt16(int i) => inner.GetInt16(i);
+
+        public int GetInt32(int i) => inner.GetInt32(i);
+
+        public long GetInt64(int i) => inner.GetInt64(i);
+
+        public string GetName(int i) => inner.GetName(i);
+
+        public int GetOrdinal(string name) => inner.GetOrdinal(name);
+
+        public string GetString(int i) => inner.GetString(i);
+
+        public object GetValue(int i) => inner.GetValue(i);
+
+        public int GetValues(object[] values) => inner.GetValues(values);
+
+        public bool IsDBNull(int i) => inner.IsDBNull(i);
     }
 }

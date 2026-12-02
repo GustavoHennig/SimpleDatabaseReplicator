@@ -7,6 +7,7 @@ using System.Data;
 using System.Data.Common;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace SimpleDatabaseReplicator.DB
@@ -19,14 +20,15 @@ namespace SimpleDatabaseReplicator.DB
         /// Get list of all table without schema
         /// </summary>
         /// <returns></returns>
-        public static List<TableInfo> GetAllTables(DbCon dbCon)
+        public static List<TableInfo> GetAllTables(DbCon dbCon, CancellationToken cancellationToken = default)
         {
 
             List<TableInfo> ret = new List<TableInfo>();
-            using (IDataReader dr = dbCon.ExecuteDataReader(dbCon.DbConnectionInfo.DbType.AllTablesCommand))
+            using (IDataReader dr = dbCon.ExecuteDataReader(dbCon.DbConnectionInfo.DbType.AllTablesCommand, cancellationToken))
             {
                 while (dr.Read())
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     ret.Add(new TableInfo(dbCon.DbConnectionInfo.DbType, dr["schema_name"] as string, dr["table_name"] as string));
                 }
 
@@ -35,16 +37,17 @@ namespace SimpleDatabaseReplicator.DB
         }
 
 
-        public static void LoadTableInfoSchema(DbCon dbCon, IEnumerable<TableInfo> tables)
+        public static void LoadTableInfoSchema(DbCon dbCon, IEnumerable<TableInfo> tables, CancellationToken cancellationToken = default)
         {
 
             foreach (var table in tables.Where(w => !w.IsSchemaLoaded))
             {
-                LoadTableInfoSchema(dbCon, table);
+                cancellationToken.ThrowIfCancellationRequested();
+                LoadTableInfoSchema(dbCon, table, cancellationToken);
             }
         }
 
-        public static void LoadTableInfoSchema(DbCon db, TableInfo table)
+        public static void LoadTableInfoSchema(DbCon db, TableInfo table, CancellationToken cancellationToken = default)
         {
 
             var dbType = db.DbConnectionInfo.DbType;
@@ -69,7 +72,7 @@ AND    i.indisprimary;");
                 }
             }
 
-            using (IDataReader dr = db.ExecuteDataReader(sql))
+            using (IDataReader dr = db.ExecuteDataReader(sql, cancellationToken))
             {
 
                 //Monta o Header
