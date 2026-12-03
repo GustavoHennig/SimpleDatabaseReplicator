@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
+using SimpleDatabaseReplicator.Util;
 
 namespace SimpleDatabaseReplicator.UI
 {
@@ -72,6 +73,16 @@ namespace SimpleDatabaseReplicator.UI
             var block = new TextBlock { Text = text };
             block.WithTheme((theme, element) => ((TextBlock)element).Foreground(theme.Palette.DisabledText), true);
             return block;
+        }
+
+        /// <summary>Stacks a muted caption above a control.</summary>
+        public static Element Field(string caption, UIElement control)
+        {
+            var stack = new StackPanel();
+            stack.Vertical();
+            stack.Spacing(4);
+            stack.Children(Caption(caption), control);
+            return stack;
         }
 
         /// <summary>Accent-colored clickable text used for secondary actions and URLs.</summary>
@@ -167,6 +178,91 @@ namespace SimpleDatabaseReplicator.UI
                 .CenterHorizontal()
                 .Padding(24)
                 .Children(Hint(text).CenterVertical());
+        }
+
+        /// <summary>Compact icon button used to swap source and target selections.</summary>
+        public static Button SwapButton(string tooltip, Action onClick)
+        {
+            var button = new Button();
+            button.ToolTip(tooltip);
+            button.Content(IconElement(Icons.Transfer, 16));
+            button.OnClick(onClick);
+            return button;
+        }
+
+        /// <summary>Exchanges the selected indices of two combo boxes sharing the same item list.</summary>
+        public static void SwapSelections(ComboBox first, ComboBox second)
+        {
+            (first.SelectedIndex, second.SelectedIndex) = (second.SelectedIndex, first.SelectedIndex);
+        }
+
+        /// <summary>Selects the saved connection matching <paramref name="id"/>, or clears the selection.</summary>
+        public static void SelectConnection(ComboBox combo, Guid? id)
+        {
+            if (!id.HasValue || id.Value == Guid.Empty)
+            {
+                combo.SelectedIndex = -1;
+                return;
+            }
+
+            var view = combo.ItemsSource;
+            if (view == null)
+                return;
+
+            for (int i = 0; i < view.Count; i++)
+            {
+                if (view.GetItem(i) is StoredConnection connection && connection.Id == id.Value)
+                {
+                    combo.SelectedIndex = i;
+                    return;
+                }
+            }
+
+            combo.SelectedIndex = -1;
+        }
+
+        /// <summary>Selects the saved connection matching the string GUID, or clears the selection.</summary>
+        public static void SelectConnection(ComboBox combo, string id)
+        {
+            SelectConnection(combo, Guid.TryParse(id, out var parsed) ? parsed : (Guid?)null);
+        }
+
+        /// <summary>Populates a combo box with saved connection pairs sorted by name.</summary>
+        public static void BindConnectionPairs(ComboBox combo)
+        {
+            var pairs = Settings.Default.ConnectionPairs
+                .OrderBy(pair => pair.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+            combo.ItemsSource = ItemsView.Create(pairs, pair => pair.FormatDisplayLabel());
+            combo.Placeholder(pairs.Count == 0 ? "No saved pairs yet" : "Select a saved pair (optional)…");
+            combo.IsEnabled(pairs.Count > 0);
+        }
+
+        /// <summary>
+        /// Selects the saved pair matching <paramref name="source"/> and <paramref name="target"/>,
+        /// or clears the selection when no pair matches.
+        /// </summary>
+        public static void SyncConnectionPairSelection(ComboBox pairCombo, StoredConnection source, StoredConnection target)
+        {
+            var view = pairCombo.ItemsSource;
+            if (view == null || source == null || target == null)
+            {
+                pairCombo.SelectedIndex = -1;
+                return;
+            }
+
+            for (int i = 0; i < view.Count; i++)
+            {
+                if (view.GetItem(i) is ConnectionPair pair &&
+                    pair.SourceConnectionId == source.Id &&
+                    pair.TargetConnectionId == target.Id)
+                {
+                    pairCombo.SelectedIndex = i;
+                    return;
+                }
+            }
+
+            pairCombo.SelectedIndex = -1;
         }
 
         /// <summary>

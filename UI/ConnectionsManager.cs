@@ -299,13 +299,17 @@ namespace SimpleDatabaseReplicator.UI
             if (current == null)
                 return;
 
-            int usedBy = Settings.Default.ReplicationTasks.Count(t =>
+            int usedByTasks = Settings.Default.ReplicationTasks.Count(t =>
                 string.Equals(t.SourceConnectionId, current.Id.ToString(), StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(t.DestinationConnectionId, current.Id.ToString(), StringComparison.OrdinalIgnoreCase));
+            int usedByPairs = Settings.Default.ConnectionPairs.Count(p =>
+                p.SourceConnectionId == current.Id || p.TargetConnectionId == current.Id);
 
-            string usage = usedBy == 0
-                ? ""
-                : $"\n\n{usedBy} task(s) use this connection and will keep the saved connection details.";
+            string usage = "";
+            if (usedByTasks > 0)
+                usage += $"\n\n{usedByTasks} task(s) use this connection and will keep the saved connection details.";
+            if (usedByPairs > 0)
+                usage += $"\n\n{usedByPairs} connection pair(s) reference this connection.";
 
             if (!Dialogs.Confirm($"Delete the connection '{current.Name}'?{usage}", "Delete connection"))
                 return;

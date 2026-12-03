@@ -18,6 +18,7 @@ namespace SimpleDatabaseReplicator.Util
     public class SettingsImportResult
     {
         public int ImportedConnections { get; set; }
+        public int ImportedConnectionPairs { get; set; }
         public int ImportedTasks { get; set; }
         public int ImportedPgLogicalConfigurations { get; set; }
     }
@@ -54,6 +55,7 @@ namespace SimpleDatabaseReplicator.Util
                 IncludesSecrets = options.IncludeSecrets,
                 ReplicationTasks = Settings.Default.ReplicationTasks.Select(Clone).ToList(),
                 Connections = Settings.Default.Connections.Select(Clone).ToList(),
+                ConnectionPairs = Settings.Default.ConnectionPairs.Select(Clone).ToList(),
                 PgLogicalConfigurations = Settings.Default.PgLogicalConfigurations.Select(Clone).ToList()
             };
 
@@ -111,6 +113,18 @@ namespace SimpleDatabaseReplicator.Util
                 importedConnections++;
             }
 
+            var importedPairs = 0;
+            foreach (var pair in payload.ConnectionPairs ?? new List<ConnectionPair>())
+            {
+                var imported = Clone(pair);
+                imported.Id = Guid.NewGuid();
+                imported.Name = MakeUniqueName(settings.ConnectionPairs.Select(p => p.Name), imported.Name, "Pair imported");
+                imported.SourceConnectionId = RemapConnectionId(imported.SourceConnectionId, connectionIdMap);
+                imported.TargetConnectionId = RemapConnectionId(imported.TargetConnectionId, connectionIdMap);
+                settings.ConnectionPairs.Add(imported);
+                importedPairs++;
+            }
+
             var importedTasks = 0;
             foreach (var task in payload.ReplicationTasks ?? new List<ReplicationTaskInfo>())
             {
@@ -140,6 +154,7 @@ namespace SimpleDatabaseReplicator.Util
             return new SettingsImportResult
             {
                 ImportedConnections = importedConnections,
+                ImportedConnectionPairs = importedPairs,
                 ImportedTasks = importedTasks,
                 ImportedPgLogicalConfigurations = importedPgLogical
             };
@@ -313,6 +328,7 @@ namespace SimpleDatabaseReplicator.Util
         public bool IncludesSecrets { get; set; }
         public List<ReplicationTaskInfo> ReplicationTasks { get; set; } = new();
         public List<StoredConnection> Connections { get; set; } = new();
+        public List<ConnectionPair> ConnectionPairs { get; set; } = new();
         public List<PgLogicalReplicationConfiguration> PgLogicalConfigurations { get; set; } = new();
     }
 }

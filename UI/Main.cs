@@ -37,10 +37,7 @@ namespace SimpleDatabaseReplicator.UI
         private readonly List<JobRow> jobRows = new();
         private readonly List<Command> commands = new();
         private readonly Label statusLabel = new();
-        private readonly ListBox homeConnection = new();
-        private readonly Label homeConnectionHint = new();
-        private readonly Label homeConnectionTitle = new();
-        private readonly List<Button> homeActions = new();
+        private ConnectionPairsPanel homePairsPanel;
         private readonly Grid workspace = new();
         private UIElement homePage;
         private UIElement jobsPage;
@@ -158,7 +155,7 @@ namespace SimpleDatabaseReplicator.UI
             Register("main.dataCompare", "Data compare", Icons.Eye, () => OpenDataCompare(), "Compare rows between saved connections");
             Register("main.ddlExporter", "DDL export", Icons.Script, () => OpenTool(() => new DdlExporter()), "Export CREATE TABLE scripts from a database");
             Register("main.connections", "Connections", Icons.Plug, () => OpenConnections(), "Manage the saved database connections");
-            Register("main.pglogical", "pglogical", Icons.Link, OpenPgLogical, "Manage bidirectional PostgreSQL replication with pglogical");
+            Register("main.pglogical", "pglogical", Icons.Link, () => OpenPgLogical(), "Manage bidirectional PostgreSQL replication with pglogical");
             Register("main.settings", "Settings", Icons.Settings, () => OpenSettings(), "Application settings");
             Register("main.exportSettings", "Export settings...", Icons.Export, () => new SettingsExportImportDialog(isExport: true).ShowDialog(this), "Save tasks, connections and preferences to a file");
             Register("main.importSettings", "Import settings...", Icons.Import, () => ImportSettings(), "Load tasks, connections and preferences from a file");
@@ -228,8 +225,6 @@ namespace SimpleDatabaseReplicator.UI
 
         #region Layout
 
-        private StoredConnection SelectedHomeConnection => homeConnection.SelectedItem as StoredConnection;
-
         private Element BuildWorkspaceNavigation()
         {
             const int navigationWidth = 150;
@@ -242,28 +237,20 @@ namespace SimpleDatabaseReplicator.UI
                     schemaButton,
                     Ui.DialogButton("Data compare", () => OpenDataCompare(), Icons.Eye, navigationWidth),
                     jobsButton,
-                    Ui.DialogButton("pglogical", OpenPgLogical, Icons.Link, navigationWidth),
+                    Ui.DialogButton("pglogical", () => OpenPgLogical(), Icons.Link, navigationWidth),
                     Ui.DialogButton("Settings", OpenSettings, Icons.Settings, navigationWidth));
         }
 
         private Element BuildWorkspace()
         {
-            homeConnection.OnSelectionChanged(_ => RefreshHomeSelection());
             const int actionWidth = 170;
-            homeActions.Add(Ui.DialogButton("Compare schemas", () => OpenSchemaCompare(SelectedHomeConnection), Icons.Compare, actionWidth));
-            homeActions.Add(Ui.DialogButton("Compare rows", () => OpenDataCompare(SelectedHomeConnection), Icons.Eye, actionWidth));
-            homeActions.Add(Ui.DialogButton("Export DDL", () => OpenDdlExporter(SelectedHomeConnection), Icons.Script, actionWidth));
-            homeActions.Add(Ui.DialogButton("Connection details", () => OpenConnections(SelectedHomeConnection), Icons.Plug, actionWidth));
-            homePage = new DockPanel().LastChildFill().Spacing(12).Padding(20)
-                .Children(
-                    Ui.SectionHeader("Choose a database",
-                        Ui.DialogButton("Manage connections", () => OpenConnections(), Icons.Plug, actionWidth)).DockTop(),
-                    new Grid().Columns("*,1.35*").Spacing(16).Children(
-                        homeConnection.GridPosition(0, 0),
-                        new StackPanel().Vertical().Spacing(8).Children(
-                            homeConnectionTitle.SemiBold(), homeConnectionHint,
-                            homeActions[0].Left(), homeActions[1].Left(),
-                            homeActions[2].Left(), homeActions[3].Left()).GridPosition(0, 1)));
+            homePairsPanel = new ConnectionPairsPanel(
+                compareSchemas: (source, target) => OpenSchemaCompare(source, target),
+                compareRows: (source, target) => OpenDataCompare(source, target),
+                createReplicationJob: CreateJobFromPair,
+                openPgLogical: (source, target) => OpenPgLogical(source, target),
+                manageConnections: () => OpenConnections());
+            homePage = homePairsPanel;
 
             jobsPage = new DockPanel().LastChildFill().Children(BuildToolbar().DockTop(), BuildBody());
             schemaPage = new StackPanel().Vertical().Spacing(12).Padding(20).Children(
@@ -288,27 +275,6 @@ namespace SimpleDatabaseReplicator.UI
             homeButton.IsEnabled(page != homePage);
             jobsButton.IsEnabled(!showingJobs);
             schemaButton.IsEnabled(page != schemaPage);
-        }
-
-        private void ReloadHomeConnections()
-        {
-            var selectedId = SelectedHomeConnection?.Id;
-            var connections = Settings.Default.Connections.OrderBy(connection => connection.Name).ToList();
-            homeConnection.ItemsSource = ItemsView.Create(connections, c => $"{c.Name}  ({c.DbProvider?.DisplayName})");
-            var index = connections.FindIndex(connection => connection.Id == selectedId);
-            homeConnection.SelectedIndex = index >= 0 ? index : connections.Count > 0 ? 0 : -1;
-            RefreshHomeSelection();
-        }
-
-        private void RefreshHomeSelection()
-        {
-            var connection = SelectedHomeConnection;
-            homeConnectionTitle.Text(connection?.Name ?? "No saved connections");
-            homeConnectionHint.Text(connection == null
-                ? "Add a connection to start working with a database."
-                : connection.DbProvider?.DisplayName ?? "");
-            foreach (var action in homeActions)
-                action.IsVisible = connection != null;
         }
 
         private Element BuildBody()
@@ -525,7 +491,7 @@ namespace SimpleDatabaseReplicator.UI
 
         private void LoadData()
         {
-            ReloadHomeConnections();
+            homePairsPanel.Reload();
             SyncRows();
             RebindJobs();
 
@@ -861,8 +827,8 @@ namespace SimpleDatabaseReplicator.UI
             Ui.Guard(() => factory().Show(this));
         }
 
-        private void OpenSchemaCompare(StoredConnection source = null)
-            => OpenTool(() => new SchemaCompare(source, OpenDataCompare));
+        private void OpenSchemaCompare(StoredConnection source = null, StoredConnection target = null)
+            => OpenTool(() => new SchemaCompare(source, target, OpenDataCompare));
 
         private void OpenDataCompare(StoredConnection source = null, StoredConnection target = null, Window previous = null)
             => OpenTool(() => new DataPreview(source, target, (draft, owner) =>
@@ -879,17 +845,31 @@ namespace SimpleDatabaseReplicator.UI
                 return true;
             }, standalone: true));
 
+        private void CreateJobFromPair(StoredConnection source, StoredConnection target, string pairName)
+        {
+            var draft = new ReplicationTaskInfo(string.IsNullOrWhiteSpace(pairName) ? "New task" : pairName)
+            {
+                SourceConnectionId = source.Id.ToString(),
+                DestinationConnectionId = target.Id.ToString(),
+                ConnectionStringSource = source.ConnectionString,
+                ConnectionStringDestination = target.ConnectionString,
+                DbProviderSource = source.DbProvider,
+                DbProviderDestination = target.DbProvider
+            };
+            EditNewJob(draft, this);
+        }
+
         private void OpenDdlExporter(StoredConnection source = null)
             => OpenTool(() => new DdlExporter(source));
 
-        private void OpenPgLogical()
-            => OpenTool(() => new PgLogicalReplicationManager(EditNewJob));
+        private void OpenPgLogical(StoredConnection connectionA = null, StoredConnection connectionB = null)
+            => OpenTool(() => new PgLogicalReplicationManager(EditNewJob, connectionA, connectionB));
 
         private void OpenConnections(StoredConnection connection = null)
         {
-            new ConnectionsManager(connection, OpenSchemaCompare, OpenDdlExporter,
+            new ConnectionsManager(connection, source => OpenSchemaCompare(source), OpenDdlExporter,
                 source => OpenDataCompare(source)).ShowDialog(this);
-            ReloadHomeConnections();
+            homePairsPanel.Reload();
             RefreshControls();
         }
 

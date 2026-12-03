@@ -158,6 +158,7 @@ namespace SimpleDatabaseReplicator.UI
                         "Settings imported successfully." + Environment.NewLine +
                         $"Tasks: {result.ImportedTasks}{Environment.NewLine}" +
                         $"Connections: {result.ImportedConnections}{Environment.NewLine}" +
+                        $"Connection pairs: {result.ImportedConnectionPairs}{Environment.NewLine}" +
                         $"PgLogical configurations: {result.ImportedPgLogicalConfigurations}",
                         "Import");
                 }

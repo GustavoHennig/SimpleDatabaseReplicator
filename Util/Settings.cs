@@ -291,6 +291,7 @@ namespace SimpleDatabaseReplicator.Util
 
         public List<ReplicationTaskInfo> ReplicationTasks { get; set; } = new List<ReplicationTaskInfo>();
         public List<StoredConnection> Connections { get; set; } = new List<StoredConnection>();
+        public List<ConnectionPair> ConnectionPairs { get; set; } = new List<ConnectionPair>();
         public List<PgLogicalReplicationConfiguration> PgLogicalConfigurations { get; set; } = new List<PgLogicalReplicationConfiguration>();
         public DateTime MinDateTime = new DateTime(1800, 1, 1);
 

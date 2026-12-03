@@ -48,8 +48,10 @@ namespace SimpleDatabaseReplicator.UI
         private List<TableRow> visibleRows = new();
 
         private readonly TextBox txtName = new();
+        private readonly ComboBox cmbPair = new();
         private readonly ComboBox cmbSource = new();
         private readonly ComboBox cmbDestination = new();
+        private bool isSyncingConnections;
         private readonly TextBox txtTableFilter = new();
         private readonly TextBox txtIgnoreField = new();
         private readonly MultiLineTextBox txtRowFilter = new();
@@ -154,6 +156,12 @@ namespace SimpleDatabaseReplicator.UI
             manage.Content(Ui.WithIcon(Icons.Plug, "Manage connections…"));
             manage.OnClick(ManageConnections);
 
+            cmbPair.StretchHorizontal();
+            cmbPair.Placeholder("Apply a saved pair (optional)…");
+            cmbPair.OnSelectionChanged(_ => ApplySelectedPair());
+            cmbSource.OnSelectionChanged(_ => SyncPairSelection());
+            cmbDestination.OnSelectionChanged(_ => SyncPairSelection());
+
             var sourceCard = Ui.Card(
                 new StackPanel()
                     .Vertical()
@@ -172,13 +180,27 @@ namespace SimpleDatabaseReplicator.UI
                         cmbDestination,
                         Ui.Hint("Data is written to this database.")));
 
+            var swap = Ui.SwapButton("Swap source and destination", SwapConnections);
+            var direction = new StackPanel()
+                .Vertical()
+                .Spacing(6)
+                .CenterVertical()
+                .Children(
+                    new Label().Text("→").FontSize(22).CenterHorizontal(),
+                    swap.CenterHorizontal());
+
             var flow = new Grid()
                 .Columns("*,Auto,*")
                 .Spacing(16)
                 .Children(
                     sourceCard.GridPosition(0, 0),
-                    new Label().Text("→").FontSize(22).CenterHorizontal().CenterVertical().GridPosition(0, 1),
+                    direction.GridPosition(0, 1),
                     destinationCard.GridPosition(0, 2));
+
+            var body = new StackPanel()
+                .Vertical()
+                .Spacing(12)
+                .Children(Ui.Field("Connection pair", cmbPair), flow);
 
             return new DockPanel()
                 .Padding(16)
@@ -189,7 +211,7 @@ namespace SimpleDatabaseReplicator.UI
                         .Spacing(10)
                         .Children(manage.DockLeft(), Ui.Hint("Connections store the provider, server and credentials. Create them once and reuse them in every task.").CenterVertical())
                         .DockBottom(),
-                    flow.DockTop());
+                    body.DockTop());
         }
 
         private Button SideButton(string text, IconTemplate icon, Action onClick)
@@ -388,9 +410,20 @@ namespace SimpleDatabaseReplicator.UI
             ShowIgnoreFields(task.IgnoreFields?.ToList() ?? new List<string>());
             RefreshErrors();
 
-            ReloadConnections();
-            SelectComboById(cmbSource, task.SourceConnectionId);
-            SelectComboById(cmbDestination, task.DestinationConnectionId);
+            isSyncingConnections = true;
+            try
+            {
+                ReloadConnections();
+                Ui.SelectConnection(cmbSource, task.SourceConnectionId);
+                Ui.SelectConnection(cmbDestination, task.DestinationConnectionId);
+                Ui.SyncConnectionPairSelection(cmbPair,
+                    cmbSource.SelectedItem as StoredConnection,
+                    cmbDestination.SelectedItem as StoredConnection);
+            }
+            finally
+            {
+                isSyncingConnections = false;
+            }
             UpdateIgnoreButtons();
         }
 
@@ -401,36 +434,64 @@ namespace SimpleDatabaseReplicator.UI
             errorsTabHeader.Text(errors.Count == 0 ? "Last run errors" : $"Last run errors ({errors.Count})");
         }
 
-        private static void SelectComboById(ComboBox combo, string id)
-        {
-            if (!Guid.TryParse(id, out var guid))
-                return;
-
-            var view = combo.ItemsSource as IItemsView;
-            if (view == null)
-                return;
-
-            for (int i = 0; i < view.Count; i++)
-            {
-                if (view.GetItem(i) is StoredConnection connection && connection.Id == guid)
-                {
-                    combo.SelectedIndex = i;
-                    return;
-                }
-            }
-        }
-
         private void ReloadConnections()
         {
             var list = Settings.Default.Connections.OrderBy(c => c.Name).ToList();
-            cmbSource.ItemsSource = ItemsView.Create(list, ConnectionLabel);
-            cmbDestination.ItemsSource = ItemsView.Create(list, ConnectionLabel);
+            cmbSource.ItemsSource = ItemsView.Create(list, ConnectionPair.FormatConnectionLabel);
+            cmbDestination.ItemsSource = ItemsView.Create(list, ConnectionPair.FormatConnectionLabel);
+            Ui.BindConnectionPairs(cmbPair);
+            cmbPair.IsEnabled(Settings.Default.ConnectionPairs.Count > 0);
         }
 
-        private static string ConnectionLabel(StoredConnection connection)
+        private void ApplySelectedPair()
         {
-            var provider = connection.DbProvider?.DisplayName;
-            return string.IsNullOrEmpty(provider) ? connection.Name : $"{connection.Name}  ({provider})";
+            if (isSyncingConnections || cmbPair.SelectedItem is not ConnectionPair pair)
+                return;
+
+            isSyncingConnections = true;
+            try
+            {
+                Ui.SelectConnection(cmbSource, pair.SourceConnectionId);
+                Ui.SelectConnection(cmbDestination, pair.TargetConnectionId);
+            }
+            finally
+            {
+                isSyncingConnections = false;
+            }
+        }
+
+        private void SyncPairSelection()
+        {
+            if (isSyncingConnections)
+                return;
+
+            isSyncingConnections = true;
+            try
+            {
+                Ui.SyncConnectionPairSelection(cmbPair,
+                    cmbSource.SelectedItem as StoredConnection,
+                    cmbDestination.SelectedItem as StoredConnection);
+            }
+            finally
+            {
+                isSyncingConnections = false;
+            }
+        }
+
+        private void SwapConnections()
+        {
+            isSyncingConnections = true;
+            try
+            {
+                Ui.SwapSelections(cmbSource, cmbDestination);
+                Ui.SyncConnectionPairSelection(cmbPair,
+                    cmbSource.SelectedItem as StoredConnection,
+                    cmbDestination.SelectedItem as StoredConnection);
+            }
+            finally
+            {
+                isSyncingConnections = false;
+            }
         }
 
         private void ManageConnections()
@@ -440,9 +501,20 @@ namespace SimpleDatabaseReplicator.UI
 
             new ConnectionsManager().ShowDialog(this);
 
-            ReloadConnections();
-            if (sourceId.HasValue) SelectComboById(cmbSource, sourceId.Value.ToString());
-            if (destinationId.HasValue) SelectComboById(cmbDestination, destinationId.Value.ToString());
+            isSyncingConnections = true;
+            try
+            {
+                ReloadConnections();
+                Ui.SelectConnection(cmbSource, sourceId);
+                Ui.SelectConnection(cmbDestination, destinationId);
+                Ui.SyncConnectionPairSelection(cmbPair,
+                    cmbSource.SelectedItem as StoredConnection,
+                    cmbDestination.SelectedItem as StoredConnection);
+            }
+            finally
+            {
+                isSyncingConnections = false;
+            }
         }
 
         #endregion

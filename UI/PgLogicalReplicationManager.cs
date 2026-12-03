@@ -44,6 +44,7 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnRefreshSets = new();
         private readonly Button btnLoadA = new();
         private readonly Button btnLoadB = new();
+        private Button btnSwap;
         private readonly Button btnReview = new();
         private readonly Label lblStatusA = new();
         private readonly Label lblStatusB = new();
@@ -67,10 +68,17 @@ namespace SimpleDatabaseReplicator.UI
         };
 
         private readonly Func<ReplicationTaskInfo, Window, bool> createJob;
+        private readonly StoredConnection initialConnectionA;
+        private readonly StoredConnection initialConnectionB;
 
-        public PgLogicalReplicationManager(Func<ReplicationTaskInfo, Window, bool> createJob = null)
+        public PgLogicalReplicationManager(
+            Func<ReplicationTaskInfo, Window, bool> createJob = null,
+            StoredConnection initialConnectionA = null,
+            StoredConnection initialConnectionB = null)
         {
             this.createJob = createJob;
+            this.initialConnectionA = initialConnectionA;
+            this.initialConnectionB = initialConnectionB;
             btnNew.Content(Ui.WithIcon(Icons.Add, "New"));
             btnSave.Content(Ui.WithIcon(Icons.Save, "Save"));
             btnDelete.Content(Ui.WithIcon(Icons.Delete, "Delete"));
@@ -168,13 +176,42 @@ namespace SimpleDatabaseReplicator.UI
 
         private Element BuildSidesPanel()
         {
+            btnSwap = Ui.SwapButton("Swap Server A and Server B", SwapSides);
             var sides = new Grid();
-            sides.Columns("*,16,*");
+            sides.Columns("*,Auto,*");
+            sides.Spacing(10);
             sides.Children(
                 BuildSidePanel("Server A", cmbConnectionA, cmbSetA, btnLoadA, lblStatusA).GridPosition(0, 0),
-                Ui.VerticalRule().GridPosition(0, 1),
+                btnSwap.CenterVertical().GridPosition(0, 1),
                 BuildSidePanel("Server B", cmbConnectionB, cmbSetB, btnLoadB, lblStatusB).GridPosition(0, 2));
             return sides;
+        }
+
+        private void SwapSides()
+        {
+            var selectedSetA = (cmbSetA.SelectedItem as PgLogicalReplicationSet)?.Name;
+            var selectedSetB = (cmbSetB.SelectedItem as PgLogicalReplicationSet)?.Name;
+
+            loadingConfiguration = true;
+            bindingReplicationSets = true;
+            try
+            {
+                Ui.SwapSelections(cmbConnectionA, cmbConnectionB);
+                (snapshotA, snapshotB) = (snapshotB, snapshotA);
+                BindReplicationSets(cmbSetA, snapshotA, selectedSetB);
+                BindReplicationSets(cmbSetB, snapshotB, selectedSetA);
+            }
+            finally
+            {
+                bindingReplicationSets = false;
+                loadingConfiguration = false;
+            }
+
+            UpdateStatusLabels();
+            if (snapshotA != null && snapshotB != null)
+                RebuildRowsFromSnapshots();
+            else
+                ClearGridUntilConfigured();
         }
 
         private Element BuildSidePanel(
@@ -354,6 +391,36 @@ namespace SimpleDatabaseReplicator.UI
 
         private async Task OnShownAsync()
         {
+            if (initialConnectionA != null || initialConnectionB != null)
+            {
+                var matching = Settings.Default.PgLogicalConfigurations.FirstOrDefault(c =>
+                    initialConnectionA != null && initialConnectionB != null &&
+                    c.ConnectionAId == initialConnectionA.Id && c.ConnectionBId == initialConnectionB.Id);
+                if (matching != null)
+                {
+                    ReloadConfigurations(matching);
+                    await LoadSelectedConfigurationAsync();
+                    return;
+                }
+
+                StartNewConfiguration();
+                loadingConfiguration = true;
+                try
+                {
+                    if (initialConnectionA != null)
+                        Ui.SelectConnection(cmbConnectionA, initialConnectionA.Id);
+                    if (initialConnectionB != null)
+                        Ui.SelectConnection(cmbConnectionB, initialConnectionB.Id);
+                    if (initialConnectionA != null && initialConnectionB != null)
+                        txtName.Text = $"{initialConnectionA.Name} ↔ {initialConnectionB.Name}";
+                }
+                finally
+                {
+                    loadingConfiguration = false;
+                }
+                return;
+            }
+
             if (cmbConfiguration.SelectedItem != null)
                 await LoadSelectedConfigurationAsync();
             else
@@ -940,6 +1007,7 @@ namespace SimpleDatabaseReplicator.UI
             btnRefreshSets.IsEnabled(!busy);
             btnLoadA.IsEnabled(!busy);
             btnLoadB.IsEnabled(!busy);
+            btnSwap?.IsEnabled(!busy);
             btnReview.IsEnabled(!busy && allRows.Any(r => r.HasPendingChanges));
             btnSave.IsEnabled(!busy);
             btnDelete.IsEnabled(!busy && cmbConfiguration.SelectedItem != null);
