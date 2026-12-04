@@ -30,6 +30,15 @@ namespace SimpleDatabaseReplicator.UI
         /// <summary>Raised whenever the source or target selection changes.</summary>
         public event Action SelectionChanged;
 
+        /// <summary>Raised after the swap button is used, in addition to <see cref="SelectionChanged"/> when enabled.</summary>
+        public event Action Swapped;
+
+        /// <summary>
+        /// Whether the swap button also raises <see cref="SelectionChanged"/>. Screens that keep
+        /// their loaded state across a swap turn this off and handle <see cref="Swapped"/> instead.
+        /// </summary>
+        public bool SwapRaisesSelectionChanged { get; set; } = true;
+
         /// <summary>Raised after the user saves the current connections as a new pair.</summary>
         public event Action PairSaved;
 
@@ -56,7 +65,11 @@ namespace SimpleDatabaseReplicator.UI
             cmbSource.StretchHorizontal().Placeholder("Choose a source…");
             cmbTarget.StretchHorizontal().Placeholder("Choose a target…");
 
-            btnSwap = Ui.SwapButton("Swap source and target", () => Swap());
+            btnSwap = Ui.SwapButton("Swap source and target", () =>
+            {
+                Swap(raise: SwapRaisesSelectionChanged);
+                Swapped?.Invoke();
+            });
             btnSave.Content(Ui.WithIcon(Icons.Save, "Save as pair…"));
             btnSave.OnClick(SavePair);
             btnReset.Content(Ui.WithIcon(Icons.Refresh, "Reset"));

@@ -142,7 +142,9 @@ namespace SimpleDatabaseReplicator.UI
         {
             picker = new ConnectionPairPicker(trailing: loadTables);
             picker.SetConnections(source, target);
+            picker.SwapRaisesSelectionChanged = false;
             picker.SelectionChanged += () => SetData(null);
+            picker.Swapped += SwapPickerConnections;
             picker.PairSaved += pairSaved;
 
             loadTables.Content(Ui.WithIcon(Icons.Database, "Load tables"));
@@ -169,9 +171,6 @@ namespace SimpleDatabaseReplicator.UI
                     (info.DbProviderDestination, info.DbProviderSource);
             }
 
-            // Without raising SelectionChanged, so the loaded table list survives the swap.
-            picker.Swap(raise: false);
-
             if (info == null)
                 return;
 
@@ -182,7 +181,7 @@ namespace SimpleDatabaseReplicator.UI
             btnCreateJob.Disable();
             emptyHint.Text("Select a table and click Compare to list the rows that differ between source and destination.");
             emptyHint.IsVisible = true;
-            lblStatusBar.Text("Connections swapped; select a table and compare.");
+            lblStatusBar.Text("Connections swapped; the table and key are kept. Compare again for the new direction.");
         }
 
         private async Task LoadTablesAsync()
@@ -527,7 +526,8 @@ namespace SimpleDatabaseReplicator.UI
                             }));
             }
 
-            grid.Columns(columns.ToArray());
+            // Columns() appends; SetColumns replaces the previous comparison's set.
+            grid.SetColumns(columns);
         }
 
         private void LogStatus(string text)
