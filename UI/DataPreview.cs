@@ -217,21 +217,7 @@ namespace SimpleDatabaseReplicator.UI
             sourceConnection.OnSelectionChanged(_ => OnEndpointChanged());
             targetConnection.OnSelectionChanged(_ => OnEndpointChanged());
 
-            swapConnections = Ui.SwapButton("Swap source and target", () =>
-            {
-                isSyncingConnections = true;
-                try
-                {
-                    Ui.SwapSelections(sourceConnection, targetConnection);
-                    SyncPair();
-                }
-                finally
-                {
-                    isSyncingConnections = false;
-                }
-
-                SetData(null);
-            });
+            swapConnections = Ui.SwapButton("Swap source and target", SwapPickerConnections);
 
             loadTables.Content(Ui.WithIcon(Icons.Database, "Load tables"));
             loadTables.OnClick(() => _ = LoadTablesAsync());
@@ -254,6 +240,50 @@ namespace SimpleDatabaseReplicator.UI
 
             return new StackPanel().Vertical().Spacing(8).Padding(12, 8)
                 .Children(Ui.Field("Connection pair", pairConnection), connectionRow);
+        }
+
+        /// <summary>
+        /// Reverses the comparison direction in place. The matching table list is symmetric,
+        /// so it survives the swap and only the direction-dependent comparison result is
+        /// discarded; the user can rerun Compare without reloading tables.
+        /// </summary>
+        private void SwapPickerConnections()
+        {
+            var info = replicationTaskInfo;
+            if (info != null)
+            {
+                (info.SourceConnectionId, info.DestinationConnectionId) =
+                    (info.DestinationConnectionId, info.SourceConnectionId);
+                (info.ConnectionStringSource, info.ConnectionStringDestination) =
+                    (info.ConnectionStringDestination, info.ConnectionStringSource);
+                (info.DbProviderSource, info.DbProviderDestination) =
+                    (info.DbProviderDestination, info.DbProviderSource);
+            }
+
+            isSyncingConnections = true;
+            try
+            {
+                Ui.SwapSelections(sourceConnection, targetConnection);
+                Ui.SyncConnectionPairSelection(pairConnection,
+                    sourceConnection.SelectedItem as StoredConnection,
+                    targetConnection.SelectedItem as StoredConnection);
+            }
+            finally
+            {
+                isSyncingConnections = false;
+            }
+
+            if (info == null)
+                return;
+
+            previewResult = null;
+            currentModifiedRows = null;
+            grid.ItemsSource = ItemsView.Create(new List<object[]>());
+            btnApplyChangesToDB.Disable();
+            btnCreateJob.Disable();
+            emptyHint.Text("Select a table and click Compare to list the rows that differ between source and destination.");
+            emptyHint.IsVisible = true;
+            lblStatusBar.Text("Connections swapped; select a table and compare.");
         }
 
         private async Task LoadTablesAsync()
