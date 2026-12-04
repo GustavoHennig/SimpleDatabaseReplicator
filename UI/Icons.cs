@@ -16,6 +16,7 @@ namespace SimpleDatabaseReplicator.UI
         public static IconTemplate Edit { get; } = Of("M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z");
         public static IconTemplate Duplicate { get; } = Of("M9 9h13v13H9zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1");
         public static IconTemplate Delete { get; } = Of("M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6");
+        public static IconTemplate Home { get; } = Of("M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10");
         public static IconTemplate Play { get; } = Of("M7 4l13 8-13 8z");
         public static IconTemplate Stop { get; } = Of("M6 6h12v12H6z");
         public static IconTemplate Transfer { get; } = Of("M8 3L4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4");

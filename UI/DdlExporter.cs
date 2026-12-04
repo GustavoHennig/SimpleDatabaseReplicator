@@ -99,7 +99,7 @@ namespace SimpleDatabaseReplicator.UI
                                     BuildScriptPane().GridPosition(0, 2))));
 
             ReloadCombos();
-            SchemaCompare.SelectSaved(cmbSource, source?.Id.ToString());
+            Ui.SelectConnection(cmbSource, source?.Id);
             cmbSource.OnSelectionChanged(_ => ResetSource());
             chkIncludeIndexes.OnCheckStateChanged(_ => InvalidateScript());
             chkIncludeFks.OnCheckStateChanged(_ => InvalidateScript());
@@ -113,10 +113,10 @@ namespace SimpleDatabaseReplicator.UI
             manage.Content(Ui.WithIcon(Icons.Plug, "Manage connections…"));
             manage.OnClick(() =>
             {
-                var sourceId = SelectedSource?.Id.ToString();
+                var selected = SelectedSource;
                 new ConnectionsManager().ShowDialog(this);
                 ReloadCombos();
-                SchemaCompare.SelectSaved(cmbSource, sourceId);
+                Ui.SelectConnection(cmbSource, selected?.Id);
                 ResetSource();
             });
 

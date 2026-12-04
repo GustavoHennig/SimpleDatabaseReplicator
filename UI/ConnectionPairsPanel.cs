@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
@@ -31,6 +32,7 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnNewJob;
         private readonly Button btnPgLogical;
 
+        private readonly TextBlock jobSummary = Ui.Hint("");
         private readonly Label editorHeader = new();
         private readonly TextBox txtName = new();
         private readonly ComboBox cmbSource = new();
@@ -174,11 +176,20 @@ namespace SimpleDatabaseReplicator.UI
                 .Spacing(12)
                 .Padding(20)
                 .Children(
-                    Ui.SectionHeader("Connection pairs", manageButton).DockTop(),
+                    Ui.SectionHeader("Connection pairs", jobSummary.CenterVertical(), manageButton).DockTop(),
                     body);
 
             this.WithTheme((_, _) => RefreshSummary());
             Reload();
+        }
+
+        /// <summary>Shows the saved job counts next to the section title.</summary>
+        public void ShowJobSummary(int total, int running, int failed)
+        {
+            var parts = new List<string> { $"{total} job{(total == 1 ? "" : "s")}" };
+            if (running > 0) parts.Add($"{running} running");
+            if (failed > 0) parts.Add($"{failed} with errors");
+            jobSummary.Text(string.Join(" · ", parts));
         }
 
         private static Button ActionButton(string text, IconTemplate icon, Action onClick)

@@ -17,9 +17,7 @@ namespace SimpleDatabaseReplicator.UI
     {
         private const string MonoFont = "Consolas";
 
-        private readonly ComboBox cmbPair = new();
-        private readonly ComboBox cmbSource = new();
-        private readonly ComboBox cmbTarget = new();
+        private readonly ConnectionPairPicker picker = new();
         private readonly CheckBox chkIncludePartitions = new();
         private readonly CheckBox chkIncludeIndexes = new();
         private readonly CheckBox chkIncludeFks = new();
@@ -31,28 +29,19 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnExport = new();
         private readonly Button btnCopy = new();
         private readonly Button btnCompareRows = new();
-        private readonly Button manage = new();
-        private Button swap;
-        private bool isSyncingConnections;
         private StoredConnection comparedSource;
         private StoredConnection comparedTarget;
         private readonly Label lblSummary = new();
         private readonly Label emptyHint = new();
 
         public SchemaCompare(StoredConnection source = null, StoredConnection target = null,
-            Action<StoredConnection, StoredConnection, Window> compareRows = null)
+            Action<StoredConnection, StoredConnection, Window> compareRows = null,
+            Action pairSaved = null)
         {
             chkIncludePartitions.Content("Table partitions");
             chkIncludeIndexes.Content("Indexes").Check();
             chkIncludeFks.Content("Foreign keys").Check();
             chkUseGuards.Content("IF EXISTS guards");
-
-            cmbPair.StretchHorizontal();
-            cmbPair.Placeholder("Select a saved pair (optional)…");
-            cmbSource.StretchHorizontal();
-            cmbTarget.StretchHorizontal();
-            cmbSource.Placeholder("Select the source…");
-            cmbTarget.Placeholder("Select the target…");
 
             rtbResults.IsReadOnly();
             rtbResults.FontFamily(MonoFont);
@@ -102,92 +91,29 @@ namespace SimpleDatabaseReplicator.UI
                             Ui.DialogFooter(closeButton).DockBottom(),
                             new Grid().Children(resultsTabs, emptyHint.CenterHorizontal().CenterVertical().IsHitTestVisible(false))));
 
-            ReloadCombos();
-            isSyncingConnections = true;
-            try
+            picker.SelectionChanged += InvalidateResult;
+            picker.PairSaved += pairSaved;
+            if (source != null || target != null)
             {
-                if (source != null || target != null)
-                {
-                    Ui.SelectConnection(cmbSource, source?.Id);
-                    if (target != null)
-                        Ui.SelectConnection(cmbTarget, target.Id);
-                    else if (Settings.Default.SchemaCompareTargetConnectionId != source?.Id.ToString())
-                        Ui.SelectConnection(cmbTarget, Settings.Default.SchemaCompareTargetConnectionId);
-                }
-                else
-                {
-                    Ui.SelectConnection(cmbSource, Settings.Default.SchemaCompareSourceConnectionId);
-                    Ui.SelectConnection(cmbTarget, Settings.Default.SchemaCompareTargetConnectionId);
-                }
-
-                Ui.SyncConnectionPairSelection(cmbPair, GetSelected(cmbSource), GetSelected(cmbTarget));
+                picker.SetConnections(source, target ?? (Settings.Default.SchemaCompareTargetConnectionId != source?.Id.ToString()
+                    ? Settings.Default.Connections.FirstOrDefault(c =>
+                        c.Id.ToString() == Settings.Default.SchemaCompareTargetConnectionId)
+                    : null));
             }
-            finally
+            else
             {
-                isSyncingConnections = false;
+                picker.SetConnections(
+                    Settings.Default.Connections.FirstOrDefault(c => c.Id.ToString() == Settings.Default.SchemaCompareSourceConnectionId),
+                    Settings.Default.Connections.FirstOrDefault(c => c.Id.ToString() == Settings.Default.SchemaCompareTargetConnectionId));
             }
 
-            cmbPair.OnSelectionChanged(_ => ApplySelectedPair());
-            cmbSource.OnSelectionChanged(_ => OnConnectionSelectionChanged());
-            cmbTarget.OnSelectionChanged(_ => OnConnectionSelectionChanged());
             chkIncludePartitions.OnCheckStateChanged(_ => InvalidateResult());
             chkIncludeIndexes.OnCheckStateChanged(_ => InvalidateResult());
             chkIncludeFks.OnCheckStateChanged(_ => InvalidateResult());
             chkUseGuards.OnCheckStateChanged(_ => InvalidateResult());
         }
 
-        private void ApplySelectedPair()
-        {
-            if (isSyncingConnections || cmbPair.SelectedItem is not ConnectionPair pair)
-                return;
-
-            isSyncingConnections = true;
-            try
-            {
-                Ui.SelectConnection(cmbSource, pair.SourceConnectionId);
-                Ui.SelectConnection(cmbTarget, pair.TargetConnectionId);
-            }
-            finally
-            {
-                isSyncingConnections = false;
-            }
-
-            InvalidateResult();
-        }
-
-        private void OnConnectionSelectionChanged()
-        {
-            if (isSyncingConnections)
-                return;
-
-            isSyncingConnections = true;
-            try
-            {
-                Ui.SyncConnectionPairSelection(cmbPair, GetSelected(cmbSource), GetSelected(cmbTarget));
-            }
-            finally
-            {
-                isSyncingConnections = false;
-            }
-
-            InvalidateResult();
-        }
-
-        private void SwapConnections()
-        {
-            isSyncingConnections = true;
-            try
-            {
-                Ui.SwapSelections(cmbSource, cmbTarget);
-                Ui.SyncConnectionPairSelection(cmbPair, GetSelected(cmbSource), GetSelected(cmbTarget));
-            }
-            finally
-            {
-                isSyncingConnections = false;
-            }
-
-            InvalidateResult();
-        }
+        private void SwapConnections() => picker.Swap();
 
         private void InvalidateResult()
         {
@@ -206,43 +132,10 @@ namespace SimpleDatabaseReplicator.UI
 
         private Element BuildConnectionsRow()
         {
-            manage.Content(Ui.WithIcon(Icons.Plug, "Manage connections…"));
-            manage.OnClick(() =>
-            {
-                var sourceId = GetSelected(cmbSource)?.Id;
-                var targetId = GetSelected(cmbTarget)?.Id;
-                new ConnectionsManager().ShowDialog(this);
-                isSyncingConnections = true;
-                try
-                {
-                    ReloadCombos();
-                    Ui.SelectConnection(cmbSource, sourceId);
-                    Ui.SelectConnection(cmbTarget, targetId);
-                    Ui.SyncConnectionPairSelection(cmbPair, GetSelected(cmbSource), GetSelected(cmbTarget));
-                }
-                finally
-                {
-                    isSyncingConnections = false;
-                }
-                InvalidateResult();
-            });
-
-            swap = Ui.SwapButton("Swap source and target", SwapConnections);
-
-            var row = new Grid();
-            row.Columns("*,Auto,*,Auto");
-            row.Spacing(10);
-            row.Children(
-                Ui.Field("Source", cmbSource).GridPosition(0, 0),
-                Ui.Field(" ", swap).GridPosition(0, 1),
-                Ui.Field("Target", cmbTarget).GridPosition(0, 2),
-                Ui.Field(" ", manage).GridPosition(0, 3));
-
-            var header = Ui.SectionHeader("Connections");
             var panel = new StackPanel();
             panel.Vertical();
             panel.Spacing(10);
-            panel.Children(header, Ui.Field("Connection pair", cmbPair), row);
+            panel.Children(Ui.SectionHeader("Connections"), picker);
             return panel;
         }
 
@@ -269,8 +162,8 @@ namespace SimpleDatabaseReplicator.UI
 
         private async Task BtnCompare_Click()
         {
-            var src = GetSelected(cmbSource);
-            var tgt = GetSelected(cmbTarget);
+            var src = picker.Source;
+            var tgt = picker.Target;
             if (src is null || tgt is null || src.Id == tgt.Id)
             {
                 Dialogs.Show("Select two different connections for Source and Target.");
@@ -389,11 +282,7 @@ namespace SimpleDatabaseReplicator.UI
 
         private void ToggleUi(bool enabled)
         {
-            cmbPair.IsEnabled(enabled && Settings.Default.ConnectionPairs.Count > 0);
-            cmbSource.IsEnabled(enabled);
-            cmbTarget.IsEnabled(enabled);
-            manage.IsEnabled(enabled);
-            swap.IsEnabled(enabled);
+            picker.SetEnabled(enabled);
             chkIncludePartitions.IsEnabled(enabled);
             chkIncludeIndexes.IsEnabled(enabled);
             chkIncludeFks.IsEnabled(enabled);
@@ -418,17 +307,5 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-        private void ReloadCombos()
-        {
-            var list = Settings.Default.Connections.OrderBy(c => c.Name).ToList();
-            cmbSource.ItemsSource = ItemsView.Create(list, ConnectionPair.FormatConnectionLabel);
-            cmbTarget.ItemsSource = ItemsView.Create(list, ConnectionPair.FormatConnectionLabel);
-            Ui.BindConnectionPairs(cmbPair);
-            cmbPair.IsEnabled(Settings.Default.ConnectionPairs.Count > 0);
-        }
-
-        private StoredConnection GetSelected(ComboBox combo) => combo.SelectedItem as StoredConnection;
-
-        internal static void SelectSaved(ComboBox combo, string id) => Ui.SelectConnection(combo, id);
     }
 }

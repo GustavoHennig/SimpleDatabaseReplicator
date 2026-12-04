@@ -26,7 +26,8 @@ using SimpleDatabaseReplicator.Util;
 namespace SimpleDatabaseReplicator.UI
 {
     /// <summary>
-    /// Main window: replication task list, colored operation log, command toolbar and menus.
+    /// Main window: the Home (connection pairs) and Jobs workspaces, a launcher for the
+    /// tool windows, colored operation log, command toolbar and menus.
     /// </summary>
     public class Main : Window
     {
@@ -41,11 +42,12 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Grid workspace = new();
         private UIElement homePage;
         private UIElement jobsPage;
-        private UIElement schemaPage;
         private Button homeButton;
         private Button jobsButton;
-        private Button schemaButton;
         private bool showingJobs;
+
+        /// <summary>Tool windows already open, so a launcher click reuses them instead of stacking new ones.</summary>
+        private readonly Dictionary<Type, Window> openTools = new();
 
         private GridView jobsGrid;
         private List<GridViewColumn<JobRow>> jobsGridColumns;
@@ -99,7 +101,7 @@ namespace SimpleDatabaseReplicator.UI
             this.OnClosing(e =>
             {
                 if (jobRows.Any(IsJobActive) &&
-                    !Dialogs.Confirm("Replication tasks are still running. Stop them and close anyway?", "Close"))
+                    !Dialogs.Confirm("Replication jobs are still running. Stop them and close anyway?", "Close"))
                 {
                     e.Cancel = true;
                     return;
@@ -143,18 +145,18 @@ namespace SimpleDatabaseReplicator.UI
 
         private void CreateCommands()
         {
-            Register("main.new", "New task", Icons.Add, () => { ShowJobs(); AddJob(); }, "Create a new replication task");
-            Register("main.edit", "Edit", Icons.Edit, () => EditSelected(), "Edit the selected task", CanEditSelected);
-            Register("main.duplicate", "Duplicate", Icons.Duplicate, () => DuplicateSelected(), "Create a copy of the selected task", CanEditSelected);
-            Register("main.delete", "Delete", Icons.Delete, () => DeleteSelected(), "Delete the selected task", CanEditSelected);
-            Register("main.run", "Run checked", Icons.Play, () => RunChecked(), "Run every task marked with a check",
+            Register("main.new", "New job", Icons.Add, () => { ShowJobs(); AddJob(); }, "Create a new replication job");
+            Register("main.edit", "Edit", Icons.Edit, () => EditSelected(), "Edit the selected job", CanEditSelected);
+            Register("main.duplicate", "Duplicate", Icons.Duplicate, () => DuplicateSelected(), "Create a copy of the selected job", CanEditSelected);
+            Register("main.delete", "Delete", Icons.Delete, () => DeleteSelected(), "Delete the selected job", CanEditSelected);
+            Register("main.run", "Run checked", Icons.Play, () => RunChecked(), "Run every job marked with a check",
                 () => jobRows.Any(CanRunChecked));
             Register("main.abort", "Abort", Icons.Stop, () => AbortAll(), "Stop all running tasks", () => jobRows.Any(IsJobActive));
-            Register("main.preview", "Preview changes", Icons.Eye, () => PreviewSelected(), "Compare source and destination data of the selected task", () => SelectedRow() != null);
-            Register("main.schemaCompare", "Schema compare", Icons.Compare, () => OpenSchemaCompare(), "Compare two schemas and generate the alignment script");
+            Register("main.preview", "Preview changes", Icons.Eye, () => PreviewSelected(), "Compare source and destination data of the selected job", () => SelectedRow() != null);
+            Register("main.schemaCompare", "Compare schemas", Icons.Compare, () => OpenSchemaCompare(), "Compare two schemas and generate the alignment script");
             Register("main.dataCompare", "Data compare", Icons.Eye, () => OpenDataCompare(), "Compare rows between saved connections");
-            Register("main.ddlExporter", "DDL export", Icons.Script, () => OpenTool(() => new DdlExporter()), "Export CREATE TABLE scripts from a database");
             Register("main.connections", "Connections", Icons.Plug, () => OpenConnections(), "Manage the saved database connections");
+            Register("main.ddlExporter", "DDL export", Icons.Script, () => OpenDdlExporter(), "Export CREATE TABLE scripts from a database");
             Register("main.pglogical", "pglogical", Icons.Link, () => OpenPgLogical(), "Manage bidirectional PostgreSQL replication with pglogical");
             Register("main.settings", "Settings", Icons.Settings, () => OpenSettings(), "Application settings");
             Register("main.exportSettings", "Export settings...", Icons.Export, () => new SettingsExportImportDialog(isExport: true).ShowDialog(this), "Save tasks, connections and preferences to a file");
@@ -179,7 +181,6 @@ namespace SimpleDatabaseReplicator.UI
 
             var toolsMenu = new Menu()
                 .Item(CommandById("main.connections"))
-                .Item(CommandById("main.preview"))
                 .Item(CommandById("main.dataCompare"))
                 .Item(CommandById("main.schemaCompare"))
                 .Item(CommandById("main.ddlExporter"))
@@ -228,22 +229,43 @@ namespace SimpleDatabaseReplicator.UI
         private Element BuildWorkspaceNavigation()
         {
             const int navigationWidth = 150;
-            homeButton = Ui.DialogButton("Home", ShowHome, null, navigationWidth);
-            jobsButton = Ui.DialogButton("Replication jobs", ShowJobs, Icons.Play, navigationWidth);
-            schemaButton = Ui.DialogButton("Schema & DDL", () => ShowPage(schemaPage), Icons.Compare, navigationWidth);
-            return new StackPanel().Vertical().Spacing(6).Padding(12, 8).Width(174)
-                .Children(homeButton,
-                    Ui.DialogButton("Connections", () => OpenConnections(), Icons.Plug, navigationWidth),
-                    schemaButton,
-                    Ui.DialogButton("Data compare", () => OpenDataCompare(), Icons.Eye, navigationWidth),
-                    jobsButton,
-                    Ui.DialogButton("pglogical", () => OpenPgLogical(), Icons.Link, navigationWidth),
-                    Ui.DialogButton("Settings", OpenSettings, Icons.Settings, navigationWidth));
+            homeButton = Ui.DialogButton("Home", ShowHome, Icons.Home, navigationWidth);
+            jobsButton = Ui.DialogButton("Jobs", ShowJobs, Icons.Play, navigationWidth);
+            var settings = Ui.DialogButton("Settings", OpenSettings, Icons.Settings, navigationWidth);
+
+            // Pages are part of the workspace and get marked as the current one; tools open
+            // their own window. The two groups are labelled so the behaviors never mix.
+            var pages = new StackPanel();
+            pages.Vertical();
+            pages.Spacing(6);
+            pages.Children(Ui.Caption("Workspace"), homeButton, jobsButton,
+                Ui.Caption("Tools"),
+                Ui.DialogButton("Compare schemas", () => OpenSchemaCompare(), Icons.Compare, navigationWidth),
+                Ui.DialogButton("Data compare", () => OpenDataCompare(), Icons.Eye, navigationWidth),
+                Ui.DialogButton("DDL export", () => OpenDdlExporter(), Icons.Script, navigationWidth),
+                Ui.DialogButton("pglogical", () => OpenPgLogical(), Icons.Link, navigationWidth),
+                Ui.DialogButton("Connections", () => OpenConnections(), Icons.Plug, navigationWidth));
+
+            var footer = new StackPanel();
+            footer.Vertical();
+            footer.Spacing(8);
+            footer.Children(Ui.Divider(), settings);
+
+            return new DockPanel()
+                .Padding(12, 8)
+                .Width(174)
+                .Children(pages.DockTop(), footer.DockBottom());
+        }
+
+        /// <summary>Highlights the page button the workspace is showing instead of disabling it.</summary>
+        private static void MarkCurrent(Button button, bool isCurrent)
+        {
+            button.WithTheme((theme, element) =>
+                ((Button)element).Background(isCurrent ? theme.Palette.SelectionBackground : theme.Palette.ControlBackground), true);
         }
 
         private Element BuildWorkspace()
         {
-            const int actionWidth = 170;
             homePairsPanel = new ConnectionPairsPanel(
                 compareSchemas: (source, target) => OpenSchemaCompare(source, target),
                 compareRows: (source, target) => OpenDataCompare(source, target),
@@ -253,28 +275,9 @@ namespace SimpleDatabaseReplicator.UI
             homePage = homePairsPanel;
 
             jobsPage = new DockPanel().LastChildFill().Children(BuildToolbar().DockTop(), BuildBody());
-            schemaPage = new StackPanel().Vertical().Spacing(12).Padding(20).Children(
-                new Label().Text("Schema & DDL").SemiBold(),
-                Ui.DialogButton("Compare schemas", () => OpenSchemaCompare(), Icons.Compare, actionWidth).Left(),
-                Ui.DialogButton("Export DDL", () => OpenDdlExporter(), Icons.Script, actionWidth).Left());
-            workspace.Children(homePage, jobsPage, schemaPage);
+            workspace.Children(homePage, jobsPage);
             ShowHome();
             return workspace;
-        }
-
-        private void ShowHome() => ShowPage(homePage);
-
-        private void ShowJobs() => ShowPage(jobsPage);
-
-        private void ShowPage(UIElement page)
-        {
-            showingJobs = page == jobsPage;
-            homePage.IsVisible = page == homePage;
-            jobsPage.IsVisible = showingJobs;
-            schemaPage.IsVisible = page == schemaPage;
-            homeButton.IsEnabled(page != homePage);
-            jobsButton.IsEnabled(!showingJobs);
-            schemaButton.IsEnabled(page != schemaPage);
         }
 
         private Element BuildBody()
@@ -288,6 +291,19 @@ namespace SimpleDatabaseReplicator.UI
 
             ApplyDefaultSplit();
             return jobsBody;
+        }
+
+        private void ShowHome() => ShowPage(homePage);
+
+        private void ShowJobs() => ShowPage(jobsPage);
+
+        private void ShowPage(UIElement page)
+        {
+            showingJobs = page == jobsPage;
+            homePage.IsVisible = page == homePage;
+            jobsPage.IsVisible = showingJobs;
+            MarkCurrent(homeButton, page == homePage);
+            MarkCurrent(jobsButton, showingJobs);
         }
 
         private void ShowLog(bool visible)
@@ -321,7 +337,7 @@ namespace SimpleDatabaseReplicator.UI
                             Ui.Link("Check all", () => SetAllChecked(true)),
                             Ui.Link("Uncheck all", () => SetAllChecked(false)))
                         .DockRight(),
-                    new Label().Text("Replication tasks").SemiBold());
+                    new Label().Text("Replication jobs").SemiBold());
 
             toggleLogButton.Content(Ui.WithIcon(null, "Show log"));
             toggleLogButton.OnClick(() => ShowLog(!logVisible));
@@ -615,10 +631,11 @@ namespace SimpleDatabaseReplicator.UI
             int runningCount = jobRows.Count(IsJobActive);
             int failedCount = jobRows.Count(r => r.Job.Errors.Count > 0);
 
-            var parts = new List<string> { Plural(jobRows.Count, "task") };
-            if (checkedCount > 0) parts.Add(Plural(checkedCount, "checked task"));
-            if (failedCount > 0) parts.Add(Plural(failedCount, "task with errors"));
+            var parts = new List<string> { Plural(jobRows.Count, "job") };
+            if (checkedCount > 0) parts.Add(Plural(checkedCount, "checked job"));
+            if (failedCount > 0) parts.Add(Plural(failedCount, "job with errors"));
             statusLabel.Text(string.Join("   ", parts));
+            homePairsPanel?.ShowJobSummary(jobRows.Count, runningCount, failedCount);
             if (runningCount != lastRunningCount)
             {
                 lastRunningCount = runningCount;
@@ -757,7 +774,7 @@ namespace SimpleDatabaseReplicator.UI
             var toRun = jobRows.Where(CanRunChecked).ToList();
             if (toRun.Count == 0)
             {
-                Dialogs.Show("Mark at least one task with a check to run it.");
+                Dialogs.Show("Mark at least one job with a check to run it.");
                 return;
             }
 
@@ -805,7 +822,7 @@ namespace SimpleDatabaseReplicator.UI
 
             foreach (var row in running)
                 row.RunCancellation?.Cancel();
-            LogStatus($"Abort requested for {running.Count} task(s)...");
+            LogStatus($"Abort requested for {running.Count} job(s)...");
         }
 
         private void PreviewSelected()
@@ -822,13 +839,30 @@ namespace SimpleDatabaseReplicator.UI
             });
         }
 
-        private void OpenTool(Func<Window> factory)
+        /// <summary>
+        /// Opens a tool window. Without arguments an already open window of that tool is
+        /// reused; with arguments a new one opens, since it starts from different connections.
+        /// </summary>
+        private void OpenTool<T>(Func<T> factory, bool reuseOpen = true) where T : Window
         {
-            Ui.Guard(() => factory().Show(this));
+            Ui.Guard(() =>
+            {
+                if (reuseOpen && openTools.TryGetValue(typeof(T), out var open))
+                {
+                    open.Activate();
+                    return;
+                }
+
+                var window = factory();
+                openTools[typeof(T)] = window;
+                window.OnClosing(_ => openTools.Remove(typeof(T)));
+                window.Show(this);
+            });
         }
 
         private void OpenSchemaCompare(StoredConnection source = null, StoredConnection target = null)
-            => OpenTool(() => new SchemaCompare(source, target, OpenDataCompare));
+            => OpenTool(() => new SchemaCompare(source, target, OpenDataCompare, homePairsPanel.Reload),
+                reuseOpen: source == null && target == null);
 
         private void OpenDataCompare(StoredConnection source = null, StoredConnection target = null, Window previous = null)
             => OpenTool(() => new DataPreview(source, target, (draft, owner) =>
@@ -843,7 +877,8 @@ namespace SimpleDatabaseReplicator.UI
                         Activate();
                     });
                 return true;
-            }, standalone: true));
+            }, standalone: true, pairSaved: homePairsPanel.Reload),
+                reuseOpen: source == null && target == null);
 
         private void CreateJobFromPair(StoredConnection source, StoredConnection target, string pairName)
         {
@@ -860,10 +895,11 @@ namespace SimpleDatabaseReplicator.UI
         }
 
         private void OpenDdlExporter(StoredConnection source = null)
-            => OpenTool(() => new DdlExporter(source));
+            => OpenTool(() => new DdlExporter(source), reuseOpen: source == null);
 
         private void OpenPgLogical(StoredConnection connectionA = null, StoredConnection connectionB = null)
-            => OpenTool(() => new PgLogicalReplicationManager(EditNewJob, connectionA, connectionB));
+            => OpenTool(() => new PgLogicalReplicationManager(EditNewJob, connectionA, connectionB),
+                reuseOpen: connectionA == null && connectionB == null);
 
         private void OpenConnections(StoredConnection connection = null)
         {

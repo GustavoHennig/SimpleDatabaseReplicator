@@ -42,13 +42,8 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnApplyChangesToDB = new();
         private readonly Button btnAbort = new();
         private readonly Button btnCreateJob = new();
-        private readonly ComboBox pairConnection = new();
-        private readonly ComboBox sourceConnection = new();
-        private readonly ComboBox targetConnection = new();
-        private Button swapConnections;
+        private ConnectionPairPicker picker;
         private readonly Button loadTables = new();
-        private Button manageConnections;
-        private bool isSyncingConnections;
         private readonly bool standalone;
         private readonly Label lblStatusBar = new();
         private readonly Label emptyHint = new();
@@ -56,7 +51,8 @@ namespace SimpleDatabaseReplicator.UI
         private GridView grid;
 
         public DataPreview(StoredConnection source = null, StoredConnection target = null,
-            Func<ReplicationTaskInfo, Window, bool> createJob = null, bool standalone = false)
+            Func<ReplicationTaskInfo, Window, bool> createJob = null, bool standalone = false,
+            Action pairSaved = null)
         {
             this.standalone = standalone;
             messageHandler = new MessageHandler(marshal => MarshalToUi(marshal), LogStatus, LogError);
@@ -68,7 +64,6 @@ namespace SimpleDatabaseReplicator.UI
             btnApplyChangesToDB.Content(Ui.WithIcon(Icons.Transfer, "Apply to destination"));
             btnApplyChangesToDB.OnClick(() => _ = ApplyChangesToDB_Click());
             btnApplyChangesToDB.Disable();
-            btnApplyChangesToDB.IsVisible = !standalone;
             btnCreateJob.Content(Ui.WithIcon(Icons.Add, "Create job from comparison"));
             btnCreateJob.IsVisible = createJob != null;
             btnCreateJob.Disable();
@@ -109,7 +104,7 @@ namespace SimpleDatabaseReplicator.UI
 
             var layout = new DockPanel().LastChildFill();
             if (standalone)
-                layout.Children(BuildConnectionPicker(source, target).DockTop());
+                layout.Children(BuildConnectionPicker(source, target, pairSaved).DockTop());
             layout.Children(BuildToolbar().DockTop(),
                 BuildStatusBar().DockBottom(),
                 new Grid().Children(grid, emptyHint.CenterHorizontal().CenterVertical().IsHitTestVisible(false)));
@@ -143,103 +138,17 @@ namespace SimpleDatabaseReplicator.UI
             return bar;
         }
 
-        private Element BuildConnectionPicker(StoredConnection source, StoredConnection target)
+        private Element BuildConnectionPicker(StoredConnection source, StoredConnection target, Action pairSaved)
         {
-            void SyncPair()
-            {
-                Ui.SyncConnectionPairSelection(pairConnection,
-                    sourceConnection.SelectedItem as StoredConnection,
-                    targetConnection.SelectedItem as StoredConnection);
-            }
-
-            void Reload(StoredConnection selectedSource, StoredConnection selectedTarget)
-            {
-                isSyncingConnections = true;
-                try
-                {
-                    var connections = Settings.Default.Connections.OrderBy(connection => connection.Name).ToList();
-                    sourceConnection.ItemsSource = ItemsView.Create(connections, ConnectionPair.FormatConnectionLabel);
-                    targetConnection.ItemsSource = ItemsView.Create(connections, ConnectionPair.FormatConnectionLabel);
-                    Ui.BindConnectionPairs(pairConnection);
-                    pairConnection.IsEnabled(Settings.Default.ConnectionPairs.Count > 0);
-                    Ui.SelectConnection(sourceConnection, selectedSource?.Id);
-                    Ui.SelectConnection(targetConnection, selectedTarget?.Id);
-                    SyncPair();
-                }
-                finally
-                {
-                    isSyncingConnections = false;
-                }
-            }
-
-            pairConnection.StretchHorizontal().Placeholder("Select a saved pair (optional)…");
-            sourceConnection.StretchHorizontal().Placeholder("Choose a source…");
-            targetConnection.StretchHorizontal().Placeholder("Choose a target…");
-            Reload(source, target);
-
-            pairConnection.OnSelectionChanged(_ =>
-            {
-                if (isSyncingConnections || pairConnection.SelectedItem is not ConnectionPair pair)
-                    return;
-
-                isSyncingConnections = true;
-                try
-                {
-                    Ui.SelectConnection(sourceConnection, pair.SourceConnectionId);
-                    Ui.SelectConnection(targetConnection, pair.TargetConnectionId);
-                }
-                finally
-                {
-                    isSyncingConnections = false;
-                }
-
-                SetData(null);
-            });
-
-            void OnEndpointChanged()
-            {
-                if (isSyncingConnections)
-                    return;
-
-                isSyncingConnections = true;
-                try
-                {
-                    SyncPair();
-                }
-                finally
-                {
-                    isSyncingConnections = false;
-                }
-
-                SetData(null);
-            }
-
-            sourceConnection.OnSelectionChanged(_ => OnEndpointChanged());
-            targetConnection.OnSelectionChanged(_ => OnEndpointChanged());
-
-            swapConnections = Ui.SwapButton("Swap source and target", SwapPickerConnections);
+            picker = new ConnectionPairPicker(trailing: loadTables);
+            picker.SetConnections(source, target);
+            picker.SelectionChanged += () => SetData(null);
+            picker.PairSaved += pairSaved;
 
             loadTables.Content(Ui.WithIcon(Icons.Database, "Load tables"));
             loadTables.OnClick(() => _ = LoadTablesAsync());
-            manageConnections = Ui.DialogButton("Manage connections", () =>
-            {
-                var selectedSource = sourceConnection.SelectedItem as StoredConnection;
-                var selectedTarget = targetConnection.SelectedItem as StoredConnection;
-                new ConnectionsManager().ShowDialog(this);
-                SetData(null);
-                Reload(selectedSource, selectedTarget);
-            }, Icons.Plug, 152);
 
-            var connectionRow = new Grid().Columns("*,Auto,*,Auto,Auto").Spacing(8)
-                .Children(
-                    Ui.Field("Source", sourceConnection).GridPosition(0, 0),
-                    Ui.Field(" ", swapConnections).GridPosition(0, 1),
-                    Ui.Field("Target", targetConnection).GridPosition(0, 2),
-                    Ui.Field(" ", loadTables).GridPosition(0, 3),
-                    Ui.Field(" ", manageConnections).GridPosition(0, 4));
-
-            return new StackPanel().Vertical().Spacing(8).Padding(12, 8)
-                .Children(Ui.Field("Connection pair", pairConnection), connectionRow);
+            return new StackPanel().Vertical().Spacing(8).Padding(12, 8).Children(picker);
         }
 
         /// <summary>
@@ -260,18 +169,8 @@ namespace SimpleDatabaseReplicator.UI
                     (info.DbProviderDestination, info.DbProviderSource);
             }
 
-            isSyncingConnections = true;
-            try
-            {
-                Ui.SwapSelections(sourceConnection, targetConnection);
-                Ui.SyncConnectionPairSelection(pairConnection,
-                    sourceConnection.SelectedItem as StoredConnection,
-                    targetConnection.SelectedItem as StoredConnection);
-            }
-            finally
-            {
-                isSyncingConnections = false;
-            }
+            // Without raising SelectionChanged, so the loaded table list survives the swap.
+            picker.Swap(raise: false);
 
             if (info == null)
                 return;
@@ -288,8 +187,8 @@ namespace SimpleDatabaseReplicator.UI
 
         private async Task LoadTablesAsync()
         {
-            if (sourceConnection.SelectedItem is not StoredConnection source ||
-                targetConnection.SelectedItem is not StoredConnection target || source.Id == target.Id)
+            if (picker.Source is not StoredConnection source ||
+                picker.Target is not StoredConnection target || source.Id == target.Id)
             {
                 Dialogs.Show("Select two different connections.");
                 return;
@@ -420,12 +319,8 @@ namespace SimpleDatabaseReplicator.UI
             btnAbort.IsEnabled(busy);
             btnApplyChangesToDB.IsEnabled(!busy && previewResult?.ModifiedRows?.Count > 0);
             cmbTables.IsEnabled(!busy);
-            pairConnection.IsEnabled(!busy && Settings.Default.ConnectionPairs.Count > 0);
-            sourceConnection.IsEnabled(!busy);
-            targetConnection.IsEnabled(!busy);
-            swapConnections?.IsEnabled(!busy);
+            picker?.SetEnabled(!busy);
             loadTables.IsEnabled(!busy);
-            manageConnections?.IsEnabled(!busy);
             btnCreateJob.IsEnabled(!busy && previewResult != null);
         }
 
