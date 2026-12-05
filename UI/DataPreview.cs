@@ -34,8 +34,8 @@ namespace SimpleDatabaseReplicator.UI
         private readonly SemaphoreSlim schemaLoadGate = new(1, 1);
         private bool isBusy;
 
-        private readonly ComboBox cmbTables = new();
-        private readonly ComboBox cmbFilterFields = new();
+        private readonly SearchableComboBox cmbTables = new();
+        private readonly SearchableComboBox cmbFilterFields = new();
         private readonly TextBox txtFilterMin = new();
         private readonly TextBox txtFilterMax = new();
         private readonly Button btnRunComparison = new();
@@ -91,9 +91,7 @@ namespace SimpleDatabaseReplicator.UI
             cmbTables.Width(220);
             cmbTables.Placeholder("Select a table…");
             cmbTables.OnSelectionChanged(_ => CmbTables_SelectedIndexChanged());
-            Ui.EnableTypeAhead(cmbTables);
             cmbFilterFields.Width(160);
-            Ui.EnableTypeAhead(cmbFilterFields);
             txtFilterMin.Width(90);
             txtFilterMin.Placeholder("min");
             txtFilterMax.Width(90);
@@ -293,7 +291,7 @@ namespace SimpleDatabaseReplicator.UI
                 .Where(t => t.Checked)
                 .Select(t => t.FormattedTableName)
                 .ToList() ?? new List<string>();
-            cmbTables.ItemsSource = ItemsView.Create(tableNames);
+            cmbTables.Items(tableNames);
 
             if (tableNames.Count > 0)
                 cmbTables.SelectedIndex = 0;
@@ -576,7 +574,7 @@ namespace SimpleDatabaseReplicator.UI
         private void BindKeyFields(TableInfo table)
         {
             var items = table?.Columns.Select(column => column.Name).ToList() ?? new List<string>();
-            cmbFilterFields.ItemsSource = ItemsView.Create(items);
+            cmbFilterFields.Items(items);
             cmbFilterFields.SelectedIndex = items.IndexOf(table?.ColumnKeyName);
         }
 
