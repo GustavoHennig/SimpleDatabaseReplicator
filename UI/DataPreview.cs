@@ -19,8 +19,16 @@ namespace SimpleDatabaseReplicator.UI
     {
         private const string MonoFont = "Consolas";
 
+        // Column widths in DIPs. Unlike the Star widths used before, fixed widths let the
+        // grid resize one column on its own; it scrolls sideways when they do not fit.
+        private const double OperationColumnWidth = 90;
+        private const double OperationColumnMinWidth = 70;
+        private const double DataColumnWidth = 140;
+        private const double DataColumnMinWidth = 60;
+
         private ReplicationTaskInfo replicationTaskInfo;
-        private List<TableRow> currentModifiedRows;
+        // Headers of the columns currently registered in the grid.
+        private List<string> gridColumnNames = new();
 
         private readonly Replicator replicator;
         private ReplicationPreviewResult previewResult;
@@ -111,7 +119,7 @@ namespace SimpleDatabaseReplicator.UI
                 .Content(layout);
 
             // Placeholder so the grid renders before the first preview.
-            grid.ItemsSource = ItemsView.Create(new List<object[]>());
+            grid.ItemsSource = ItemsView.Create(new List<PreviewRow>());
         }
 
         private Element BuildToolbar()
@@ -173,8 +181,7 @@ namespace SimpleDatabaseReplicator.UI
                 return;
 
             previewResult = null;
-            currentModifiedRows = null;
-            grid.ItemsSource = ItemsView.Create(new List<object[]>());
+            grid.ItemsSource = ItemsView.Create(new List<PreviewRow>());
             btnApplyChangesToDB.Disable();
             btnCreateJob.Disable();
             emptyHint.Text("Select a table and click Compare to list the rows that differ between source and destination.");
@@ -330,8 +337,7 @@ namespace SimpleDatabaseReplicator.UI
                 return;
             }
             previewResult = null;
-            currentModifiedRows = null;
-            grid.ItemsSource = ItemsView.Create(new List<object[]>());
+            grid.ItemsSource = ItemsView.Create(new List<PreviewRow>());
             emptyHint.IsVisible = false;
 
             cancellationTokenSource = new CancellationTokenSource();
@@ -412,15 +418,12 @@ namespace SimpleDatabaseReplicator.UI
 
             if (modifiedRows == null || modifiedRows.Count == 0)
             {
-                currentModifiedRows = null;
-                grid.ItemsSource = ItemsView.Create(new List<object[]>());
+                grid.ItemsSource = ItemsView.Create(new List<PreviewRow>());
                 emptyHint.IsVisible = true;
                 emptyHint.Text($"No differences found between source and destination for {tableInfo.FormattedTableName}.");
                 lblStatusBar.Text("No differences found.");
                 return;
             }
-
-            currentModifiedRows = modifiedRows;
 
             // Build the dynamic column list: Operation + key column(s) + all data columns.
             var columnNames = new List<string> { "Operation" };
@@ -454,12 +457,21 @@ namespace SimpleDatabaseReplicator.UI
                 }
             }
 
-            // One row (object[]) per difference; index i aligns with currentModifiedRows[i].
-            var rows = new List<object[]>();
+            // One PreviewRow per difference, holding the text and the raw source value of
+            // every grid column.
+            var rows = new List<PreviewRow>();
             foreach (TableRow row in modifiedRows)
             {
+                var texts = new string[columnNames.Count];
                 var values = new object[columnNames.Count];
-                values[0] = row.NotExistsInDestination ? "INSERT" : "UPDATE";
+                var previewRow = new PreviewRow
+                {
+                    Source = row,
+                    Operation = row.NotExistsInDestination ? "INSERT" : "UPDATE",
+                    Texts = texts,
+                    Values = values
+                };
+                texts[0] = previewRow.Operation;
                 previewResult.TableDestination.Data.TryGetValue(row.KeyValue, out var targetRow);
 
                 for (int c = 1; c < columnNames.Count; c++)
@@ -468,15 +480,22 @@ namespace SimpleDatabaseReplicator.UI
                     if (!row.Data.TryGetValue(columnName, out var cell))
                         continue;
 
+                    values[c] = cell.Value;
                     var sourceValue = FormatPreviewValue(cell.Value);
-                    values[c] = cell.IsDifferent && targetRow != null && targetRow.Data.TryGetValue(columnName, out var targetCell)
+                    texts[c] = cell.IsDifferent && targetRow != null && targetRow.Data.TryGetValue(columnName, out var targetCell)
                         ? $"{FormatPreviewValue(targetCell.Value)} → {sourceValue}"
                         : sourceValue;
                 }
-                rows.Add(values);
+                rows.Add(previewRow);
             }
 
-            BuildGridColumns(columnNames);
+            // Keep the columns when the layout did not change (the same table compared
+            // again): so do the widths the user adjusted and the active sort.
+            if (!gridColumnNames.SequenceEqual(columnNames))
+            {
+                BuildGridColumns(columnNames);
+                gridColumnNames = columnNames;
+            }
             grid.ItemsSource = ItemsView.Create(rows);
             emptyHint.IsVisible = false;
 
@@ -484,44 +503,62 @@ namespace SimpleDatabaseReplicator.UI
             int updates = modifiedRows.Count(r => !r.NotExistsInDestination);
             lblStatusBar.Text(
                 $"{modifiedRows.Count} differences: {inserts} insert(s), {updates} update(s). " +
-                "Changed values show target → source.");
+                "Changed values show target → source. Click a column header to sort.");
         }
 
         private void BuildGridColumns(List<string> columnNames)
         {
-            var columns = new List<GridViewColumn<object[]>>();
+            // A table that fits keeps filling the grid, as it did with Star widths. The two
+            // pixels left out absorb the rounding of the border at fractional scaling.
+            double available = Math.Floor(
+                grid.Bounds.Width - 2 * grid.BorderThickness - grid.Padding.HorizontalThickness - 2) - OperationColumnWidth;
+            double dataColumnWidth = available > 0 && !double.IsInfinity(available)
+                ? Math.Max(DataColumnWidth, available / Math.Max(1, columnNames.Count - 1))
+                : DataColumnWidth;
+
+            var columns = new List<GridViewColumn<PreviewRow>>();
 
             for (int c = 0; c < columnNames.Count; c++)
             {
                 int columnIndex = c;
                 bool isOperation = c == 0;
-                columns.Add(
-                    new GridViewColumn<object[]>()
-                        .Header(columnNames[c])
-                        .StarWidth(isOperation ? 1 : 3, isOperation ? 90 : 80)
-                        .Template(
-                            (ctx) => new TextBlock { FontFamily = MonoFont },
-                            (TextBlock block, object[] row, int rowIdx, TemplateContext tctx) =>
-                            {
-                                block.Text(row[columnIndex] as string ?? Convert.ToString(row[columnIndex]));
-                                var tableRow = currentModifiedRows != null && rowIdx < currentModifiedRows.Count
-                                    ? currentModifiedRows[rowIdx]
-                                    : null;
-                                if (isOperation)
-                                {
-                                    block.Foreground(((string)row[0]) == "INSERT" ? Ui.SuccessColor : Ui.AccentColor);
-                                }
-                                else if (tableRow != null &&
-                                    tableRow.Data.TryGetValue(columnNames[columnIndex], out var cell) &&
-                                    cell.IsDifferent)
-                                {
-                                    block.Foreground(Ui.ErrorColor);
-                                }
-                                else
-                                {
-                                    block.Foreground(normalTextColor);
-                                }
-                            }));
+                string columnName = columnNames[c];
+                var column = new GridViewColumn<PreviewRow>()
+                    .Header(columnName)
+                    .PixelWidth(
+                        isOperation ? OperationColumnWidth : dataColumnWidth,
+                        isOperation ? OperationColumnMinWidth : DataColumnMinWidth);
+
+                // The operation sorts as text; the other columns by the stored value, so
+                // numbers and dates keep their order and NULL comes first.
+                if (isOperation)
+                {
+                    column.SortBy(row => row.Operation);
+                }
+                else
+                {
+                    column.SortBy(row => row.Values[columnIndex], DbValueComparer.Instance);
+                }
+
+                column.Template(
+                    (ctx) => new TextBlock { FontFamily = MonoFont },
+                    (TextBlock block, PreviewRow row, int _, TemplateContext _) =>
+                    {
+                        block.Text(row.Texts[columnIndex]);
+                        if (isOperation)
+                        {
+                            block.Foreground(row.Operation == "INSERT" ? Ui.SuccessColor : Ui.AccentColor);
+                        }
+                        else if (row.Source.Data.TryGetValue(columnName, out var cell) && cell.IsDifferent)
+                        {
+                            block.Foreground(Ui.ErrorColor);
+                        }
+                        else
+                        {
+                            block.Foreground(normalTextColor);
+                        }
+                    });
+                columns.Add(column);
             }
 
             // Columns() appends; SetColumns replaces the previous comparison's set.
@@ -560,10 +597,9 @@ namespace SimpleDatabaseReplicator.UI
         private void CmbTables_SelectedIndexChanged()
         {
             previewResult = null;
-            currentModifiedRows = null;
             btnCreateJob.Disable();
             btnApplyChangesToDB.Disable();
-            grid.ItemsSource = ItemsView.Create(new List<object[]>());
+            grid.ItemsSource = ItemsView.Create(new List<PreviewRow>());
             emptyHint.Text("Select a table and click Compare to list the rows that differ between source and destination.");
             emptyHint.IsVisible = true;
             var tableInfo = GetSelectedTableInfo();
@@ -703,8 +739,7 @@ namespace SimpleDatabaseReplicator.UI
 
                 // The preview is consumed: force a fresh comparison before applying again.
                 previewResult = null;
-                currentModifiedRows = null;
-                grid.ItemsSource = ItemsView.Create(new List<object[]>());
+                grid.ItemsSource = ItemsView.Create(new List<PreviewRow>());
                 emptyHint.IsVisible = true;
                 emptyHint.Text("Changes applied. Click Compare again to verify the remaining differences.");
                 lblStatusBar.Text = $"Applied {rows.Count} change(s) to '{DestinationName}'.";
@@ -741,6 +776,69 @@ namespace SimpleDatabaseReplicator.UI
             // as soon as the running database call notices the cancellation.
             lblStatusBar.Text("Cancelling…");
             cancellationTokenSource.Cancel();
+        }
+
+        /// <summary>
+        /// One difference shown by the grid. It carries its own source row and texts because
+        /// the grid sorts its own view: the index handed to a cell template is the sorted
+        /// position, not the position in the comparison result.
+        /// </summary>
+        private sealed class PreviewRow
+        {
+            public TableRow Source;
+            public string Operation;
+            public string[] Texts;
+            // Raw source value of each grid column, the sort key of the column.
+            public object[] Values;
+        }
+
+        /// <summary>
+        /// Orders raw database values for the grid sort: NULL first, then values of one type
+        /// by their own order, and whatever cannot be compared directly by its formatted text.
+        /// </summary>
+        private sealed class DbValueComparer : IComparer<object>
+        {
+            public static readonly DbValueComparer Instance = new();
+
+            public int Compare(object x, object y)
+            {
+                bool xIsNull = IsNull(x);
+                bool yIsNull = IsNull(y);
+                if (xIsNull || yIsNull)
+                {
+                    return xIsNull == yIsNull ? 0 : xIsNull ? -1 : 1;
+                }
+
+                if (x is string xText && y is string yText)
+                {
+                    return Math.Sign(string.Compare(xText, yText, StringComparison.CurrentCultureIgnoreCase));
+                }
+
+                if (x.GetType() == y.GetType() && x is IComparable comparable)
+                {
+                    return Math.Sign(comparable.CompareTo(y));
+                }
+
+                // SQLite keeps integers and reals in the same column.
+                if (IsNumber(x) && IsNumber(y))
+                {
+                    return Convert.ToDouble(x).CompareTo(Convert.ToDouble(y));
+                }
+
+                return Math.Sign(string.Compare(
+                    FormatPreviewValue(x), FormatPreviewValue(y), StringComparison.CurrentCultureIgnoreCase));
+            }
+
+            private static bool IsNull(object value)
+            {
+                return value == null || value is DBNull;
+            }
+
+            private static bool IsNumber(object value)
+            {
+                var typeCode = Type.GetTypeCode(value.GetType());
+                return typeCode >= TypeCode.SByte && typeCode <= TypeCode.Decimal;
+            }
         }
     }
 }
