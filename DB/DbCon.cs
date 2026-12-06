@@ -104,6 +104,22 @@ namespace SimpleDatabaseReplicator.DB
         /// <returns></returns>
         public IDataReader ExecuteDataReader(string sql, CancellationToken cancellationToken = default)
         {
+            return ExecuteReader(sql, System.Data.CommandBehavior.KeyInfo | CommandBehavior.SequentialAccess, cancellationToken);
+        }
+
+        /// <summary>
+        /// Must be disposed. Same timeout and cancellation as <see cref="ExecuteDataReader"/>,
+        /// for queries on the catalogs: without the key lookup of CommandBehavior.KeyInfo, which
+        /// costs a round trip per call and only tells something about the columns of a table.
+        /// </summary>
+        /// <param name="cancellationToken">Optionally cancels the running command via IDbCommand.Cancel.</param>
+        public IDataReader ExecuteCatalogReader(string sql, CancellationToken cancellationToken = default)
+        {
+            return ExecuteReader(sql, CommandBehavior.Default, cancellationToken);
+        }
+
+        private IDataReader ExecuteReader(string sql, CommandBehavior behavior, CancellationToken cancellationToken)
+        {
 
             CheckConnection();
             IDbCommand com = CreateCommand(sql);
@@ -131,7 +147,7 @@ namespace SimpleDatabaseReplicator.DB
             try
             {
                 return new CancellableDataReader(
-                    com.ExecuteReader(System.Data.CommandBehavior.KeyInfo | CommandBehavior.SequentialAccess),
+                    com.ExecuteReader(behavior),
                     com, registration);
             }
             catch

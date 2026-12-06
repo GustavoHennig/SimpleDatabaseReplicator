@@ -1,7 +1,9 @@
 ﻿using SimpleDatabaseReplicator.SQL.Databases;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 
 namespace SimpleDatabaseReplicator.DB.SchemaCompare
 {
@@ -15,13 +17,44 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
             DbType = dbType;
         }
 
-        public static DatabaseSchema Load(DbCon db, bool includePartitions)
+        /// <summary>
+        /// Reads every table of the database. PostgreSQL is read from the catalogs with one query
+        /// per concern (<see cref="PostgresCatalogLoader"/>). Every other engine takes one query
+        /// per table for the columns, and so does PostgreSQL when its catalogs could not be read,
+        /// plus one more per table for the defaults, the indexes and the foreign keys: minutes on
+        /// a large database over a slow link. <paramref name="progress"/> follows that work and
+        /// <paramref name="cancellationToken"/> stops it.
+        /// </summary>
+        public static DatabaseSchema Load(DbCon db, bool includePartitions, IProgress<SchemaLoadProgress> progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            var tracker = new LoadTracker(progress);
+            if (db.DbConnectionInfo.DbType is PostgresDbType)
+            {
+                var catalog = new DatabaseSchema(db.DbConnectionInfo.DbType);
+                if (PostgresCatalogLoader.TryLoad(db, catalog, tracker.Stage, cancellationToken))
+                    return catalog;
+            }
+            return LoadTableByTable(db, tracker, cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads each table with queries of its own: the columns on every engine, then the
+        /// defaults, the indexes and the foreign keys of PostgreSQL or the extras of SQLite.
+        /// </summary>
+        private static DatabaseSchema LoadTableByTable(DbCon db, LoadTracker tracker, CancellationToken cancellationToken)
         {
             var schema = new DatabaseSchema(db.DbConnectionInfo.DbType);
-            var tables = DbSchemaLoader.GetAllTables(db);
-            DbSchemaLoader.LoadTableInfoSchema(db, tables);
+            var tables = DbSchemaLoader.GetAllTables(db, cancellationToken);
+
+            bool isPostgres = db.DbConnectionInfo.DbType is PostgresDbType;
+            bool isSqlite = db.DbConnectionInfo.DbType is SqLiteDbType;
+            tracker.UsePasses(tables.Count, isPostgres ? 4 : isSqlite ? 2 : 1, "columns");
+
             foreach (var t in tables)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+                DbSchemaLoader.LoadTableInfoSchema(db, t, cancellationToken);
                 var st = new SchemaTable(t.TableSchema, t.TableName);
                 foreach (var c in t.Columns)
                 {
@@ -38,26 +71,108 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
                 }
                 st.PrimaryKey.AddRange(t.Keys);
                 schema.Tables[$"{t.TableSchema}.{t.TableName}"] = st;
+                tracker.Advance();
             }
             // Postgres-specific: load defaults, indexes and foreign keys
-            if (db.DbConnectionInfo.DbType is PostgresDbType)
+            if (isPostgres)
             {
-                LoadPgColumnDefaults(db, schema);
-                LoadPgIndexes(db, schema);
-                LoadPgForeignKeys(db, schema);
+                LoadPgColumnDefaults(db, schema, tracker.NextPass("defaults"), cancellationToken);
+                LoadPgIndexes(db, schema, tracker.NextPass("indexes"), cancellationToken);
+                LoadPgForeignKeys(db, schema, tracker.NextPass("foreign keys"), cancellationToken);
             }
-            else if (db.DbConnectionInfo.DbType is SqLiteDbType)
+            else if (isSqlite)
             {
                 // SQLite best-effort defaults and indexes
-                LoadSqliteExtras(db, schema);
+                LoadSqliteExtras(db, schema, tracker.NextPass("indexes"), cancellationToken);
             }
             return schema;
         }
 
-        private static void LoadPgIndexes(DbCon db, DatabaseSchema schema)
+        /// <summary>
+        /// Reports the load position. The passes over the tables are reported table by table,
+        /// throttled so a fast local database does not flood the listener with one callback per
+        /// table; a catalog query reports its concern of the whole database once.
+        /// </summary>
+        private sealed class LoadTracker
+        {
+            private readonly IProgress<SchemaLoadProgress> progress;
+            private readonly Stopwatch clock = new();
+            private int total;
+            private int passCount;
+            private string stage;
+            private int pass;
+            private int current;
+            private int reported;
+
+            public LoadTracker(IProgress<SchemaLoadProgress> progress)
+            {
+                this.progress = progress;
+            }
+
+            /// <summary>Switches to passes over the tables, each read with one query per table.</summary>
+            public void UsePasses(int tableCount, int passCount, string firstStage)
+            {
+                total = Math.Max(tableCount, 1);
+                this.passCount = passCount;
+                stage = firstStage;
+                pass = 0;
+                current = 0;
+                reported = -1;
+            }
+
+            /// <summary>Moves to the next pass over the tables, read with another query per table.</summary>
+            public LoadTracker NextPass(string name)
+            {
+                stage = name;
+                pass++;
+                current = 0;
+                reported = -1;
+                return this;
+            }
+
+            /// <summary>Counts one table of the current pass as read.</summary>
+            public void Advance()
+            {
+                current++;
+                // SQLite counts the rows of sqlite_master, which need not match the table list.
+                int done = Math.Min(current, total);
+                if (progress == null || done == reported)
+                    return;
+                // The first and the last table of a pass are always reported, so the listener
+                // sees the pass start and end; the tables in between at most every 80 ms.
+                bool first = reported < 0;
+                bool last = done == total;
+                if (!first && !last && clock.ElapsedMilliseconds < 80)
+                    return;
+                clock.Restart();
+                reported = done;
+                progress.Report(new SchemaLoadProgress
+                {
+                    Stage = stage,
+                    Current = done,
+                    Total = total,
+                    Fraction = (pass + done / (double)total) / passCount
+                });
+            }
+
+            /// <summary>Reports a concern of the whole database, read at once by a catalog query.</summary>
+            public void Stage(string name, int tableCount, double fraction)
+            {
+                progress?.Report(new SchemaLoadProgress
+                {
+                    Stage = name,
+                    Current = tableCount,
+                    Total = tableCount,
+                    Fraction = fraction
+                });
+            }
+        }
+
+        private static void LoadPgIndexes(DbCon db, DatabaseSchema schema, LoadTracker tracker, CancellationToken cancellationToken)
         {
             foreach (var kv in schema.Tables)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var st = kv.Value;
                 string qSchema = st.Schema.Replace("'", "''");
                 string qTable  = st.Name.Replace("'", "''");
@@ -75,7 +190,7 @@ JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
 WHERE ns.nspname = '{qSchema}' AND t.relname = '{qTable}' AND NOT ix.indisprimary
 GROUP BY i.relname, ix.indisunique, ix.indpred, ix.indrelid";
 
-                using var dr = db.ExecuteDataReader(sql);
+                using var dr = db.ExecuteDataReader(sql, cancellationToken);
                 while (dr.Read())
                 {
                     string indexName = dr.IsDBNull(0) ? null : dr.GetString(0);
@@ -87,13 +202,15 @@ GROUP BY i.relname, ix.indisunique, ix.indpred, ix.indrelid";
                         idx.Columns.Add(c.Trim());
                     st.Indexes.Add(idx);
                 }
+                tracker.Advance();
             }
         }
 
-        private static void LoadPgForeignKeys(DbCon db, DatabaseSchema schema)
+        private static void LoadPgForeignKeys(DbCon db, DatabaseSchema schema, LoadTracker tracker, CancellationToken cancellationToken)
         {
             foreach (var kv in schema.Tables)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var st = kv.Value;
                 string qSchema = st.Schema.Replace("'", "''");
                 string qTable  = st.Name.Replace("'", "''");
@@ -115,7 +232,7 @@ JOIN pg_namespace ns2 ON ns2.oid = t2.relnamespace
 WHERE ns.nspname='{qSchema}' AND t.relname='{qTable}' AND con.contype='f'
 GROUP BY con.conname, ns2.nspname, t2.relname";
 
-                using var dr = db.ExecuteDataReader(sql);
+                using var dr = db.ExecuteDataReader(sql, cancellationToken);
                 while (dr.Read())
                 {
                     string name = dr.IsDBNull(0) ? null : dr.GetString(0);
@@ -128,13 +245,15 @@ GROUP BY con.conname, ns2.nspname, t2.relname";
                     foreach (var c in (refCol ?? string.Empty).Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) fk.RefColumns.Add(c.Trim());
                     st.ForeignKeys.Add(fk);
                 }
+                tracker.Advance();
             }
         }
 
-        private static void LoadPgColumnDefaults(DbCon db, DatabaseSchema schema)
+        private static void LoadPgColumnDefaults(DbCon db, DatabaseSchema schema, LoadTracker tracker, CancellationToken cancellationToken)
         {
             foreach (var kv in schema.Tables)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var st = kv.Value;
                 string qSchema = st.Schema.Replace("'", "''");
                 string qTable  = st.Name.Replace("'", "''");
@@ -143,7 +262,7 @@ SELECT column_name, column_default
 FROM information_schema.columns
 WHERE table_schema = '{qSchema}' AND table_name = '{qTable}'";
 
-                using var dr = db.ExecuteDataReader(sql);
+                using var dr = db.ExecuteDataReader(sql, cancellationToken);
                 while (dr.Read())
                 {
                     string colName = dr.IsDBNull(0) ? null : dr.GetString(0);
@@ -154,15 +273,17 @@ WHERE table_schema = '{qSchema}' AND table_name = '{qTable}'";
                         col.DefaultExpression = def;
                     }
                 }
+                tracker.Advance();
             }
         }
 
-        private static void LoadSqliteExtras(DbCon db, DatabaseSchema schema)
+        private static void LoadSqliteExtras(DbCon db, DatabaseSchema schema, LoadTracker tracker, CancellationToken cancellationToken)
         {
             string sql = "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'";
-            using var dr = db.ExecuteDataReader(sql);
+            using var dr = db.ExecuteDataReader(sql, cancellationToken);
             while (dr.Read())
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 string tableName = Convert.ToString(dr["name"]);
                 string createSql = Convert.ToString(dr["sql"]) ?? string.Empty;
                 var key = $"main.{tableName}";
@@ -217,8 +338,30 @@ WHERE table_schema = '{qSchema}' AND table_name = '{qTable}'";
                         st.Indexes.Add(idx);
                     }
                 }
+                tracker.Advance();
             }
         }
+    }
+
+    /// <summary>Position of a <see cref="DatabaseSchema"/> load, reported while the tables are read.</summary>
+    internal readonly struct SchemaLoadProgress
+    {
+        /// <summary>
+        /// What is being read: "table list", "columns", "defaults", "indexes" or "foreign keys".
+        /// </summary>
+        public string Stage { get; init; }
+
+        /// <summary>
+        /// Tables already read in the current stage. All of them when a catalog query read the
+        /// stage at once.
+        /// </summary>
+        public int Current { get; init; }
+
+        /// <summary>Tables in the database.</summary>
+        public int Total { get; init; }
+
+        /// <summary>Share of the whole load already read, from 0 to 1.</summary>
+        public double Fraction { get; init; }
     }
 
     internal class SchemaTable

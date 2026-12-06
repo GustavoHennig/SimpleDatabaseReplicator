@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
@@ -16,6 +17,7 @@ namespace SimpleDatabaseReplicator.UI
     public class SchemaCompare : Window
     {
         private const string MonoFont = "Consolas";
+        private const string IdleHint = "Choose the source and the target, then click Compare. The script to align the target appears here.";
 
         private readonly ConnectionPairPicker picker = new();
         private readonly CheckBox chkIncludePartitions = new();
@@ -25,10 +27,14 @@ namespace SimpleDatabaseReplicator.UI
         private readonly MultiLineTextBox rtbResults = new();
         private readonly ListBox differences = new();
         private readonly TabControl resultsTabs = new();
+        private readonly ProgressBar progressBar = new();
         private readonly Button btnCompare = new();
+        private readonly Button btnCancel = new();
         private readonly Button btnExport = new();
         private readonly Button btnCopy = new();
         private readonly Button btnCompareRows = new();
+        private CancellationTokenSource compareCancellation;
+        private bool isCancelling;
         private StoredConnection comparedSource;
         private StoredConnection comparedTarget;
         private readonly Label lblSummary = new();
@@ -50,6 +56,10 @@ namespace SimpleDatabaseReplicator.UI
             btnCompare.Content(Ui.WithIcon(Icons.Compare, "Compare"));
             btnCompare.OnClick(() => _ = BtnCompare_Click());
 
+            btnCancel.Content(Ui.WithIcon(Icons.Stop, "Cancel"));
+            btnCancel.OnClick(CancelCompare);
+            btnCancel.Disable();
+
             btnExport.Content(Ui.WithIcon(Icons.Export, "Export…"));
             btnExport.OnClick(BtnExport_Click);
             btnExport.Disable();
@@ -68,8 +78,16 @@ namespace SimpleDatabaseReplicator.UI
 
             lblSummary.Text("The script runs on the target and makes it match the source.");
 
-            emptyHint.Text("Choose the source and the target, then click Compare. The script to align the target appears here.");
+            emptyHint.Text(IdleHint);
             emptyHint.TextWrapping(TextWrapping.Wrap);
+
+            // Under the summary while a comparison runs. The bar is the only element that is
+            // shown and hidden for it: MewUI does not reliably repaint an element that is made
+            // visible again, so the progress text goes into the hint, which only changes text.
+            progressBar.Minimum = 0;
+            progressBar.Maximum = 100;
+            progressBar.Height = 8;
+            progressBar.IsVisible = false;
 
             var closeButton = Ui.DialogButton("Close", () => Close(), null);
             resultsTabs.TabItems(
@@ -88,11 +106,14 @@ namespace SimpleDatabaseReplicator.UI
                             BuildOptionsRow().DockTop(),
                             Ui.SectionHeader("Comparison results", btnCompareRows, btnCopy, btnExport).DockTop(),
                             lblSummary.DockTop(),
+                            progressBar.DockTop(),
                             Ui.DialogFooter(closeButton).DockBottom(),
                             new Grid().Children(resultsTabs, emptyHint.CenterHorizontal().CenterVertical().IsHitTestVisible(false))));
 
             picker.SelectionChanged += InvalidateResult;
             picker.PairSaved += pairSaved;
+            // Closing the window while a comparison runs must not leave it reading the databases.
+            this.OnClosing(_ => compareCancellation?.Cancel());
             if (source != null || target != null)
             {
                 picker.SetConnections(source, target ?? (Settings.Default.SchemaCompareTargetConnectionId != source?.Id.ToString()
@@ -124,6 +145,7 @@ namespace SimpleDatabaseReplicator.UI
             btnCopy.Disable();
             btnExport.Disable();
             resultsTabs.IsVisible = false;
+            emptyHint.Text(IdleHint);
             emptyHint.IsVisible = true;
             lblSummary.Text("The script runs on the target and makes it match the source.");
         }
@@ -146,9 +168,10 @@ namespace SimpleDatabaseReplicator.UI
             options.Spacing(20);
             options.Children(chkIncludePartitions, chkIncludeIndexes, chkIncludeFks, chkUseGuards);
 
+            var actions = new StackPanel().Horizontal().Spacing(8).Children(btnCancel, btnCompare);
             var row = new DockPanel();
             row.Spacing(12);
-            row.Children(btnCompare.DockRight(), options.CenterVertical());
+            row.Children(actions.DockRight(), options.CenterVertical());
 
             var header = Ui.SectionHeader("Options", Ui.Hint("Only tables, columns, keys and the options below are compared."));
             var panel = new StackPanel();
@@ -185,17 +208,32 @@ namespace SimpleDatabaseReplicator.UI
 
             InvalidateResult();
             ToggleUi(false);
+            var run = compareCancellation = new CancellationTokenSource();
+            var cancellationToken = run.Token;
+            isCancelling = false;
             lblSummary.Text($"Comparing '{src.Name}' with '{tgt.Name}'…");
+            ShowConnecting();
 
             try
             {
+                // Reports keep arriving until the loader notices a cancellation, so only the
+                // current run, while not cancelling, may move the indicator.
+                void Follow(int connection, string connectionName, SchemaLoadProgress progress)
+                {
+                    if (compareCancellation == run && !isCancelling)
+                        ShowProgress(connection, connectionName, progress);
+                }
+
+                var sourceProgress = new UiProgress<SchemaLoadProgress>(p => Follow(0, src.Name, p));
+                var targetProgress = new UiProgress<SchemaLoadProgress>(p => Follow(1, tgt.Name, p));
+
                 var result = await Task.Run(() =>
                 {
                     using var srcDb = DbCon.Create(src.ConnectionString, src.DbProvider);
                     using var tgtDb = DbCon.Create(tgt.ConnectionString, tgt.DbProvider);
 
-                    var srcSchema = DatabaseSchema.Load(srcDb, options.IncludePartitions);
-                    var tgtSchema = DatabaseSchema.Load(tgtDb, options.IncludePartitions);
+                    var srcSchema = DatabaseSchema.Load(srcDb, options.IncludePartitions, sourceProgress, cancellationToken);
+                    var tgtSchema = DatabaseSchema.Load(tgtDb, options.IncludePartitions, targetProgress, cancellationToken);
                     var diffs = SchemaComparer.Compare(srcSchema, tgtSchema, options);
 
                     // Choose provider based on DB type; use new emitter where implemented
@@ -241,6 +279,15 @@ namespace SimpleDatabaseReplicator.UI
                 comparedSource = src;
                 comparedTarget = tgt;
             }
+            catch (OperationCanceledException)
+            {
+                lblSummary.Text("Comparison cancelled.");
+            }
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
+            {
+                // A cancelled database call surfaces as a provider error.
+                lblSummary.Text("Comparison cancelled.");
+            }
             catch (Exception ex)
             {
                 lblSummary.Text("Comparison failed.");
@@ -248,8 +295,51 @@ namespace SimpleDatabaseReplicator.UI
             }
             finally
             {
+                compareCancellation = null;
+                run.Dispose();
+                progressBar.IsVisible = false;
+                // Without a result, the hint explains again how to start a comparison.
+                if (!resultsTabs.IsVisible)
+                {
+                    emptyHint.Text(IdleHint);
+                    emptyHint.IsVisible = true;
+                }
                 ToggleUi(true);
             }
+        }
+
+        /// <summary>The table count is unknown until the databases answer, so the bar only moves.</summary>
+        private void ShowConnecting()
+        {
+            progressBar.IsIndeterminate = true;
+            emptyHint.Text("Connecting to the source and the target…");
+            progressBar.IsVisible = true;
+        }
+
+        private void ShowProgress(int connection, string connectionName, SchemaLoadProgress progress)
+        {
+            progressBar.IsIndeterminate = false;
+            // The source fills the first half of the bar and the target the second.
+            progressBar.Value = 100 * (connection + progress.Fraction) / 2;
+            string stage = char.ToUpperInvariant(progress.Stage[0]) + progress.Stage.Substring(1);
+            // Table by table the count grows; a catalog query reads every table at once.
+            string count = progress.Current < progress.Total
+                ? $"{progress.Current:N0} of {progress.Total:N0} tables…"
+                : $"{progress.Total:N0} tables…";
+            emptyHint.Text($"Reading the schema of '{connectionName}' ({connection + 1} of 2): {stage}: {count}");
+        }
+
+        private void CancelCompare()
+        {
+            if (compareCancellation == null)
+                return;
+
+            // Feedback so the request is seen; the load stops as soon as the running database
+            // call notices the cancellation.
+            isCancelling = true;
+            emptyHint.Text("Cancelling…");
+            btnCancel.Disable();
+            compareCancellation.Cancel();
         }
 
         private static string DescribeDifference(DiffItem diff)
@@ -287,10 +377,34 @@ namespace SimpleDatabaseReplicator.UI
             chkIncludeIndexes.IsEnabled(enabled);
             chkIncludeFks.IsEnabled(enabled);
             chkUseGuards.IsEnabled(enabled);
+            // While a comparison runs everything else is disabled and Cancel is the way out.
+            btnCancel.IsEnabled(!enabled);
             btnCompare.IsEnabled(enabled);
             btnCompareRows.IsEnabled(enabled && comparedSource != null);
             btnExport.IsEnabled(enabled && !string.IsNullOrEmpty(rtbResults.Text));
             btnCopy.IsEnabled(enabled && !string.IsNullOrEmpty(rtbResults.Text));
+        }
+
+        /// <summary>
+        /// Forwards the loader reports, raised on the worker thread, to the UI thread.
+        /// </summary>
+        private sealed class UiProgress<T> : IProgress<T>
+        {
+            private readonly Action<T> handler;
+
+            public UiProgress(Action<T> handler)
+            {
+                this.handler = handler;
+            }
+
+            public void Report(T value)
+            {
+                var dispatcher = Ui.Current?.Dispatcher;
+                if (dispatcher == null)
+                    handler(value);
+                else
+                    dispatcher.BeginInvoke(() => handler(value));
+            }
         }
 
         private void BtnExport_Click()
