@@ -405,6 +405,9 @@ from {DbConnectionInfo.DbType.FormatDbObj(tableSchema)}.{DbConnectionInfo.DbType
 
         public string GetDataTypeName(int i) => inner.GetDataTypeName(i);
 
+        internal Npgsql.PostgresTypes.PostgresType GetPostgresType(int i) =>
+            (inner as NpgsqlDataReader)?.GetPostgresType(i);
+
         public DateTime GetDateTime(int i) => inner.GetDateTime(i);
 
         public decimal GetDecimal(int i) => inner.GetDecimal(i);

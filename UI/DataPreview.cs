@@ -627,19 +627,26 @@ namespace SimpleDatabaseReplicator.UI
                 return;
             }
 
-            // The comparison only uses a range when both ends are given.
             bool hasMin = long.TryParse(txtFilterMin.Text, out long min);
             bool hasMax = long.TryParse(txtFilterMax.Text, out long max);
-            if (hasMin != hasMax)
-            {
-                Dialogs.Show("Enter both ends of the key range, or leave both empty.");
-                return;
-            }
 
             working.ComparisonMode = (TableComparisonMode)Math.Max(0, cmbComparisonMode.SelectedIndex);
 
             // Until the table structure is known the list is empty: keep what was saved.
             string chosenKey = Convert.ToString(cmbFilterFields.SelectedItem);
+            try
+            {
+                var keys = string.IsNullOrWhiteSpace(chosenKey)
+                    ? ReplicationColumnTypes.GetEffectiveKeys(working).Append(keyFieldNames.Count == 0 ? working.CompareKeyColumn : null)
+                    : new[] { chosenKey };
+                ReplicationColumnTypes.ValidateKeys(working, keys);
+            }
+            catch (UnsupportedReplicationKeyException ex)
+            {
+                Dialogs.ShowError(ex.Message);
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(chosenKey))
                 working.CompareKeyColumn = chosenKey;
             else if (keyFieldNames.Count > 0)
@@ -1379,6 +1386,7 @@ namespace SimpleDatabaseReplicator.UI
             if (string.IsNullOrWhiteSpace(selectedKey))
                 return table;
 
+            ReplicationColumnTypes.ValidateKeys(table, new[] { selectedKey });
             bool isSameKey =
                 (table.Keys.Count == 1 && string.Equals(table.Keys[0], selectedKey, StringComparison.OrdinalIgnoreCase)) ||
                 (table.Keys.Count == 0 && string.Equals(table.ColumnKeyName, selectedKey, StringComparison.OrdinalIgnoreCase));

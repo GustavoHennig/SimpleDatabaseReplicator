@@ -863,6 +863,20 @@ namespace SimpleDatabaseReplicator.UI
                 }
             }
 
+            try
+            {
+                foreach (var table in task.SourceTables.Where(table => table.Checked))
+                {
+                    ReplicationColumnTypes.ValidateKeys(table, ReplicationColumnTypes.GetEffectiveKeys(table)
+                        .Append(table.ColumnKeyName).Append(table.CompareKeyColumn));
+                }
+            }
+            catch (UnsupportedReplicationKeyException ex)
+            {
+                Dialogs.ShowError(ex.Message);
+                return;
+            }
+
             Confirmed = true;
             Close();
         }

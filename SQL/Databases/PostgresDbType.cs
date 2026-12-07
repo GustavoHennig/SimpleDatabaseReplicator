@@ -82,9 +82,12 @@ SELECT pg_replication_origin_session_setup('{RepairOrigin}');",
 
           public override System.Data.Common.DbConnection BuildConnection(string connectionString)
         {
-            System.Data.Common.DbConnection con = new Npgsql.NpgsqlConnection(connectionString);
-         
-            return con;
+            var settings = new Npgsql.NpgsqlConnectionStringBuilder(connectionString)
+            {
+                // Keep SQL NULL elements in value-type arrays read through GetValue.
+                ArrayNullabilityMode = Npgsql.ArrayNullabilityMode.PerInstance
+            };
+            return new Npgsql.NpgsqlConnection(settings.ConnectionString);
         }
 
         public override string LimitOffset(int limit, int offset)

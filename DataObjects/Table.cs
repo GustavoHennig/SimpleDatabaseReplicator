@@ -23,6 +23,7 @@ namespace SimpleDatabaseReplicator
     public class Table
     {
         public TableInfo TableInfo { get; set; }
+        internal Dictionary<string, Npgsql.PostgresTypes.PostgresType> PostgresColumnTypes { get; set; } = new(StringComparer.Ordinal);
         public Dictionary<string, TableRow> Data = new Dictionary<string, TableRow>();
         public Table(TableInfo tableInfo)
         {

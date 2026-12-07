@@ -368,7 +368,7 @@ namespace SimpleDatabaseReplicator.UI
 
         #region Save
 
-        private void Save()
+        private async void Save()
         {
             table.TableSchema = (txtSchema.Text ?? "").Trim();
             table.TableName = (txtTableName.Text ?? "").Trim();
@@ -415,6 +415,34 @@ namespace SimpleDatabaseReplicator.UI
             if (!execution.Validate(out string executionError))
             {
                 Dialogs.Show(executionError);
+                return;
+            }
+
+            var keys = ReplicationColumnTypes.GetEffectiveKeys(table).Append(table.ColumnKeyName).ToArray();
+            try
+            {
+                ReplicationColumnTypes.ValidateKeys(table, keys);
+                if (sourceProvider == DbTypeEnum.Postgres && keys.Any(key => !string.IsNullOrWhiteSpace(key)))
+                {
+                    IsEnabled = false;
+                    try
+                    {
+                        await Task.Run(() =>
+                        {
+                            using var db = DbCon.Create(sourceConnectionString, sourceProvider);
+                            ReplicationColumnTypes.ValidateKeys(db, table, keys);
+                        });
+                    }
+                    finally
+                    {
+                        IsEnabled = true;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Dialogs.ShowError(ex.Message);
+                txtKeyColumn.Focus();
                 return;
             }
 

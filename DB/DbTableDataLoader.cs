@@ -100,6 +100,8 @@ namespace SimpleDatabaseReplicator.DB
                 cancellationToken.ThrowIfCancellationRequested();
                 using (IDataReader dr = dbConnection.ExecuteDataReader(sql1, cancellationToken))
                 {
+                    tb.PostgresColumnTypes = ReplicationColumnTypes.ReadTypes(dr, table,
+                        ReplicationColumnTypes.GetEffectiveKeys(table).Append(columnKeyName));
 
                     object[] col = new object[dr.FieldCount];
 
@@ -164,7 +166,7 @@ namespace SimpleDatabaseReplicator.DB
                 // A cancelled command surfaces as a provider error; report it as cancellation.
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (throwOnReadError)
+                if (throwOnReadError || e is UnsupportedReplicationKeyException)
                     throw;
 
                 messageHandler.SendError(e.Message, null);

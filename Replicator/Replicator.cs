@@ -58,6 +58,8 @@ namespace SimpleDatabaseReplicator
 
         private int ExecuteTableReplication(ReplicationTaskInfo job, int totalTables, int curTable, DbCon dbSource, DbCon dbDest, TableInfo table, CancellationToken cancellationToken)
         {
+            if (table.SynchronizationMode == TableInfo.SyncMode.ByIdRange)
+                ValidateRangeKeys(table, table.ColumnKeyName, dbSource, dbDest, cancellationToken);
             var syncParams = InitializeSyncParameters(table, dbSource);
             bool workDoneForThisTable = table.SynchronizationMode == TableInfo.SyncMode.AllAtOnce;
 
@@ -109,6 +111,9 @@ namespace SimpleDatabaseReplicator
                 {
                     _messageHandler.SendStatus($"Loading table: {selectedTable.TableName} from source...", job);
 
+                    if (selectedTable.SynchronizationMode == TableInfo.SyncMode.ByIdRange || syncParameters.HasKeyRange)
+                        ValidateRangeKeys(selectedTable, syncParameters.KeyField ?? selectedTable.ColumnKeyName,
+                            dbSource, dbDest, cancellationToken);
                     var syncParams = InitializeSyncParameters(selectedTable, dbSource);
 
                     if (syncParameters.HasKeyRange)
@@ -146,6 +151,10 @@ namespace SimpleDatabaseReplicator
                 };
             }
             catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (UnsupportedReplicationKeyException)
             {
                 throw;
             }
@@ -254,6 +263,9 @@ namespace SimpleDatabaseReplicator
             CancellationToken cancellationToken,
             bool throwOnReadError = false)
         {
+            // PostgreSQL writes depend on the metadata returned by the destination reader.
+            throwOnReadError |= dbSource.DB is Npgsql.NpgsqlConnection || dbDest.DB is Npgsql.NpgsqlConnection;
+
             // Load Source Table (Async)
             var dbSourceLoader = new DbTableDataLoader(dbSource, _messageHandler);
             Task<Table> taskSourceTable = Task.Run(() =>
@@ -298,6 +310,15 @@ namespace SimpleDatabaseReplicator
                 SourceTable = taskSourceTable.Result,
                 DestinationTable = taskDestTable.Result
             };
+        }
+
+        private static void ValidateRangeKeys(TableInfo table, string rangeKey, DbCon source, DbCon destination,
+            CancellationToken cancellationToken)
+        {
+            // Check before MAX or WHERE can evaluate a range against an unsupported key type.
+            var keys = ReplicationColumnTypes.GetEffectiveKeys(table).Append(table.ColumnKeyName).Append(rangeKey).ToArray();
+            ReplicationColumnTypes.ValidateKeys(source, table, keys, cancellationToken);
+            ReplicationColumnTypes.ValidateKeys(destination, table, keys, cancellationToken);
         }
 
         private void SynchronizeTables(

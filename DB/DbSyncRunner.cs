@@ -26,6 +26,9 @@ using System.Diagnostics;
 using System.Threading;
 using Google.Protobuf.Collections;
 using Npgsql;
+using Npgsql.PostgresTypes;
+using NpgsqlTypes;
+using static SimpleDatabaseReplicator.DB.ReplicationColumnTypes;
 
 namespace SimpleDatabaseReplicator.DB
 {
@@ -224,7 +227,7 @@ namespace SimpleDatabaseReplicator.DB
                             int affected = isPostgres
                                 ? ExecutePostgresInsertBatch(
                                     postgresConnection,
-                                    dest.TableInfo,
+                                    dest,
                                     columns,
                                     values,
                                     dbConnection.Transaction)
@@ -272,7 +275,7 @@ namespace SimpleDatabaseReplicator.DB
                             {
                                 affected = ExecutePostgresUpdate(
                                     postgresConnection,
-                                    dest.TableInfo,
+                                    dest,
                                     ri,
                                     dbConnection.Transaction);
                             }
@@ -318,7 +321,7 @@ namespace SimpleDatabaseReplicator.DB
                             {
                                 affected = ExecutePostgresUpdateBatch(
                                     postgresConnection,
-                                    dest.TableInfo,
+                                    dest,
                                     chunk,
                                     dbConnection.Transaction);
                             }
@@ -570,11 +573,13 @@ namespace SimpleDatabaseReplicator.DB
 
         private static int ExecutePostgresInsertBatch(
             NpgsqlConnection connection,
-            TableInfo table,
+            Table destination,
             IReadOnlyList<string> columns,
             IEnumerable<IEnumerable<object>> rows,
             IDbTransaction transaction = null)
         {
+            var table = destination.TableInfo;
+            var columnTypes = columns.Select(column => destination.PostgresColumnTypes.GetValueOrDefault(column)).ToArray();
             var materializedRows = rows.Select(row => row.ToList()).ToList();
             if (materializedRows.Count == 0)
                 return 0;
@@ -611,7 +616,7 @@ namespace SimpleDatabaseReplicator.DB
 
                     var parameterName = $"p_{rowIndex}_{columnIndex}";
                     sql.Append('@').Append(parameterName);
-                    command.Parameters.Add(new NpgsqlParameter(parameterName, row[columnIndex] ?? DBNull.Value));
+                    command.Parameters.Add(CreatePostgresValueParameter(parameterName, row[columnIndex], columnTypes[columnIndex]));
                 }
 
                 sql.Append(')');
@@ -633,10 +638,11 @@ namespace SimpleDatabaseReplicator.DB
         /// <summary>Updates one row by its key.</summary>
         private static int ExecutePostgresUpdate(
             NpgsqlConnection connection,
-            TableInfo table,
+            Table destination,
             TableRow row,
             IDbTransaction transaction = null)
         {
+            var table = destination.TableInfo;
             var columns = row.Data.Keys
                 .Where(column => !string.IsNullOrWhiteSpace(column))
                 .ToList();
@@ -663,9 +669,10 @@ namespace SimpleDatabaseReplicator.DB
                 sql.Append(QuotePostgresIdentifier(column))
                     .Append(" = @")
                     .Append(parameterName);
-                command.Parameters.Add(new NpgsqlParameter(
+                command.Parameters.Add(CreatePostgresValueParameter(
                     parameterName,
-                    row.Data[column].Value ?? DBNull.Value));
+                    row.Data[column].Value,
+                    destination.PostgresColumnTypes.GetValueOrDefault(column)));
             }
 
             sql.Append(" WHERE ");
@@ -758,24 +765,25 @@ namespace SimpleDatabaseReplicator.DB
         /// </summary>
         private static int? ExecutePostgresUpdateBatch(
             NpgsqlConnection connection,
-            TableInfo table,
+            Table destination,
             List<TableRow> rows,
             IDbTransaction transaction = null)
         {
             var parameters = new List<NpgsqlParameter>();
-            string sql = BuildPostgresUpdateBatch(table, rows, parameters);
+            string sql = BuildPostgresUpdateBatch(destination, rows, parameters);
             if (sql == null)
                 return null;
 
-            return ExecutePostgresBatch(connection, table, "UPDATE", sql, parameters, transaction);
+            return ExecutePostgresBatch(connection, destination.TableInfo, "UPDATE", sql, parameters, transaction);
         }
 
         /// <summary>
         /// The statement of a batched update with its parameters, or null when the values
         /// cannot travel as typed arrays.
         /// </summary>
-        private static string BuildPostgresUpdateBatch(TableInfo table, List<TableRow> rows, List<NpgsqlParameter> parameters)
+        private static string BuildPostgresUpdateBatch(Table destination, List<TableRow> rows, List<NpgsqlParameter> parameters)
         {
+            var table = destination.TableInfo;
             var columns = rows[0].Data.Keys
                 .Where(column => !string.IsNullOrWhiteSpace(column))
                 .ToList();
@@ -794,7 +802,17 @@ namespace SimpleDatabaseReplicator.DB
             for (var index = 0; index < columns.Count; index++)
             {
                 string name = $"value_{index}";
-                var array = BuildTypedColumnArray(rows, columns[index]);
+                var type = destination.PostgresColumnTypes.GetValueOrDefault(columns[index]);
+                // Unnest returns scalar elements, so an array-valued cell must be written individually.
+                if (type is PostgresArrayType)
+                    return null;
+
+                var array = BuildTypedColumnArray(rows, columns[index], type?.InternalName switch
+                {
+                    "jsonb" => typeof(string),
+                    "bytea" => typeof(byte[]),
+                    _ => null
+                });
                 if (array == null)
                     return null;
 
@@ -802,6 +820,11 @@ namespace SimpleDatabaseReplicator.DB
                     set.Append(", ");
                 set.Append(QuotePostgresIdentifier(columns[index])).Append(" = v.").Append(QuotePostgresIdentifier(name));
                 AddArrayParameter(parameters, arrays, aliases, index, name, array);
+                if (type != null)
+                {
+                    parameters[^1].NpgsqlDbType = NpgsqlDbType.Array |
+                        (type.InternalName == "jsonb" ? NpgsqlDbType.Jsonb : NpgsqlDbType.Bytea);
+                }
             }
 
             for (var index = 0; index < keys.Count; index++)
@@ -939,10 +962,9 @@ namespace SimpleDatabaseReplicator.DB
         /// the column mixes types (or is missing in a row): the provider then has to type
         /// each row on its own.
         /// </summary>
-        private static Array BuildTypedColumnArray(List<TableRow> rows, string column)
+        private static Array BuildTypedColumnArray(List<TableRow> rows, string column, Type elementType = null)
         {
             var values = new object[rows.Count];
-            Type elementType = null;
             for (var index = 0; index < rows.Count; index++)
             {
                 if (rows[index].Data == null || !rows[index].Data.TryGetValue(column, out var cell))
@@ -997,18 +1019,12 @@ namespace SimpleDatabaseReplicator.DB
                 npgsql.Rollback(StatementSavepoint);
         }
 
-        /// <summary>
-        /// Key columns used to locate a row for UPDATE/DELETE: the declared primary keys,
-        /// falling back to the manually configured key column.
-        /// </summary>
-        private static List<string> GetEffectiveKeys(TableInfo table)
+        private static NpgsqlParameter CreatePostgresValueParameter(string name, object value, PostgresType type)
         {
-            var keys = table.Keys
-                .Where(key => !string.IsNullOrWhiteSpace(key))
-                .ToList();
-            if (keys.Count == 0 && !string.IsNullOrWhiteSpace(table.ColumnKeyName))
-                keys.Add(table.ColumnKeyName);
-            return keys;
+            var parameter = new NpgsqlParameter(name, value ?? DBNull.Value);
+            if (type != null)
+                parameter.DataTypeName = $"{type.Namespace}.{type.InternalName}";
+            return parameter;
         }
 
         private static void WritePostgresCommandDebug(
