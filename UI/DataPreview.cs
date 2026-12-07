@@ -1353,19 +1353,33 @@ namespace SimpleDatabaseReplicator.UI
                 lblStatusBar.Text("Applying the changes…");
 
                 var optionsTable = GetSelectedTableInfo();
-                using DbCon dbDest = toTarget.Count > 0
+                bool suppressReplication = optionsTable?.SuppressReplication == true;
+                bool suppressTarget = suppressReplication &&
+                    BaseDbType.CreateInstance(replicationTaskInfo.DbProviderDestination).SupportsReplicationSuppression;
+                bool suppressSource = suppressReplication &&
+                    BaseDbType.CreateInstance(replicationTaskInfo.DbProviderSource).SupportsReplicationSuppression;
+                using DbCon dbDest = toTarget.Count > 0 || suppressTarget
                     ? DbCon.Create(new DbConnectionInfo(
                         replicationTaskInfo.ConnectionStringDestination,
                         replicationTaskInfo.DbProviderDestination))
                     : null;
-                using DbCon dbSource = toSource.Count > 0
+                using DbCon dbSource = toSource.Count > 0 || suppressSource
                     ? DbCon.Create(new DbConnectionInfo(
                         replicationTaskInfo.ConnectionStringSource,
                         replicationTaskInfo.DbProviderSource))
                     : null;
 
-                await Task.Run(() =>
+                try
                 {
+                    // Cover both sessions for the whole batch: the runner marks its own
+                    // connection too, and the scope is reference-counted.
+                    if (suppressTarget)
+                        dbDest?.BeginReplicationSuppression();
+                    if (suppressSource)
+                        dbSource?.BeginReplicationSuppression();
+
+                    await Task.Run(() =>
+                    {
                     if (toTarget.Count > 0)
                     {
                         var runner = new DbSyncRunner(dbDest, messageHandler);
@@ -1390,7 +1404,13 @@ namespace SimpleDatabaseReplicator.UI
                             optionsTable);
                     }
                 }, cancellationToken);
-                return true;
+                    return true;
+                }
+                finally
+                {
+                    EndSuppression(dbDest);
+                    EndSuppression(dbSource);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -1414,6 +1434,21 @@ namespace SimpleDatabaseReplicator.UI
             finally
             {
                 SetBusy(false);
+            }
+        }
+
+        private void EndSuppression(DbCon connection)
+        {
+            if (connection == null)
+                return;
+
+            try
+            {
+                connection.EndReplicationSuppression();
+            }
+            catch (Exception ex)
+            {
+                LogStatus($"Could not restore the replication session: {ex.Message}");
             }
         }
 

@@ -69,7 +69,7 @@ namespace SimpleDatabaseReplicator.DB
         {
             var options = optionsTable ?? dest.TableInfo;
             bool useTransaction = options.RunInTransaction;
-            bool suppressionStarted = false;
+            bool suppressReplication = options.SuppressReplication;
 
             try
             {
@@ -87,15 +87,8 @@ namespace SimpleDatabaseReplicator.DB
 
                 // The session is marked before the transaction so the provider setting
                 // survives a commit or rollback; it is restored in the finally below.
-                if (options.SuppressReplication)
-                {
-                    var suppressionSetup = dbType.GetReplicationSuppressionSetupSql();
-                    if (!string.IsNullOrWhiteSpace(suppressionSetup))
-                    {
-                        dbConnection.ExecuteSQL(suppressionSetup);
-                        suppressionStarted = true;
-                    }
-                }
+                if (suppressReplication)
+                    dbConnection.BeginReplicationSuppression();
 
                 if (useTransaction)
                     dbConnection.BeginTransaction();
@@ -323,11 +316,11 @@ namespace SimpleDatabaseReplicator.DB
             }
             finally
             {
-                if (suppressionStarted)
+                if (suppressReplication)
                 {
                     try
                     {
-                        dbConnection.ExecuteSQL(dbType.GetReplicationSuppressionTeardownSql());
+                        dbConnection.EndReplicationSuppression();
                     }
                     catch (Exception e)
                     {
