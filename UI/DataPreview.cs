@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
+using Aprillz.MewUI.Text;
 using SimpleDatabaseReplicator.DB;
 using SimpleDatabaseReplicator.Util;
 
@@ -721,7 +722,7 @@ namespace SimpleDatabaseReplicator.UI
             lblStatusBar.Text(
                 $"{modifiedRows.Count} differences: {inserts} insert(s), {updates} update(s), {deletes} delete(s)." +
                 (conflicts > 0 ? $" {conflicts} conflict(s) need a direction." : "") +
-                " Changed values read before → after in the command direction. Click a column header to sort.");
+                " Cells read source ⇔ target: blue wins, red is overwritten. Click a column header to sort.");
         }
 
         private void BuildGridColumns(List<string> columnNames)
@@ -792,21 +793,61 @@ namespace SimpleDatabaseReplicator.UI
                     (ctx) => new TextBlock { FontFamily = MonoFont },
                     (TextBlock block, PreviewRow row, int _, TemplateContext _) =>
                     {
-                        block.Text(row.Texts[columnIndex]);
+                        block.Inlines.Clear();
+
                         if (isOperation)
                         {
-                            block.Foreground(row.Operation == "INSERT" ? Ui.SuccessColor
-                                : row.Operation == "DELETE" ? Ui.ErrorColor
-                                : Ui.AccentColor);
+                            block.Inlines.Add(new Run(row.Operation)
+                            {
+                                Foreground = row.Operation == "INSERT" ? Ui.SuccessColor
+                                    : row.Operation == "DELETE" ? Ui.ErrorColor
+                                    : Ui.AccentColor
+                            });
+                            return;
                         }
-                        else if (row.Source.Data.TryGetValue(columnName, out var cell) && cell.IsDifferent)
+
+                        if (!row.Source.Data.TryGetValue(columnName, out _))
+                            return;
+
+                        string sourceText = row.SourceTexts[columnIndex];
+                        string targetText = row.TargetTexts[columnIndex];
+                        if (targetText == null)
                         {
-                            block.Foreground(Ui.ErrorColor);
+                            AddValueRun(block, sourceText, normalTextColor, strike: false);
+                            return;
                         }
-                        else
+
+                        Color leftColor;
+                        Color rightColor;
+                        bool leftStrike = false;
+                        bool rightStrike = false;
+                        string arrow;
+
+                        switch (row.Source.Direction)
                         {
-                            block.Foreground(normalTextColor);
+                            case RowDirection.ToSource:
+                                // Target wins: the source value is overwritten.
+                                leftColor = Ui.ErrorColor;
+                                rightColor = Ui.AccentColor;
+                                leftStrike = true;
+                                arrow = " ⇐ ";
+                                break;
+                            case RowDirection.Conflict:
+                                leftColor = rightColor = Ui.WarningColor;
+                                arrow = " ⇄ ";
+                                break;
+                            default:
+                                // Source wins: the target value is overwritten.
+                                leftColor = Ui.AccentColor;
+                                rightColor = Ui.ErrorColor;
+                                rightStrike = true;
+                                arrow = " ⇒ ";
+                                break;
                         }
+
+                        AddValueRun(block, sourceText, leftColor, leftStrike);
+                        block.Inlines.Add(new Run(arrow) { Foreground = Ui.DimColor });
+                        AddValueRun(block, targetText, rightColor, rightStrike);
                     });
                 columns.Add(column);
             }
@@ -877,6 +918,21 @@ namespace SimpleDatabaseReplicator.UI
             row.Texts[0] = row.Operation;
             for (int c = 1; c < row.Texts.Length; c++)
                 row.Texts[c] = BuildComparisonText(row.SourceTexts[c], row.TargetTexts[c], row.Source.Direction);
+        }
+
+        /// <summary>
+        /// Adds one side of a comparison: the winner in blue, the loser in red and struck
+        /// through, NULLs in italic.
+        /// </summary>
+        private static void AddValueRun(TextBlock block, string text, Color color, bool strike)
+        {
+            string value = text ?? "";
+            block.Inlines.Add(new Run(value)
+            {
+                Foreground = color,
+                Decoration = strike ? TextDecoration.Strikethrough : TextDecoration.None,
+                Italic = string.Equals(value, "NULL", StringComparison.Ordinal)
+            });
         }
 
         private void LogStatus(string text)
