@@ -87,6 +87,8 @@ namespace SimpleDatabaseReplicator.UI
             this.Title($"{ProductTitle} {version}")
                 .Resizable(1180, 760, 880, 540)
                 .StartCenterScreen()
+                .Padding(0)
+                .Margin(0)
                 .Content(
                     new DockPanel()
                         .LastChildFill()
@@ -195,7 +197,9 @@ namespace SimpleDatabaseReplicator.UI
             return new MenuBar()
                 .Item("File", fileMenu)
                 .Item("Tools", toolsMenu)
-                .Item("Help", helpMenu);
+                .Item("Help", helpMenu)
+                .Padding(0)
+                .Margin(0);
         }
 
         private Element BuildToolbar()

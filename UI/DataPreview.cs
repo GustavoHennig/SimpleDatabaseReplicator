@@ -164,7 +164,7 @@ namespace SimpleDatabaseReplicator.UI
                 lblSelection.CenterVertical());
 
             var bar = new StackPanel();
-            bar.Padding(8, 2, 8, 4);
+            bar.Padding(0, 0, 0, 2);
             bar.Spacing(4);
             bar.Children(fields, actions, selection);
             return bar;
@@ -183,7 +183,7 @@ namespace SimpleDatabaseReplicator.UI
             loadTables.OnClick(() => _ = LoadTablesAsync());
             loadTables.IsEnabled(picker.IsValidPair);
 
-            return new StackPanel().Vertical().Spacing(4).Padding(8, 0, 8, 0).Children(picker);
+            return new StackPanel().Vertical().Spacing(4).Padding(0).Children(picker);
         }
 
         /// <summary>
@@ -312,7 +312,7 @@ namespace SimpleDatabaseReplicator.UI
                 .Children(
                     Ui.Divider(),
                     new DockPanel()
-                        .Padding(8, 2, 8, 2)
+                        .Padding(0, 0, 0, 2)
                         .Children(lblStatusBar));
         }
 
