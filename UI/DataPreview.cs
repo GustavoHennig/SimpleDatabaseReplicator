@@ -52,6 +52,7 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnApplySelected = new();
         private readonly Button btnAbort = new();
         private readonly Button btnCreateJob = new();
+        private readonly CheckBox chkMirror = new();
         private ConnectionPairPicker picker;
         private readonly Button loadTables = new();
         private readonly bool standalone;
@@ -113,6 +114,8 @@ namespace SimpleDatabaseReplicator.UI
             txtFilterMin.Placeholder("min");
             txtFilterMax.Width(90);
             txtFilterMax.Placeholder("max");
+            chkMirror.Content("Mirror (delete rows missing in source)");
+            chkMirror.OnCheckStateChanged(_ => MirrorChanged());
 
             emptyHint.Text("Select a table and click Compare to list the rows that differ between source and destination.");
             emptyHint.TextWrapping(TextWrapping.Wrap);
@@ -139,7 +142,8 @@ namespace SimpleDatabaseReplicator.UI
             fields.Children(
                 Field("Table", cmbTables),
                 Field("Key column", cmbFilterFields),
-                Field("Key range", new StackPanel().Horizontal().Spacing(6).Children(txtFilterMin, txtFilterMax)));
+                Field("Key range", new StackPanel().Horizontal().Spacing(6).Children(txtFilterMin, txtFilterMax)),
+                chkMirror.CenterVertical());
 
             var actions = new StackPanel();
             actions.Horizontal();
@@ -155,6 +159,7 @@ namespace SimpleDatabaseReplicator.UI
                 Ui.Link("None", () => SetSelection(false)),
                 Ui.Link("Inserts", () => SelectOnly("INSERT")),
                 Ui.Link("Updates", () => SelectOnly("UPDATE")),
+                Ui.Link("Deletes", () => SelectOnly("DELETE")),
                 lblSelection.CenterVertical());
 
             var bar = new StackPanel();
@@ -328,10 +333,12 @@ namespace SimpleDatabaseReplicator.UI
         {
             int selected = previewRows.Count(row => row.Checked);
             int inserts = previewRows.Count(row => row.Checked && row.Operation == "INSERT");
-            int updates = selected - inserts;
+            int deletes = previewRows.Count(row => row.Checked && row.Operation == "DELETE");
+            int updates = selected - inserts - deletes;
             lblSelection.Text(previewRows.Count == 0
                 ? ""
-                : $"{selected} of {previewRows.Count} selected ({inserts} insert(s), {updates} update(s))");
+                : $"{selected} of {previewRows.Count} selected " +
+                  $"({inserts} insert(s), {updates} update(s), {deletes} delete(s))");
             btnApplySelected.IsEnabled(!isBusy && selected > 0);
         }
 
@@ -394,6 +401,7 @@ namespace SimpleDatabaseReplicator.UI
             btnApplyChangesToDB.IsEnabled(!busy && previewResult?.ModifiedRows?.Count > 0);
             btnApplySelected.IsEnabled(!busy && previewRows.Any(row => row.Checked));
             cmbTables.IsEnabled(!busy);
+            chkMirror.IsEnabled(!busy);
             picker?.SetEnabled(!busy);
             loadTables.IsEnabled(!busy);
             btnCreateJob.IsEnabled(!busy && previewResult != null);
@@ -444,8 +452,9 @@ namespace SimpleDatabaseReplicator.UI
                     return;
                 }
                 var previewTable = ApplySelectedKey(selectedTable);
+                bool mirror = chkMirror.IsChecked == true;
                 lblStatusBar.Text($"Comparing {previewTable.FormattedTableName}…");
-                previewResult = await Task.Run(() => replicator.Preview(replicationTaskInfo, previewTable, syncParameters, cancellationToken));
+                previewResult = await Task.Run(() => replicator.Preview(replicationTaskInfo, previewTable, syncParameters, cancellationToken, mirror));
 
                 if (previewResult != null)
                     DisplayPreviewResults(previewTable);
@@ -538,7 +547,9 @@ namespace SimpleDatabaseReplicator.UI
                 var previewRow = new PreviewRow
                 {
                     Source = row,
-                    Operation = row.NotExistsInDestination ? "INSERT" : "UPDATE",
+                    Operation = row.NotExistsInDestination ? "INSERT"
+                        : row.NotExistsInSource ? "DELETE"
+                        : "UPDATE",
                     Checked = true,
                     Texts = texts,
                     Values = values
@@ -572,9 +583,10 @@ namespace SimpleDatabaseReplicator.UI
             emptyHint.IsVisible = false;
 
             int inserts = modifiedRows.Count(r => r.NotExistsInDestination);
-            int updates = modifiedRows.Count(r => !r.NotExistsInDestination);
+            int deletes = modifiedRows.Count(r => r.NotExistsInSource);
+            int updates = modifiedRows.Count - inserts - deletes;
             lblStatusBar.Text(
-                $"{modifiedRows.Count} differences: {inserts} insert(s), {updates} update(s). " +
+                $"{modifiedRows.Count} differences: {inserts} insert(s), {updates} update(s), {deletes} delete(s). " +
                 "Changed values show target → source. Click a column header to sort.");
         }
 
@@ -646,7 +658,9 @@ namespace SimpleDatabaseReplicator.UI
                         block.Text(row.Texts[columnIndex]);
                         if (isOperation)
                         {
-                            block.Foreground(row.Operation == "INSERT" ? Ui.SuccessColor : Ui.AccentColor);
+                            block.Foreground(row.Operation == "INSERT" ? Ui.SuccessColor
+                                : row.Operation == "DELETE" ? Ui.ErrorColor
+                                : Ui.AccentColor);
                         }
                         else if (row.Source.Data.TryGetValue(columnName, out var cell) && cell.IsDifferent)
                         {
@@ -703,6 +717,23 @@ namespace SimpleDatabaseReplicator.UI
             var tableInfo = GetSelectedTableInfo();
             BindKeyFields(tableInfo);
             _ = LoadSchemaInBackground(tableInfo);
+        }
+
+        /// <summary>
+        /// Discards the current comparison when mirror changes, so DELETE rows produced by
+        /// one setting can never be applied after the user turned it off.
+        /// </summary>
+        private void MirrorChanged()
+        {
+            if (previewResult == null)
+                return;
+
+            previewResult = null;
+            btnCreateJob.Disable();
+            ClearPreviewRows();
+            emptyHint.Text("Mirror changed. Click Compare again to refresh the differences.");
+            emptyHint.IsVisible = true;
+            lblStatusBar.Text("Mirror changed; compare again.");
         }
 
         private void BindKeyFields(TableInfo table)
@@ -805,10 +836,12 @@ namespace SimpleDatabaseReplicator.UI
                 return;
 
             int inserts = rows.Count(r => r.NotExistsInDestination);
-            int updates = rows.Count - inserts;
+            int deletes = rows.Count(r => r.NotExistsInSource);
+            int updates = rows.Count - inserts - deletes;
             if (!Dialogs.Confirm(
                     $"Apply {rows.Count} change(s) to '{DestinationName}'?\n\n" +
-                    $"{inserts} insert(s), {updates} update(s). This writes to the destination database.",
+                    $"{inserts} insert(s), {updates} update(s), {deletes} delete(s). " +
+                    "This writes to the destination database.",
                     "Apply changes"))
                 return;
 
@@ -838,10 +871,12 @@ namespace SimpleDatabaseReplicator.UI
 
             var rows = selected.Select(row => row.Source).ToList();
             int inserts = rows.Count(r => r.NotExistsInDestination);
-            int updates = rows.Count - inserts;
+            int deletes = rows.Count(r => r.NotExistsInSource);
+            int updates = rows.Count - inserts - deletes;
             if (!Dialogs.Confirm(
                     $"Apply {rows.Count} selected change(s) to '{DestinationName}'?\n\n" +
-                    $"{inserts} insert(s), {updates} update(s). This writes to the destination database.",
+                    $"{inserts} insert(s), {updates} update(s), {deletes} delete(s). " +
+                    "This writes to the destination database.",
                     "Apply selected changes"))
                 return;
 

@@ -91,7 +91,7 @@ namespace SimpleDatabaseReplicator
             return curTable + 1;
         }
 
-        public ReplicationPreviewResult Preview(ReplicationTaskInfo job, TableInfo selectedTable, SyncParameters syncParameters, CancellationToken cancellationToken)
+        public ReplicationPreviewResult Preview(ReplicationTaskInfo job, TableInfo selectedTable, SyncParameters syncParameters, CancellationToken cancellationToken, bool mirror = false)
         {
             try
             {
@@ -127,7 +127,7 @@ namespace SimpleDatabaseReplicator
 
                     // Compare tables and get differences
                     var tc = new TableComparator();
-                    modifiedRows = tc.SearchForObjectDifferences(sourceTable, destTable);
+                    modifiedRows = tc.SearchForObjectDifferences(sourceTable, destTable, mirror);
 
                     _messageHandler.SendStatus($"Preview complete. Found {modifiedRows.Count} differences.", job);
                 }

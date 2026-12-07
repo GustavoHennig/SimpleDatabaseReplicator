@@ -23,7 +23,7 @@ namespace SimpleDatabaseReplicator
     public class TableComparator
     {
 
-        public List<TableRow> SearchForObjectDifferences(Table source, Table dest)
+        public List<TableRow> SearchForObjectDifferences(Table source, Table dest, bool findRowsMissingInSource = false)
         {
             List<TableRow> ret = new List<TableRow>();
 
@@ -49,6 +49,20 @@ namespace SimpleDatabaseReplicator
                     riS.DifferentFromDestination = true;
                     riS.NotExistsInDestination = true;
                     ret.Add(riS);
+                }
+            }
+
+            // Mirror: destination rows without a source counterpart are deleted.
+            if (findRowsMissingInSource)
+            {
+                foreach (TableRow riD in dest.Data.Values)
+                {
+                    if (source.Data.ContainsKey(riD.KeyValue))
+                        continue;
+
+                    riD.DifferentFromDestination = true;
+                    riD.NotExistsInSource = true;
+                    ret.Add(riD);
                 }
             }
 

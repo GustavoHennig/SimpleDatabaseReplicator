@@ -193,7 +193,7 @@ namespace SimpleDatabaseReplicator.DB
                         else
                         {
                             var query = db.Query(dest.TableInfo.FormattedTableName);
-                            foreach (var key in dest.TableInfo.Keys)
+                            foreach (var key in GetEffectiveKeys(dest.TableInfo))
                             {
                                 query = query.Where(key, ri.Data[key].Value);
                             }
@@ -207,6 +207,45 @@ namespace SimpleDatabaseReplicator.DB
                         {
                             // TODO: It's needed to run on source
                             // bd.ExecuteSQL(rib.getPostUpdate(JobCallBack.PostUpdateSQL));
+                        }
+                    }
+                    catch (Exception error)
+                    {
+                        cntErrors++;
+                        firstError ??= error;
+                        messageHandler.SendError(error.Message, null);
+                    }
+
+                    nroRegs++;
+
+                    if (sw.ElapsedMilliseconds > 500)
+                    {
+                        messageHandler.SendStatus($"Syncing {dest.TableInfo.TableName}: {nroRegs}/{max}  (Affected: {intAffected} | Skipped: {cntSkipped} | Errors: {cntErrors}){sw.ElapsedMilliseconds}ms", null, true);
+                        OnProgress(nroRegs, max);
+                        sw.Restart();
+                    }
+                }
+
+                // Mirror deletes run last: destination rows without a source counterpart.
+                foreach (TableRow ri in l.Where(ri => ri.NotExistsInSource && ri.DifferentFromDestination))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    try
+                    {
+                        if (dbConnection.DB is NpgsqlConnection postgresConnection)
+                        {
+                            intAffected += ExecutePostgresDelete(postgresConnection, dest.TableInfo, ri);
+                        }
+                        else
+                        {
+                            var query = db.Query(dest.TableInfo.FormattedTableName);
+                            foreach (var key in GetEffectiveKeys(dest.TableInfo))
+                            {
+                                query = query.Where(key, ri.Data[key].Value);
+                            }
+
+                            intAffected += query.Delete();
                         }
                     }
                     catch (Exception error)
@@ -312,11 +351,7 @@ namespace SimpleDatabaseReplicator.DB
             var columns = row.Data.Keys
                 .Where(column => !string.IsNullOrWhiteSpace(column))
                 .ToList();
-            var keys = table.Keys
-                .Where(key => !string.IsNullOrWhiteSpace(key))
-                .ToList();
-            if (keys.Count == 0 && !string.IsNullOrWhiteSpace(table.ColumnKeyName))
-                keys.Add(table.ColumnKeyName);
+            var keys = GetEffectiveKeys(table);
             if (keys.Count == 0)
                 throw new InvalidOperationException(
                     $"A tabela {table.FormattedTableName} não possui chave configurada para UPDATE.");
@@ -371,6 +406,67 @@ namespace SimpleDatabaseReplicator.DB
                 WritePostgresCommandDebug("UPDATE", table, command, ex);
                 throw;
             }
+        }
+
+        private static int ExecutePostgresDelete(
+            NpgsqlConnection connection,
+            TableInfo table,
+            TableRow row)
+        {
+            var keys = GetEffectiveKeys(table);
+            if (keys.Count == 0)
+                throw new InvalidOperationException(
+                    $"A tabela {table.FormattedTableName} não possui chave configurada para DELETE.");
+
+            var sql = new StringBuilder()
+                .Append("DELETE FROM ")
+                .Append(QuotePostgresIdentifier(table.TableSchema))
+                .Append('.')
+                .Append(QuotePostgresIdentifier(table.TableName))
+                .Append(" WHERE ");
+
+            using var command = connection.CreateCommand();
+            for (var index = 0; index < keys.Count; index++)
+            {
+                var key = keys[index];
+                if (!row.Data.TryGetValue(key, out var cell))
+                    throw new InvalidOperationException(
+                        $"A coluna-chave '{key}' não está presente nos dados de {table.FormattedTableName}.");
+                if (index > 0)
+                    sql.Append(" AND ");
+                var parameterName = $"key_{index}";
+                sql.Append(QuotePostgresIdentifier(key))
+                    .Append(" = @")
+                    .Append(parameterName);
+                command.Parameters.Add(new NpgsqlParameter(
+                    parameterName,
+                    cell.Value ?? DBNull.Value));
+            }
+
+            command.CommandText = sql.ToString();
+            try
+            {
+                return command.ExecuteNonQuery();
+            }
+            catch (PostgresException ex)
+            {
+                WritePostgresCommandDebug("DELETE", table, command, ex);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Key columns used to locate a row for UPDATE/DELETE: the declared primary keys,
+        /// falling back to the manually configured key column.
+        /// </summary>
+        private static List<string> GetEffectiveKeys(TableInfo table)
+        {
+            var keys = table.Keys
+                .Where(key => !string.IsNullOrWhiteSpace(key))
+                .ToList();
+            if (keys.Count == 0 && !string.IsNullOrWhiteSpace(table.ColumnKeyName))
+                keys.Add(table.ColumnKeyName);
+            return keys;
         }
 
         private static void WritePostgresCommandDebug(

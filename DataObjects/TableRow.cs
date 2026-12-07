@@ -27,6 +27,8 @@ namespace SimpleDatabaseReplicator
     {
 
         public bool NotExistsInDestination;
+        // Set when the row exists only in the destination (mirror comparison); applying it deletes it.
+        public bool NotExistsInSource;
         public bool DifferentFromDestination;
 
         /// <summary>
