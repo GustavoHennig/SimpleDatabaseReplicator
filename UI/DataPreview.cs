@@ -79,7 +79,7 @@ namespace SimpleDatabaseReplicator.UI
         internal Func<TableInfo, bool> CanSaveDraftTable { get; set; }
         internal Action DraftTableSaved { get; set; }
         private string pendingTableName;
-        // Key columns offered by the toolbar; empty until the table structure is known.
+        // Range columns offered by the toolbar; empty until the table structure is known.
         private List<string> keyFieldNames = new();
         private readonly Label lblSelection = new();
         private readonly Label emptyHint = new();
@@ -225,7 +225,7 @@ namespace SimpleDatabaseReplicator.UI
             fields.Spacing(6);
             fields.Children(
                 Field("Table", cmbTables),
-                Field("Key column", cmbFilterFields),
+                Field("Range column", cmbFilterFields),
                 Field("Key range", new StackPanel().Horizontal().Spacing(6).Children(txtFilterMin, txtFilterMax)),
                 Field("Mode", cmbComparisonMode));
 
@@ -635,8 +635,8 @@ namespace SimpleDatabaseReplicator.UI
                 return;
             }
 
-            bool hasMin = long.TryParse(txtFilterMin.Text, out long min);
-            bool hasMax = long.TryParse(txtFilterMax.Text, out long max);
+            if (!TryReadKeyRange(out var range))
+                return;
 
             working.ComparisonMode = (TableComparisonMode)Math.Max(0, cmbComparisonMode.SelectedIndex);
 
@@ -644,9 +644,9 @@ namespace SimpleDatabaseReplicator.UI
             string chosenKey = Convert.ToString(cmbFilterFields.SelectedItem);
             try
             {
-                var keys = string.IsNullOrWhiteSpace(chosenKey)
-                    ? ReplicationColumnTypes.GetEffectiveKeys(working).Append(keyFieldNames.Count == 0 ? working.CompareKeyColumn : null)
-                    : new[] { chosenKey };
+                var rangeColumn = keyFieldNames.Count == 0 ? working.CompareKeyColumn : chosenKey;
+                var keys = ReplicationColumnTypes.GetEffectiveKeys(working)
+                    .Append(range.HasKeyRange ? rangeColumn : null);
                 ReplicationColumnTypes.ValidateKeys(working, keys);
             }
             catch (UnsupportedReplicationKeyException ex)
@@ -660,8 +660,8 @@ namespace SimpleDatabaseReplicator.UI
             else if (keyFieldNames.Count > 0)
                 working.CompareKeyColumn = null;
 
-            working.CompareKeyMin = hasMin ? min : (long?)null;
-            working.CompareKeyMax = hasMax ? max : (long?)null;
+            working.CompareKeyMin = range.HasKeyRange ? range.CurMinId : null;
+            working.CompareKeyMax = range.HasKeyRange ? range.CurMaxId : null;
 
             if (boundJob != null)
             {
@@ -801,37 +801,29 @@ namespace SimpleDatabaseReplicator.UI
             // The selected table is the one compared in this preview.
             selectedTable.Checked = true;
 
-            bool hasMin = long.TryParse(txtFilterMin.Text, out long min);
-            bool hasMax = long.TryParse(txtFilterMax.Text, out long max);
-            var syncParameters = new SyncParameters
-            {
-                CurMaxId = hasMax ? max : 0,
-                CurMinId = hasMin ? min : -1,
-                // An explicit range may be negative or exceed int; only the flag tells it apart.
-                HasKeyRange = hasMin && hasMax,
-                KeyField = Convert.ToString(cmbFilterFields.SelectedItem)
-            };
-
             try
             {
                 SetBusy(true);
-                if (standalone && !selectedTable.IsSchemaLoaded)
+                if (!selectedTable.IsSchemaLoaded)
                 {
                     await EnsureSchemaLoadedAsync(selectedTable, cancellationToken);
                     BindKeyFields(selectedTable);
                 }
-                if (standalone && selectedTable.Keys.Count == 0 && string.IsNullOrWhiteSpace(selectedTable.ColumnKeyName))
+                if (ReplicationColumnTypes.GetEffectiveKeys(selectedTable).Count == 0)
                 {
-                    Dialogs.ShowWarning("The table needs a primary key to match rows.");
+                    Dialogs.ShowWarning("The table needs a configured key to match rows.");
                     return;
                 }
+
+                if (!TryReadKeyRange(out var syncParameters))
+                    return;
+
                 selectedTable.ComparisonMode = (TableComparisonMode)Math.Max(0, cmbComparisonMode.SelectedIndex);
-                var previewTable = ApplySelectedKey(selectedTable);
-                lblStatusBar.Text($"Comparing {previewTable.FormattedTableName}…");
-                previewResult = await Task.Run(() => replicator.Preview(replicationTaskInfo, previewTable, syncParameters, cancellationToken));
+                lblStatusBar.Text($"Comparing {selectedTable.FormattedTableName}…");
+                previewResult = await Task.Run(() => replicator.Preview(replicationTaskInfo, selectedTable, syncParameters, cancellationToken));
 
                 if (previewResult != null)
-                    DisplayPreviewResults(previewTable);
+                    DisplayPreviewResults(selectedTable);
                 else
                     lblStatusBar.Text("Comparison failed.");
             }
@@ -1319,12 +1311,15 @@ namespace SimpleDatabaseReplicator.UI
             return columns;
         }
 
-        /// <summary>Shows the saved key of the table, or the table key when it has none of its own.</summary>
+        /// <summary>Shows the saved range column or defaults to the first column of the table key.</summary>
         private void BindKeyFields(TableInfo table)
         {
             keyFieldNames = table?.Columns.Select(column => column.Name).ToList() ?? new List<string>();
             cmbFilterFields.Items(keyFieldNames);
-            cmbFilterFields.SelectedIndex = keyFieldNames.IndexOf(table?.CompareKeyColumn ?? table?.ColumnKeyName);
+            var rangeColumn = table?.CompareKeyColumn ?? table?.ColumnKeyName;
+            if (string.IsNullOrWhiteSpace(rangeColumn))
+                rangeColumn = table?.Keys.FirstOrDefault();
+            cmbFilterFields.SelectedIndex = keyFieldNames.IndexOf(rangeColumn);
         }
 
         /// <summary>
@@ -1398,31 +1393,31 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-        /// <summary>
-        /// Swaps the effective key of the compared table to the column picked in the
-        /// "Key column" editor. Works on a clone that replaces the list entry, so a job's
-        /// own key definition stays untouched when this screen is embedded.
-        /// </summary>
-        private TableInfo ApplySelectedKey(TableInfo table)
+        private bool TryReadKeyRange(out SyncParameters parameters)
         {
-            var selectedKey = Convert.ToString(cmbFilterFields.SelectedItem);
-            if (string.IsNullOrWhiteSpace(selectedKey))
-                return table;
+            parameters = new SyncParameters();
+            if (string.IsNullOrWhiteSpace(txtFilterMin.Text) && string.IsNullOrWhiteSpace(txtFilterMax.Text))
+                return true;
 
-            ReplicationColumnTypes.ValidateKeys(table, new[] { selectedKey });
-            bool isSameKey =
-                (table.Keys.Count == 1 && string.Equals(table.Keys[0], selectedKey, StringComparison.OrdinalIgnoreCase)) ||
-                (table.Keys.Count == 0 && string.Equals(table.ColumnKeyName, selectedKey, StringComparison.OrdinalIgnoreCase));
-            if (isSameKey)
-                return table;
+            if (!long.TryParse(txtFilterMin.Text, out long min) ||
+                !long.TryParse(txtFilterMax.Text, out long max) || min > max)
+            {
+                Dialogs.ShowWarning("Enter two whole numbers for the range, with the minimum less than or equal to the maximum.");
+                return false;
+            }
 
-            var keyed = table.DeepClone();
-            keyed.Keys = new List<string> { selectedKey };
-            keyed.ColumnKeyName = selectedKey;
-            int index = replicationTaskInfo.SourceTables.IndexOf(table);
-            if (index >= 0)
-                replicationTaskInfo.SourceTables[index] = keyed;
-            return keyed;
+            var rangeColumn = Convert.ToString(cmbFilterFields.SelectedItem);
+            if (string.IsNullOrWhiteSpace(rangeColumn))
+            {
+                Dialogs.ShowWarning("Select the column to filter by range.");
+                return false;
+            }
+
+            parameters.CurMinId = min;
+            parameters.CurMaxId = max;
+            parameters.HasKeyRange = true;
+            parameters.KeyField = rangeColumn;
+            return true;
         }
 
         /// <summary>

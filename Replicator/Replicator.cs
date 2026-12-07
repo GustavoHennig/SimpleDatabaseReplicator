@@ -114,17 +114,17 @@ namespace SimpleDatabaseReplicator
                     if (selectedTable.SynchronizationMode == TableInfo.SyncMode.ByIdRange || syncParameters.HasKeyRange)
                         ValidateRangeKeys(selectedTable, syncParameters.KeyField ?? selectedTable.ColumnKeyName,
                             dbSource, dbDest, cancellationToken);
-                    var syncParams = InitializeSyncParameters(selectedTable, dbSource);
-
-                    if (syncParameters.HasKeyRange)
-                    {
-                        syncParams.CurMinId = syncParameters.CurMinId;
-                        syncParams.CurMaxId = syncParameters.CurMaxId;
-                        syncParams.HasKeyRange = true;
-                    }
-                    syncParams.KeyField = syncParameters.KeyField;
-
-                    // An explicit key range replaces the batched window.
+                    // An explicit range replaces the job's batching window.
+                    var syncParams = syncParameters.HasKeyRange
+                        ? new SyncParameters
+                        {
+                            CurMinId = syncParameters.CurMinId,
+                            CurMaxId = syncParameters.CurMaxId,
+                            HasKeyRange = true,
+                            KeyField = syncParameters.KeyField,
+                            Offset = -1
+                        }
+                        : InitializeSyncParameters(selectedTable, dbSource);
                     if (!syncParams.HasKeyRange)
                         UpdateSyncRanges(selectedTable, ref syncParams);
 

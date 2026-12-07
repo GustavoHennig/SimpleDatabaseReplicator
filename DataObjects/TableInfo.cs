@@ -113,8 +113,8 @@ namespace SimpleDatabaseReplicator
         [DisplayName("Winner comparison")]
         public WinnerComparison WinnerComparison { get; set; } = WinnerComparison.GreaterWins;
 
-        /// <summary>Column the data compare matches rows by; null keeps the table key.</summary>
-        [DisplayName("Compare key column")]
+        /// <summary>Column filtered by the data compare range; null uses the table's default range column.</summary>
+        [DisplayName("Compare range column")]
         public string CompareKeyColumn { get; set; }
 
         /// <summary>Lower end of the key range the data compare restores for this table; null for none.</summary>
