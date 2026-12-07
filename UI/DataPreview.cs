@@ -25,6 +25,7 @@ namespace SimpleDatabaseReplicator.UI
         private const double OperationColumnMinWidth = 70;
         private const double DataColumnWidth = 140;
         private const double DataColumnMinWidth = 60;
+        private const double SelectionColumnWidth = 36;
 
         private ReplicationTaskInfo replicationTaskInfo;
         // Headers of the columns currently registered in the grid.
@@ -48,15 +49,20 @@ namespace SimpleDatabaseReplicator.UI
         private readonly TextBox txtFilterMax = new();
         private readonly Button btnRunComparison = new();
         private readonly Button btnApplyChangesToDB = new();
+        private readonly Button btnApplySelected = new();
         private readonly Button btnAbort = new();
         private readonly Button btnCreateJob = new();
         private ConnectionPairPicker picker;
         private readonly Button loadTables = new();
         private readonly bool standalone;
         private readonly Label lblStatusBar = new();
+        private readonly Label lblSelection = new();
         private readonly Label emptyHint = new();
         private readonly Color normalTextColor = Ui.Palette.WindowText;
         private GridView grid;
+        // The rows currently shown by the grid; the checkbox selection lives on them and
+        // survives sorting because the grid sorts these same objects.
+        private List<PreviewRow> previewRows = new();
 
         public DataPreview(StoredConnection source = null, StoredConnection target = null,
             Func<ReplicationTaskInfo, Window, bool> createJob = null, bool standalone = false,
@@ -72,6 +78,9 @@ namespace SimpleDatabaseReplicator.UI
             btnApplyChangesToDB.Content(Ui.WithIcon(Icons.Transfer, "Apply to destination"));
             btnApplyChangesToDB.OnClick(() => _ = ApplyChangesToDB_Click());
             btnApplyChangesToDB.Disable();
+            btnApplySelected.Content(Ui.WithIcon(Icons.Check, "Apply selected"));
+            btnApplySelected.OnClick(() => _ = ApplySelectedChangesToDB_Click());
+            btnApplySelected.Disable();
             btnCreateJob.Content(Ui.WithIcon(Icons.Add, "Create job from comparison"));
             btnCreateJob.IsVisible = createJob != null;
             btnCreateJob.Disable();
@@ -135,12 +144,23 @@ namespace SimpleDatabaseReplicator.UI
             var actions = new StackPanel();
             actions.Horizontal();
             actions.Spacing(8);
-            actions.Children(btnRunComparison.Primary(), btnApplyChangesToDB, btnCreateJob, btnAbort);
+            actions.Children(btnRunComparison.Primary(), btnApplyChangesToDB, btnApplySelected, btnCreateJob, btnAbort);
+
+            var selection = new StackPanel();
+            selection.Horizontal();
+            selection.Spacing(12);
+            selection.Children(
+                Ui.Caption("Select:"),
+                Ui.Link("All", () => SetSelection(true)),
+                Ui.Link("None", () => SetSelection(false)),
+                Ui.Link("Inserts", () => SelectOnly("INSERT")),
+                Ui.Link("Updates", () => SelectOnly("UPDATE")),
+                lblSelection.CenterVertical());
 
             var bar = new StackPanel();
             bar.Padding(12);
             bar.Spacing(8);
-            bar.Children(fields, actions);
+            bar.Children(fields, actions, selection);
             return bar;
         }
 
@@ -181,8 +201,7 @@ namespace SimpleDatabaseReplicator.UI
                 return;
 
             previewResult = null;
-            grid.ItemsSource = ItemsView.Create(new List<PreviewRow>());
-            btnApplyChangesToDB.Disable();
+            ClearPreviewRows();
             btnCreateJob.Disable();
             emptyHint.Text("Select a table and click Compare to list the rows that differ between source and destination.");
             emptyHint.IsVisible = true;
@@ -278,6 +297,57 @@ namespace SimpleDatabaseReplicator.UI
                         .Children(lblStatusBar));
         }
 
+        /// <summary>Checks or unchecks every listed difference.</summary>
+        private void SetSelection(bool check)
+        {
+            if (isBusy)
+                return;
+            foreach (var row in previewRows)
+                row.Checked = check;
+            RefreshSelection();
+        }
+
+        /// <summary>Selects only the rows of one operation ("INSERT" or "UPDATE").</summary>
+        private void SelectOnly(string operation)
+        {
+            if (isBusy)
+                return;
+            foreach (var row in previewRows)
+                row.Checked = string.Equals(row.Operation, operation, StringComparison.Ordinal);
+            RefreshSelection();
+        }
+
+        /// <summary>Re-renders the grid so the checkboxes show programmatic selection changes.</summary>
+        private void RefreshSelection()
+        {
+            (grid.ItemsSource as IItemsView)?.Invalidate();
+            UpdateSelectionSummary();
+        }
+
+        private void UpdateSelectionSummary()
+        {
+            int selected = previewRows.Count(row => row.Checked);
+            int inserts = previewRows.Count(row => row.Checked && row.Operation == "INSERT");
+            int updates = selected - inserts;
+            lblSelection.Text(previewRows.Count == 0
+                ? ""
+                : $"{selected} of {previewRows.Count} selected ({inserts} insert(s), {updates} update(s))");
+            btnApplySelected.IsEnabled(!isBusy && selected > 0);
+        }
+
+        private void SetPreviewRows(List<PreviewRow> rows)
+        {
+            previewRows = rows;
+            grid.ItemsSource = ItemsView.Create(rows);
+            UpdateSelectionSummary();
+        }
+
+        private void ClearPreviewRows()
+        {
+            SetPreviewRows(new List<PreviewRow>());
+            btnApplyChangesToDB.Disable();
+        }
+
         private static void MarshalToUi(Action action)
         {
             if (Application.IsRunning)
@@ -322,6 +392,7 @@ namespace SimpleDatabaseReplicator.UI
             btnRunComparison.IsEnabled(!busy);
             btnAbort.IsEnabled(busy);
             btnApplyChangesToDB.IsEnabled(!busy && previewResult?.ModifiedRows?.Count > 0);
+            btnApplySelected.IsEnabled(!busy && previewRows.Any(row => row.Checked));
             cmbTables.IsEnabled(!busy);
             picker?.SetEnabled(!busy);
             loadTables.IsEnabled(!busy);
@@ -337,7 +408,7 @@ namespace SimpleDatabaseReplicator.UI
                 return;
             }
             previewResult = null;
-            grid.ItemsSource = ItemsView.Create(new List<PreviewRow>());
+            ClearPreviewRows();
             emptyHint.IsVisible = false;
 
             cancellationTokenSource = new CancellationTokenSource();
@@ -418,7 +489,7 @@ namespace SimpleDatabaseReplicator.UI
 
             if (modifiedRows == null || modifiedRows.Count == 0)
             {
-                grid.ItemsSource = ItemsView.Create(new List<PreviewRow>());
+                ClearPreviewRows();
                 emptyHint.IsVisible = true;
                 emptyHint.Text($"No differences found between source and destination for {tableInfo.FormattedTableName}.");
                 lblStatusBar.Text("No differences found.");
@@ -468,6 +539,7 @@ namespace SimpleDatabaseReplicator.UI
                 {
                     Source = row,
                     Operation = row.NotExistsInDestination ? "INSERT" : "UPDATE",
+                    Checked = true,
                     Texts = texts,
                     Values = values
                 };
@@ -496,7 +568,7 @@ namespace SimpleDatabaseReplicator.UI
                 BuildGridColumns(columnNames);
                 gridColumnNames = columnNames;
             }
-            grid.ItemsSource = ItemsView.Create(rows);
+            SetPreviewRows(rows);
             emptyHint.IsVisible = false;
 
             int inserts = modifiedRows.Count(r => r.NotExistsInDestination);
@@ -511,12 +583,39 @@ namespace SimpleDatabaseReplicator.UI
             // A table that fits keeps filling the grid, as it did with Star widths. The two
             // pixels left out absorb the rounding of the border at fractional scaling.
             double available = Math.Floor(
-                grid.Bounds.Width - 2 * grid.BorderThickness - grid.Padding.HorizontalThickness - 2) - OperationColumnWidth;
+                grid.Bounds.Width - 2 * grid.BorderThickness - grid.Padding.HorizontalThickness - 2)
+                - OperationColumnWidth - SelectionColumnWidth;
             double dataColumnWidth = available > 0 && !double.IsInfinity(available)
                 ? Math.Max(DataColumnWidth, available / Math.Max(1, columnNames.Count - 1))
                 : DataColumnWidth;
 
             var columns = new List<GridViewColumn<PreviewRow>>();
+
+            // Selection checkbox first: applying acts only on the checked rows.
+            columns.Add(new GridViewColumn<PreviewRow>()
+                .Header("")
+                .Width(SelectionColumnWidth)
+                .Template(
+                    (ctx) => new CheckBox(),
+                    (CheckBox cb, PreviewRow row, int _, TemplateContext _) =>
+                    {
+                        cb.IsChecked(row.Checked);
+                        Action<bool?> handler = v =>
+                        {
+                            row.Checked = v == true;
+                            UpdateSelectionSummary();
+                        };
+                        cb.Tag = handler;
+                        cb.OnCheckStateChanged(handler);
+                    },
+                    (CheckBox cb, PreviewRow row, int _, TemplateContext _) =>
+                    {
+                        if (cb.Tag is Action<bool?> handler)
+                        {
+                            cb.CheckedChanged -= handler;
+                            cb.Tag = null;
+                        }
+                    }));
 
             for (int c = 0; c < columnNames.Count; c++)
             {
@@ -598,8 +697,7 @@ namespace SimpleDatabaseReplicator.UI
         {
             previewResult = null;
             btnCreateJob.Disable();
-            btnApplyChangesToDB.Disable();
-            grid.ItemsSource = ItemsView.Create(new List<PreviewRow>());
+            ClearPreviewRows();
             emptyHint.Text("Select a table and click Compare to list the rows that differ between source and destination.");
             emptyHint.IsVisible = true;
             var tableInfo = GetSelectedTableInfo();
@@ -714,6 +812,62 @@ namespace SimpleDatabaseReplicator.UI
                     "Apply changes"))
                 return;
 
+            if (!await ExecuteSyncAsync(rows))
+                return;
+
+            // The preview is consumed: force a fresh comparison before applying again.
+            previewResult = null;
+            ClearPreviewRows();
+            emptyHint.IsVisible = true;
+            emptyHint.Text("Changes applied. Click Compare again to verify the remaining differences.");
+            lblStatusBar.Text = $"Applied {rows.Count} change(s) to '{DestinationName}'.";
+        }
+
+        /// <summary>Applies only the rows checked in the grid, keeping the rest of the preview.</summary>
+        private async Task ApplySelectedChangesToDB_Click()
+        {
+            if (previewResult == null)
+                return;
+
+            var selected = previewRows.Where(row => row.Checked).ToList();
+            if (selected.Count == 0)
+            {
+                Dialogs.ShowInfo("Select at least one row to apply.", "Apply selected changes");
+                return;
+            }
+
+            var rows = selected.Select(row => row.Source).ToList();
+            int inserts = rows.Count(r => r.NotExistsInDestination);
+            int updates = rows.Count - inserts;
+            if (!Dialogs.Confirm(
+                    $"Apply {rows.Count} selected change(s) to '{DestinationName}'?\n\n" +
+                    $"{inserts} insert(s), {updates} update(s). This writes to the destination database.",
+                    "Apply selected changes"))
+                return;
+
+            if (!await ExecuteSyncAsync(rows))
+                return;
+
+            // Drop only what was applied; the remaining differences stay available.
+            var appliedSources = rows.ToHashSet(ReferenceEqualityComparer.Instance);
+            previewResult.ModifiedRows = previewResult.ModifiedRows
+                .Where(row => !appliedSources.Contains(row))
+                .ToList();
+            var appliedRows = selected.ToHashSet();
+            previewRows.RemoveAll(appliedRows.Contains);
+            grid.ItemsSource = ItemsView.Create(previewRows);
+            UpdateSelectionSummary();
+            emptyHint.IsVisible = previewRows.Count == 0;
+            if (previewRows.Count == 0)
+                emptyHint.Text("Changes applied. Click Compare again to verify the remaining differences.");
+            lblStatusBar.Text =
+                $"Applied {rows.Count} selected change(s) to '{DestinationName}'. " +
+                $"{previewRows.Count} difference(s) left.";
+        }
+
+        /// <summary>Writes the given rows to the destination; returns whether it completed.</summary>
+        private async Task<bool> ExecuteSyncAsync(List<TableRow> rows)
+        {
             cancellationTokenSource = new CancellationTokenSource();
             var cancellationToken = cancellationTokenSource.Token;
 
@@ -736,17 +890,12 @@ namespace SimpleDatabaseReplicator.UI
                 };
 
                 await Task.Run(() => dbSyncRunner.ExecuteSyncIntoTable(rows, previewResult.TableDestination, cancellationToken, null));
-
-                // The preview is consumed: force a fresh comparison before applying again.
-                previewResult = null;
-                grid.ItemsSource = ItemsView.Create(new List<PreviewRow>());
-                emptyHint.IsVisible = true;
-                emptyHint.Text("Changes applied. Click Compare again to verify the remaining differences.");
-                lblStatusBar.Text = $"Applied {rows.Count} change(s) to '{DestinationName}'.";
+                return true;
             }
             catch (OperationCanceledException)
             {
                 lblStatusBar.Text("Apply cancelled. Compare again to see the remaining differences.");
+                return false;
             }
             catch (Exception ex)
             {
@@ -760,6 +909,7 @@ namespace SimpleDatabaseReplicator.UI
                     lblStatusBar.Text("Ready");
                     Dialogs.ShowError($"An error occurred: {ex.Message}");
                 }
+                return false;
             }
             finally
             {
@@ -787,6 +937,8 @@ namespace SimpleDatabaseReplicator.UI
         {
             public TableRow Source;
             public string Operation;
+            // Whether the row is checked for "Apply selected".
+            public bool Checked;
             public string[] Texts;
             // Raw source value of each grid column, the sort key of the column.
             public object[] Values;
