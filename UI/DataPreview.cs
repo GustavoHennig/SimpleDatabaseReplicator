@@ -49,7 +49,6 @@ namespace SimpleDatabaseReplicator.UI
         private readonly TextBox txtFilterMax = new();
         private readonly Button btnRunComparison = new();
         private readonly Button btnApplyChangesToDB = new();
-        private readonly Button btnApplySelected = new();
         private readonly Button btnAbort = new();
         private readonly Button btnCreateJob = new();
         private readonly CheckBox chkMirror = new();
@@ -76,12 +75,9 @@ namespace SimpleDatabaseReplicator.UI
             btnRunComparison.Content(Ui.WithIcon(Icons.Eye, "Compare"));
             btnRunComparison.OnClick(() => _ = RunComparison_Click());
 
-            btnApplyChangesToDB.Content(Ui.WithIcon(Icons.Transfer, "Apply to destination"));
+            btnApplyChangesToDB.Content(Ui.WithIcon(Icons.Transfer, "Apply all to destination"));
             btnApplyChangesToDB.OnClick(() => _ = ApplyChangesToDB_Click());
             btnApplyChangesToDB.Disable();
-            btnApplySelected.Content(Ui.WithIcon(Icons.Check, "Apply selected"));
-            btnApplySelected.OnClick(() => _ = ApplySelectedChangesToDB_Click());
-            btnApplySelected.Disable();
             btnCreateJob.Content(Ui.WithIcon(Icons.Add, "Create job from comparison"));
             btnCreateJob.IsVisible = createJob != null;
             btnCreateJob.Disable();
@@ -153,7 +149,7 @@ namespace SimpleDatabaseReplicator.UI
             var actions = new StackPanel();
             actions.Horizontal();
             actions.Spacing(6);
-            actions.Children(btnRunComparison.Primary(), btnApplyChangesToDB, btnApplySelected, btnCreateJob, btnAbort);
+            actions.Children(btnRunComparison.Primary(), btnApplyChangesToDB, btnCreateJob, btnAbort);
 
             var selection = new StackPanel();
             selection.Horizontal();
@@ -402,7 +398,11 @@ namespace SimpleDatabaseReplicator.UI
                 ? ""
                 : $"{selected} of {previewRows.Count} checked " +
                   $"({inserts} insert(s), {updates} update(s), {deletes} delete(s))");
-            btnApplySelected.IsEnabled(!isBusy && selected > 0);
+
+            // One button, two scopes: checked rows win; with none checked it applies everything.
+            btnApplyChangesToDB.Content(Ui.WithIcon(Icons.Transfer,
+                selected > 0 ? "Apply checked to destination" : "Apply all to destination"));
+            btnApplyChangesToDB.IsEnabled(!isBusy && previewRows.Count > 0);
         }
 
         /// <summary>
@@ -475,7 +475,6 @@ namespace SimpleDatabaseReplicator.UI
             btnRunComparison.IsEnabled(!busy);
             btnAbort.IsEnabled(busy);
             btnApplyChangesToDB.IsEnabled(!busy && previewResult?.ModifiedRows?.Count > 0);
-            btnApplySelected.IsEnabled(!busy && previewRows.Any(row => row.Checked));
             cmbTables.IsEnabled(!busy);
             chkMirror.IsEnabled(!busy);
             picker?.SetEnabled(!busy);
@@ -903,12 +902,24 @@ namespace SimpleDatabaseReplicator.UI
             return keyed;
         }
 
+        /// <summary>
+        /// Applies the checked rows when there are any; otherwise applies every difference.
+        /// </summary>
         private async Task ApplyChangesToDB_Click()
         {
             var rows = previewResult?.ModifiedRows;
             if (rows == null || rows.Count == 0)
                 return;
 
+            var checkedRows = previewRows.Where(row => row.Checked).ToList();
+            if (checkedRows.Count > 0)
+                await ApplyCheckedChangesAsync(checkedRows);
+            else
+                await ApplyAllChangesAsync(rows);
+        }
+
+        private async Task ApplyAllChangesAsync(List<TableRow> rows)
+        {
             int inserts = rows.Count(r => r.NotExistsInDestination);
             int deletes = rows.Count(r => r.NotExistsInSource);
             int updates = rows.Count - inserts - deletes;
@@ -931,27 +942,17 @@ namespace SimpleDatabaseReplicator.UI
         }
 
         /// <summary>Applies only the rows checked in the grid, keeping the rest of the preview.</summary>
-        private async Task ApplySelectedChangesToDB_Click()
+        private async Task ApplyCheckedChangesAsync(List<PreviewRow> checkedRows)
         {
-            if (previewResult == null)
-                return;
-
-            var selected = previewRows.Where(row => row.Checked).ToList();
-            if (selected.Count == 0)
-            {
-                Dialogs.ShowInfo("Select at least one row to apply.", "Apply selected changes");
-                return;
-            }
-
-            var rows = selected.Select(row => row.Source).ToList();
+            var rows = checkedRows.Select(row => row.Source).ToList();
             int inserts = rows.Count(r => r.NotExistsInDestination);
             int deletes = rows.Count(r => r.NotExistsInSource);
             int updates = rows.Count - inserts - deletes;
             if (!Dialogs.Confirm(
-                    $"Apply {rows.Count} selected change(s) to '{DestinationName}'?\n\n" +
+                    $"Apply {rows.Count} checked change(s) to '{DestinationName}'?\n\n" +
                     $"{inserts} insert(s), {updates} update(s), {deletes} delete(s). " +
                     "This writes to the destination database.",
-                    "Apply selected changes"))
+                    "Apply checked changes"))
                 return;
 
             if (!await ExecuteSyncAsync(rows))
@@ -962,7 +963,7 @@ namespace SimpleDatabaseReplicator.UI
             previewResult.ModifiedRows = previewResult.ModifiedRows
                 .Where(row => !appliedSources.Contains(row))
                 .ToList();
-            var appliedRows = selected.ToHashSet();
+            var appliedRows = checkedRows.ToHashSet();
             previewRows.RemoveAll(appliedRows.Contains);
             RebindPreviewRows();
             UpdateSelectionSummary();
@@ -970,7 +971,7 @@ namespace SimpleDatabaseReplicator.UI
             if (previewRows.Count == 0)
                 emptyHint.Text("Changes applied. Click Compare again to verify the remaining differences.");
             lblStatusBar.Text =
-                $"Applied {rows.Count} selected change(s) to '{DestinationName}'. " +
+                $"Applied {rows.Count} checked change(s) to '{DestinationName}'. " +
                 $"{previewRows.Count} difference(s) left.";
         }
 
