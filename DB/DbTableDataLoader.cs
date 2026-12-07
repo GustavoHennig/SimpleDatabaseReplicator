@@ -45,7 +45,8 @@ namespace SimpleDatabaseReplicator.DB
                                    int limit,
                                    long offset,
                                    CancellationToken cancellationToken,
-                                   bool throwOnReadError = false)
+                                   bool throwOnReadError = false,
+                                   bool applyKeyRange = false)
         {
 
             //SqlConnection con = new SqlConnection(ConnectionString);
@@ -77,7 +78,10 @@ namespace SimpleDatabaseReplicator.DB
                 {
                     query = query.Where(retrieveDataCondition);
                 }
-                if (!string.IsNullOrWhiteSpace(columnKeyName) && minValue > -1 && maxValue > 0 && !columnKeyName.Contains(','))
+                // An explicit range may start below zero; the batching range keeps its
+                // positive-id convention when no explicit range was given.
+                bool hasKeyRange = applyKeyRange || (minValue > -1 && maxValue > 0);
+                if (!string.IsNullOrWhiteSpace(columnKeyName) && hasKeyRange && !columnKeyName.Contains(','))
                 {
                     query = query.WhereBetween(columnKeyName, minValue, maxValue);
                 }

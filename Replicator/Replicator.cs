@@ -110,15 +110,17 @@ namespace SimpleDatabaseReplicator
 
                     var syncParams = InitializeSyncParameters(selectedTable, dbSource);
 
-                    if(syncParameters.CurMaxId > 0 && syncParameters.CurMinId > -1 && !string.IsNullOrEmpty(syncParameters.KeyField))
+                    if (syncParameters.HasKeyRange)
                     {
                         syncParams.CurMinId = syncParameters.CurMinId;
                         syncParams.CurMaxId = syncParameters.CurMaxId;
-                        syncParams.KeyField = syncParameters.KeyField;
-
+                        syncParams.HasKeyRange = true;
                     }
+                    syncParams.KeyField = syncParameters.KeyField;
 
-                    UpdateSyncRanges(selectedTable, ref syncParams);
+                    // An explicit key range replaces the batched window.
+                    if (!syncParams.HasKeyRange)
+                        UpdateSyncRanges(selectedTable, ref syncParams);
 
                     // Load tables using the same method as replication
                     var tableData = LoadSourceAndDestinationTables(job, selectedTable, dbSource, dbDest, syncParams, cancellationToken, throwOnReadError: true);
@@ -261,7 +263,8 @@ namespace SimpleDatabaseReplicator
                     table.SyncRangeSize, 
                     syncParams.Offset,
                     cancellationToken,
-                    throwOnReadError
+                    throwOnReadError,
+                    syncParams.HasKeyRange
                 );
             }, cancellationToken);
 
@@ -277,7 +280,8 @@ namespace SimpleDatabaseReplicator
                 table.SyncRangeSize, 
                 syncParams.Offset,
                 cancellationToken,
-                throwOnReadError
+                throwOnReadError,
+                syncParams.HasKeyRange
             ), cancellationToken);
 
             // Keep both connections alive until both readers finish, including when one fails.
@@ -334,6 +338,8 @@ namespace SimpleDatabaseReplicator
         public long CurMaxId { get; set; }
         public long Offset { get; set; }
         public long MaxId { get; set; }
+        // True when the user supplied an explicit key range (which may be negative).
+        public bool HasKeyRange { get; set; }
     }
 
     public class TableLoadResult

@@ -85,7 +85,7 @@ namespace SimpleDatabaseReplicator.UI
 
             var pairRow = new Grid();
             pairRow.Columns("*,Auto,Auto,Auto");
-            pairRow.Spacing(8);
+            pairRow.Spacing(6);
             pairRow.Children(
                 Ui.Field("Connection pair", cmbPair).GridPosition(0, 0),
                 Ui.Field(" ", btnReset).GridPosition(0, 1),
@@ -94,7 +94,7 @@ namespace SimpleDatabaseReplicator.UI
 
             var endpointRow = new Grid();
             endpointRow.Columns(trailing == null ? "*,Auto,*" : "*,Auto,*,Auto");
-            endpointRow.Spacing(8);
+            endpointRow.Spacing(6);
             endpointRow.Children(
                 Ui.Field("Source", cmbSource).GridPosition(0, 0),
                 Ui.Field(" ", btnSwap).GridPosition(0, 1),
@@ -106,7 +106,7 @@ namespace SimpleDatabaseReplicator.UI
 
             var layout = new StackPanel();
             layout.Vertical();
-            layout.Spacing(8);
+            layout.Spacing(4);
             layout.Children(pairRow, endpointRow);
             Content = layout;
 

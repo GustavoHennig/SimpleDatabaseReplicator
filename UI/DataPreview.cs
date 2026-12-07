@@ -105,6 +105,7 @@ namespace SimpleDatabaseReplicator.UI
             btnAbort.Disable();
 
             grid = new GridView();
+            this.OnPreviewKeyDown(Window_PreviewKeyDown);
 
             cmbTables.Width(220);
             cmbTables.Placeholder("Select a table…");
@@ -131,14 +132,18 @@ namespace SimpleDatabaseReplicator.UI
                 .Content(layout);
 
             // Placeholder so the grid renders before the first preview.
-            grid.ItemsSource = ItemsView.Create(new List<PreviewRow>());
+            RebindPreviewRows();
+
+            // Connections can already be chosen (e.g. opened from a saved pair): load their tables.
+            if (standalone && picker?.IsValidPair == true)
+                _ = LoadTablesAsync();
         }
 
         private Element BuildToolbar()
         {
             var fields = new StackPanel();
             fields.Horizontal();
-            fields.Spacing(8);
+            fields.Spacing(6);
             fields.Children(
                 Field("Table", cmbTables),
                 Field("Key column", cmbFilterFields),
@@ -147,14 +152,14 @@ namespace SimpleDatabaseReplicator.UI
 
             var actions = new StackPanel();
             actions.Horizontal();
-            actions.Spacing(8);
+            actions.Spacing(6);
             actions.Children(btnRunComparison.Primary(), btnApplyChangesToDB, btnApplySelected, btnCreateJob, btnAbort);
 
             var selection = new StackPanel();
             selection.Horizontal();
-            selection.Spacing(12);
+            selection.Spacing(8);
             selection.Children(
-                Ui.Caption("Select:"),
+                Ui.Caption("Check:"),
                 Ui.Link("All", () => SetSelection(true)),
                 Ui.Link("None", () => SetSelection(false)),
                 Ui.Link("Inserts", () => SelectOnly("INSERT")),
@@ -163,8 +168,8 @@ namespace SimpleDatabaseReplicator.UI
                 lblSelection.CenterVertical());
 
             var bar = new StackPanel();
-            bar.Padding(12);
-            bar.Spacing(8);
+            bar.Padding(8, 2, 8, 4);
+            bar.Spacing(4);
             bar.Children(fields, actions, selection);
             return bar;
         }
@@ -174,14 +179,27 @@ namespace SimpleDatabaseReplicator.UI
             picker = new ConnectionPairPicker(trailing: loadTables);
             picker.SetConnections(source, target);
             picker.SwapRaisesSelectionChanged = false;
-            picker.SelectionChanged += () => SetData(null);
+            picker.SelectionChanged += OnConnectionsChanged;
             picker.Swapped += SwapPickerConnections;
             picker.PairSaved += pairSaved;
 
-            loadTables.Content(Ui.WithIcon(Icons.Database, "Load tables"));
+            loadTables.Content(Ui.WithIcon(Icons.Refresh, "Reload tables"));
             loadTables.OnClick(() => _ = LoadTablesAsync());
+            loadTables.IsEnabled(picker.IsValidPair);
 
-            return new StackPanel().Vertical().Spacing(8).Padding(12, 8).Children(picker);
+            return new StackPanel().Vertical().Spacing(4).Padding(8, 0, 8, 0).Children(picker);
+        }
+
+        /// <summary>
+        /// Keeps the table list in sync with the chosen connections: as soon as source and
+        /// target form a valid pair, their matching tables are loaded automatically.
+        /// </summary>
+        private void OnConnectionsChanged()
+        {
+            SetData(null);
+            loadTables.IsEnabled(picker?.IsValidPair == true);
+            if (!isBusy && picker?.IsValidPair == true)
+                _ = LoadTablesAsync();
         }
 
         /// <summary>
@@ -284,7 +302,7 @@ namespace SimpleDatabaseReplicator.UI
         {
             var stack = new StackPanel();
             stack.Vertical();
-            stack.Spacing(4);
+            stack.Spacing(2);
             stack.Children(Ui.Caption(caption), control);
             return stack;
         }
@@ -298,7 +316,7 @@ namespace SimpleDatabaseReplicator.UI
                 .Children(
                     Ui.Divider(),
                     new DockPanel()
-                        .Padding(12, 4, 12, 6)
+                        .Padding(8, 2, 8, 2)
                         .Children(lblStatusBar));
         }
 
@@ -325,8 +343,53 @@ namespace SimpleDatabaseReplicator.UI
         /// <summary>Re-renders the grid so the checkboxes show programmatic selection changes.</summary>
         private void RefreshSelection()
         {
+            var selectedRows = grid.SelectedItems.OfType<PreviewRow>().ToHashSet();
             (grid.ItemsSource as IItemsView)?.Invalidate();
+            RestoreSelection(selectedRows);
             UpdateSelectionSummary();
+        }
+
+        /// <summary>
+        /// Invalidate resets the view, so put the selected rows back; a second Space press
+        /// must still act on the same selection.
+        /// </summary>
+        private void RestoreSelection(HashSet<PreviewRow> rows)
+        {
+            if (rows.Count == 0 || grid.ItemsSource is not IMultiSelectableItemsView multi)
+                return;
+
+            var view = (IItemsView)multi;
+            for (int i = 0; i < view.Count; i++)
+            {
+                if (view.GetItem(i) is PreviewRow row && rows.Contains(row))
+                    multi.SetSelected(i, true);
+            }
+        }
+
+        /// <summary>
+        /// Space checks every selected row, or unchecks them when all are already checked.
+        /// </summary>
+        private void Window_PreviewKeyDown(KeyEventArgs e)
+        {
+            if (e.Key != Key.Space || isBusy)
+                return;
+
+            // A checkbox has focus: let it handle Space itself.
+            bool gridHasFocus = grid.IsFocused ||
+                (grid.IsFocusWithin && FocusManager?.FocusedElement is not CheckBox);
+            if (!gridHasFocus)
+                return;
+
+            var selected = grid.SelectedItems.OfType<PreviewRow>().ToList();
+            if (selected.Count == 0)
+                return;
+
+            bool check = selected.Any(row => !row.Checked);
+            foreach (var row in selected)
+                row.Checked = check;
+
+            RefreshSelection();
+            e.Handled = true;
         }
 
         private void UpdateSelectionSummary()
@@ -337,15 +400,28 @@ namespace SimpleDatabaseReplicator.UI
             int updates = selected - inserts - deletes;
             lblSelection.Text(previewRows.Count == 0
                 ? ""
-                : $"{selected} of {previewRows.Count} selected " +
+                : $"{selected} of {previewRows.Count} checked " +
                   $"({inserts} insert(s), {updates} update(s), {deletes} delete(s))");
             btnApplySelected.IsEnabled(!isBusy && selected > 0);
+        }
+
+        /// <summary>
+        /// Rebuilds the grid source with selectors: that is what enables multi-row selection
+        /// (Ctrl/Shift+click and Shift+arrow ranges) alongside the checkboxes.
+        /// </summary>
+        private void RebindPreviewRows()
+        {
+            grid.ItemsSource = ItemsView.Create(
+                previewRows,
+                row => row.Operation,
+                row => row.Source.KeyValue);
+            grid.SelectionMode = ItemsSelectionMode.Extended;
         }
 
         private void SetPreviewRows(List<PreviewRow> rows)
         {
             previewRows = rows;
-            grid.ItemsSource = ItemsView.Create(rows);
+            RebindPreviewRows();
             UpdateSelectionSummary();
         }
 
@@ -403,7 +479,7 @@ namespace SimpleDatabaseReplicator.UI
             cmbTables.IsEnabled(!busy);
             chkMirror.IsEnabled(!busy);
             picker?.SetEnabled(!busy);
-            loadTables.IsEnabled(!busy);
+            loadTables.IsEnabled(!busy && picker?.IsValidPair == true);
             btnCreateJob.IsEnabled(!busy && previewResult != null);
         }
 
@@ -425,16 +501,14 @@ namespace SimpleDatabaseReplicator.UI
             // The selected table is the one compared in this preview.
             selectedTable.Checked = true;
 
-            if (!int.TryParse(txtFilterMin.Text, out int min))
-            {
-                min = -1;
-            }
-
-            int.TryParse(txtFilterMax.Text, out int max);
+            bool hasMin = long.TryParse(txtFilterMin.Text, out long min);
+            bool hasMax = long.TryParse(txtFilterMax.Text, out long max);
             var syncParameters = new SyncParameters
             {
-                CurMaxId = max,
-                CurMinId = min,
+                CurMaxId = hasMax ? max : 0,
+                CurMinId = hasMin ? min : -1,
+                // An explicit range may be negative or exceed int; only the flag tells it apart.
+                HasKeyRange = hasMin && hasMax,
                 KeyField = Convert.ToString(cmbFilterFields.SelectedItem)
             };
 
@@ -890,7 +964,7 @@ namespace SimpleDatabaseReplicator.UI
                 .ToList();
             var appliedRows = selected.ToHashSet();
             previewRows.RemoveAll(appliedRows.Contains);
-            grid.ItemsSource = ItemsView.Create(previewRows);
+            RebindPreviewRows();
             UpdateSelectionSummary();
             emptyHint.IsVisible = previewRows.Count == 0;
             if (previewRows.Count == 0)
