@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
+using SimpleDatabaseReplicator.SQL.Databases;
 
 namespace SimpleDatabaseReplicator.UI
 {
@@ -18,6 +19,7 @@ namespace SimpleDatabaseReplicator.UI
         private readonly ComboBox cmbWinnerField = new();
         private readonly ComboBox cmbWinnerComparison = new();
         private readonly CheckBox chkTransaction = new();
+        private readonly CheckBox chkSuppressReplication = new();
         private readonly MultiLineTextBox txtPreBatch = new();
         private readonly MultiLineTextBox txtPostBatch = new();
         private readonly MultiLineTextBox txtPreRow = new();
@@ -26,7 +28,7 @@ namespace SimpleDatabaseReplicator.UI
         /// <summary>Whether the dialog was closed with OK.</summary>
         public bool Confirmed { get; private set; }
 
-        public DataCompareOptionsDialog(TableInfo table, List<string> columns)
+        public DataCompareOptionsDialog(TableInfo table, List<string> columns, BaseDbType provider)
         {
             this.table = table;
 
@@ -43,6 +45,13 @@ namespace SimpleDatabaseReplicator.UI
             cmbWinnerComparison.SelectedIndex = (int)table.WinnerComparison;
 
             chkTransaction.Content("Run the whole batch in a single transaction");
+            bool canSuppressReplication = provider?.SupportsReplicationSuppression == true;
+            chkSuppressReplication.Content("Suppress replication for these writes");
+            chkSuppressReplication.IsChecked(table.SuppressReplication && canSuppressReplication);
+            chkSuppressReplication.IsEnabled(canSuppressReplication);
+            var suppressionHint = Ui.Caption(canSuppressReplication
+                ? provider.ReplicationSuppressionDescription
+                : "This provider cannot suppress replication from a session.");
 
             foreach (var sqlBox in new[] { txtPreBatch, txtPostBatch, txtPreRow, txtPostRow })
             {
@@ -82,6 +91,8 @@ namespace SimpleDatabaseReplicator.UI
                         Ui.Field("Winner comparison", cmbWinnerComparison).GridPosition(0, 1)),
                 Ui.Divider(),
                 chkTransaction,
+                chkSuppressReplication,
+                suppressionHint,
                 SqlBlock("SQL before the batch", txtPreBatch),
                 SqlBlock("SQL after the batch", txtPostBatch),
                 SqlBlock("SQL before each row", txtPreRow),
@@ -117,6 +128,7 @@ namespace SimpleDatabaseReplicator.UI
                 : Convert.ToString(cmbWinnerField.SelectedItem);
             target.WinnerComparison = (WinnerComparison)Math.Max(0, cmbWinnerComparison.SelectedIndex);
             target.RunInTransaction = chkTransaction.IsChecked == true;
+            target.SuppressReplication = chkSuppressReplication.IsChecked == true;
             target.PreBatchSql = EmptyToNull(txtPreBatch.Text);
             target.PostBatchSql = EmptyToNull(txtPostBatch.Text);
             target.PreRowSql = EmptyToNull(txtPreRow.Text);

@@ -47,6 +47,25 @@ namespace SimpleDatabaseReplicator.SQL.Databases
         /// </summary>
         public virtual string Delimiter { get { return "\""; } }
 
+        /// <summary>
+        /// Whether this provider can suppress replication for the writes of one session.
+        /// The generic runner only asks for SQL; each provider decides how to do it.
+        /// </summary>
+        public virtual bool SupportsReplicationSuppression => false;
+
+        /// <summary>Short explanation shown by the options dialog; null when unsupported.</summary>
+        public virtual string ReplicationSuppressionDescription => null;
+
+        /// <summary>
+        /// SQL run once before the batch, outside its transaction, to mark the session.
+        /// </summary>
+        public virtual string GetReplicationSuppressionSetupSql() => null;
+
+        /// <summary>
+        /// SQL run once after the batch (commit or rollback), to restore the session.
+        /// </summary>
+        public virtual string GetReplicationSuppressionTeardownSql() => null;
+
         public Compiler KataCompiler { get; protected set; }
 
       

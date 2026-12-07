@@ -21,6 +21,17 @@ namespace SimpleDatabaseReplicator.SQL.Databases
 {
     public class MysqlDbType : BaseDbType
     {
+        public override bool SupportsReplicationSuppression => true;
+
+        public override string ReplicationSuppressionDescription =>
+            "Disables binary logging for this session, so these writes are not shipped to replicas.";
+
+        public override string GetReplicationSuppressionSetupSql() =>
+            "SET sql_log_bin = 0;";
+
+        public override string GetReplicationSuppressionTeardownSql() =>
+            "SET sql_log_bin = @@global.sql_log_bin;";
+
         public override string GetIdentityCommand(string name)
         {
             throw new NotImplementedException();

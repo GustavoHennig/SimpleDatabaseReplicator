@@ -8,6 +8,7 @@ using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
 using Aprillz.MewUI.Text;
 using SimpleDatabaseReplicator.DB;
+using SimpleDatabaseReplicator.SQL.Databases;
 using SimpleDatabaseReplicator.Util;
 
 namespace SimpleDatabaseReplicator.UI
@@ -1034,7 +1035,10 @@ namespace SimpleDatabaseReplicator.UI
                 return;
             }
 
-            var dialog = new DataCompareOptionsDialog(table, GetComparableColumns(table));
+            var dialog = new DataCompareOptionsDialog(
+                table,
+                GetComparableColumns(table),
+                BaseDbType.CreateInstance(replicationTaskInfo.DbProviderDestination));
             dialog.ShowDialog(this);
             if (!dialog.Confirmed)
                 return;

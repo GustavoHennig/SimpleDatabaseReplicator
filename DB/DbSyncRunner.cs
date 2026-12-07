@@ -69,6 +69,7 @@ namespace SimpleDatabaseReplicator.DB
         {
             var options = optionsTable ?? dest.TableInfo;
             bool useTransaction = options.RunInTransaction;
+            bool suppressionStarted = false;
 
             try
             {
@@ -82,6 +83,18 @@ namespace SimpleDatabaseReplicator.DB
                 {
                     messageHandler.SendStatus($"Syncing {dest.TableInfo.TableName}: nothing different", null, true);
                     return;
+                }
+
+                // The session is marked before the transaction so the provider setting
+                // survives a commit or rollback; it is restored in the finally below.
+                if (options.SuppressReplication)
+                {
+                    var suppressionSetup = dbType.GetReplicationSuppressionSetupSql();
+                    if (!string.IsNullOrWhiteSpace(suppressionSetup))
+                    {
+                        dbConnection.ExecuteSQL(suppressionSetup);
+                        suppressionStarted = true;
+                    }
                 }
 
                 if (useTransaction)
@@ -307,6 +320,22 @@ namespace SimpleDatabaseReplicator.DB
             {
                 messageHandler.SendError(e.Message, null);
                 throw;
+            }
+            finally
+            {
+                if (suppressionStarted)
+                {
+                    try
+                    {
+                        dbConnection.ExecuteSQL(dbType.GetReplicationSuppressionTeardownSql());
+                    }
+                    catch (Exception e)
+                    {
+                        // Never mask the batch result with a cleanup failure.
+                        messageHandler.SendError(
+                            $"Could not restore the replication session: {e.Message}", null);
+                    }
+                }
             }
         }
 

@@ -113,6 +113,10 @@ namespace SimpleDatabaseReplicator
         [DisplayName("Run in transaction")]
         public bool RunInTransaction { get; set; } = false;
 
+        /// <summary>Marks the session so the provider's replication ignores these writes.</summary>
+        [DisplayName("Suppress replication")]
+        public bool SuppressReplication { get; set; } = false;
+
         [DisplayName("SQL before the batch")]
         public string PreBatchSql { get; set; }
 
@@ -181,6 +185,7 @@ namespace SimpleDatabaseReplicator
             other.WinnerField = WinnerField;
             other.WinnerComparison = WinnerComparison;
             other.RunInTransaction = RunInTransaction;
+            other.SuppressReplication = SuppressReplication;
             other.PreBatchSql = PreBatchSql;
             other.PostBatchSql = PostBatchSql;
             other.PreRowSql = PreRowSql;
