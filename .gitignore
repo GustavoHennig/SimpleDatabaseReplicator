@@ -300,3 +300,6 @@ __pycache__/
 
 # Local agent workspace
 .zcode/
+
+# Syncthing conflict copies
+*.sync-conflict*

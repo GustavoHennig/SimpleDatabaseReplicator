@@ -29,4 +29,9 @@
 	<ItemGroup>
 		<Content Include="logo.ico" />
 	</ItemGroup>
+	<ItemGroup>
+		<!-- Syncthing conflict copies must never take part in the build. -->
+		<Compile Remove="**/*.sync-conflict*" />
+		<EmbeddedResource Remove="**/*.sync-conflict*" />
+	</ItemGroup>
 </Project>
