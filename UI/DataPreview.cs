@@ -36,6 +36,8 @@ namespace SimpleDatabaseReplicator.UI
         private List<string> gridColumnNames = new();
 
         private readonly Replicator replicator;
+        // Where the last apply spent its time, shown with the apply result.
+        private string lastApplyTiming = "";
         private ReplicationPreviewResult previewResult;
         private readonly MessageHandler messageHandler;
 
@@ -1426,7 +1428,7 @@ namespace SimpleDatabaseReplicator.UI
 
             RemoveAppliedRows(applicable);
             lblStatusBar.Text =
-                $"Applied {applicable.Count} change(s). {previewRows.Count} difference(s) left.";
+                $"Applied {applicable.Count} change(s). {previewRows.Count} difference(s) left.{lastApplyTiming}";
         }
 
         /// <summary>Applies only the rows checked in the grid, keeping the rest of the preview.</summary>
@@ -1449,7 +1451,7 @@ namespace SimpleDatabaseReplicator.UI
 
             RemoveAppliedRows(applicable);
             lblStatusBar.Text =
-                $"Applied {applicable.Count} checked change(s). {previewRows.Count} difference(s) left.";
+                $"Applied {applicable.Count} checked change(s). {previewRows.Count} difference(s) left.{lastApplyTiming}";
         }
 
         /// <summary>Confirms a batch, splitting what is written on each side.</summary>
@@ -1620,13 +1622,15 @@ namespace SimpleDatabaseReplicator.UI
                     }
                     }, cancellationToken);
 
-                if (HasRowErrors(targetRunner, sourceRunner))
-                {
-                    ShowApplySummary(targetRunner, sourceRunner);
-                    return false;
-                }
+                    if (HasRowErrors(targetRunner, sourceRunner))
+                    {
+                        lastApplyTiming = FormatTiming(targetRunner, sourceRunner);
+                        ShowApplySummary(targetRunner, sourceRunner);
+                        return false;
+                    }
 
-                return true;
+                    lastApplyTiming = FormatTiming(targetRunner, sourceRunner);
+                    return true;
             }
             catch (OperationCanceledException)
             {
@@ -1640,10 +1644,11 @@ namespace SimpleDatabaseReplicator.UI
                     // A cancelled command surfaces as a provider error.
                     lblStatusBar.Text("Apply cancelled. Compare again to see the remaining differences.");
                 }
-                else if (HasRowErrors(targetRunner, sourceRunner))
-                {
-                    ShowApplySummary(targetRunner, sourceRunner);
-                }
+            else if (HasRowErrors(targetRunner, sourceRunner))
+            {
+                lastApplyTiming = FormatTiming(targetRunner, sourceRunner);
+                ShowApplySummary(targetRunner, sourceRunner);
+            }
                 else
                 {
                     lblStatusBar.Text("Ready");
@@ -1664,6 +1669,27 @@ namespace SimpleDatabaseReplicator.UI
         }
 
         /// <summary>
+        /// Time the last apply spent in each kind of write, so a slow batch shows where
+        /// the time goes. Starts with a space: it is appended to a status sentence.
+        /// </summary>
+        private static string FormatTiming(params DbSyncRunner[] runners)
+        {
+            var results = runners
+                .Select(runner => runner?.LastExecutionResult)
+                .Where(result => result != null)
+                .ToList();
+            if (results.Count == 0)
+                return "";
+
+            TimeSpan Sum(Func<SyncExecutionResult, TimeSpan> pick) =>
+                TimeSpan.FromTicks(results.Sum(result => pick(result).Ticks));
+            static string Seconds(TimeSpan time) => $"{time.TotalSeconds:0.0}s";
+
+            return $" Time: inserts {Seconds(Sum(r => r.InsertTime))}, updates {Seconds(Sum(r => r.UpdateTime))}, " +
+                $"deletes {Seconds(Sum(r => r.DeleteTime))}, SQL hooks {Seconds(Sum(r => r.HooksTime))}.";
+        }
+
+        /// <summary>
         /// Single end-of-batch report built from the runner counters, so individual row
         /// failures such as primary key conflicts never open a dialog of their own.
         /// </summary>
@@ -1672,9 +1698,12 @@ namespace SimpleDatabaseReplicator.UI
             var results = new[] { targetRunner?.LastExecutionResult, sourceRunner?.LastExecutionResult }
                 .Where(result => result != null)
                 .ToList();
-            int applied = results.Where(result => !result.RolledBack).Sum(result => result.AffectedRows);
+            // The runner already leaves out what a rollback undid.
+            int applied = results.Sum(result => result.AffectedRows);
             int failed = results.Sum(result => result.ErrorCount);
             bool rolledBack = results.Any(result => result.RolledBack);
+            // Pieces the batch size committed before the rollback stay in the databases.
+            bool partlyCommitted = rolledBack && results.Any(result => result.CommitCount > 0);
             string firstError = results
                 .Select(result => result.FirstErrorMessage)
                 .FirstOrDefault(message => !string.IsNullOrWhiteSpace(message));
@@ -1683,9 +1712,11 @@ namespace SimpleDatabaseReplicator.UI
                 .FirstOrDefault(message => !string.IsNullOrWhiteSpace(message));
 
             var summary = new StringBuilder();
-            summary.AppendLine(rolledBack
-                ? "The transaction was rolled back because of errors."
-                : "Some changes could not be applied.");
+            summary.AppendLine(partlyCommitted
+                ? "The last piece of the batch was rolled back because of errors. Pieces already committed stay applied."
+                : rolledBack
+                    ? "The transaction was rolled back because of errors."
+                    : "Some changes could not be applied.");
             summary.AppendLine();
             summary.AppendLine($"Applied: {applied} change(s)");
             summary.AppendLine($"Failed: {failed} change(s)");
@@ -1700,6 +1731,11 @@ namespace SimpleDatabaseReplicator.UI
                 summary.AppendLine();
                 summary.AppendLine("Batch error:");
                 summary.AppendLine(fatalError);
+            }
+            if (!string.IsNullOrWhiteSpace(lastApplyTiming))
+            {
+                summary.AppendLine();
+                summary.AppendLine(lastApplyTiming);
             }
             summary.AppendLine();
             summary.Append("The preview was kept. Click Compare again to refresh the remaining differences.");

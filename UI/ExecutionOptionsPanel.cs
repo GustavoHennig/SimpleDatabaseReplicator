@@ -21,7 +21,7 @@ namespace SimpleDatabaseReplicator.UI
         private const string SuppressEnd = "-- end: suppress replication";
 
         private readonly ReplicationSuppressionSql suppression;
-        private readonly CheckBox chkTransaction = new();
+        private readonly TextBox txtBatchSize = new();
         private readonly CheckBox chkIgnoreConflicts = new();
         private readonly CheckBox chkSuppressReplication = new();
         private readonly MultiLineTextBox txtPreBatch = new();
@@ -37,7 +37,8 @@ namespace SimpleDatabaseReplicator.UI
         {
             suppression = destinationProvider?.ReplicationSuppression;
 
-            chkTransaction.Content("Run the whole batch in a single transaction");
+            txtBatchSize.Width(120);
+            txtBatchSize.Placeholder(TableInfo.DefaultBatchSize.ToString());
             chkIgnoreConflicts.Content("Continue when a row conflicts, instead of failing the batch");
 
             foreach (var sqlBox in new[] { txtPreBatch, txtPostBatch, txtPreRow, txtPostRow })
@@ -61,7 +62,10 @@ namespace SimpleDatabaseReplicator.UI
             layout.Vertical();
             layout.Spacing(10);
             layout.Children(
-                chkTransaction,
+                Ui.Field("Batch size (rows per commit)", txtBatchSize),
+                Ui.Hint("0 keeps everything in one transaction (all or nothing). 1 commits each " +
+                    "command on its own. Any other number commits every so many rows. Commands " +
+                    $"hold up to {TableInfo.DefaultBatchSize} rows."),
                 chkIgnoreConflicts,
                 chkSuppressReplication,
                 hint,
@@ -75,7 +79,7 @@ namespace SimpleDatabaseReplicator.UI
         /// <summary>Shows the settings of the table on the controls.</summary>
         public void Load(TableInfo table)
         {
-            chkTransaction.IsChecked(table.RunInTransaction);
+            txtBatchSize.Text(table.EffectiveBatchSize.ToString());
             chkIgnoreConflicts.IsChecked(table.IgnoreConflictErrors);
 
             txtPreBatch.Text(table.PreBatchSql ?? "");
@@ -86,10 +90,31 @@ namespace SimpleDatabaseReplicator.UI
             chkSuppressReplication.IsChecked(ContainsBlock(txtPreBatch.Text));
         }
 
+        /// <summary>
+        /// Checks the batch size. Call it before <see cref="ApplyTo"/>, which relies on it.
+        /// </summary>
+        public bool Validate(out string error)
+        {
+            if (!int.TryParse(txtBatchSize.Text, out int batchSize) || batchSize < 0)
+            {
+                error = "Batch size must be a whole number of 0 or more.";
+                txtBatchSize.Focus();
+                return false;
+            }
+
+            error = null;
+            return true;
+        }
+
         /// <summary>Copies the controls onto the table settings.</summary>
         public void ApplyTo(TableInfo table)
         {
-            table.RunInTransaction = chkTransaction.IsChecked == true;
+            int batchSize = int.TryParse(txtBatchSize.Text, out int parsed) && parsed >= 0
+                ? parsed
+                : table.EffectiveBatchSize;
+            table.ExecutionBatchSize = batchSize;
+            // Kept in step with the size so that older versions still read the intent.
+            table.RunInTransaction = batchSize == 0;
             table.IgnoreConflictErrors = chkIgnoreConflicts.IsChecked == true;
             table.PreBatchSql = EmptyToNull(txtPreBatch.Text);
             table.PostBatchSql = EmptyToNull(txtPostBatch.Text);

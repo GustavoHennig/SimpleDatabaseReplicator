@@ -19,6 +19,7 @@ using System.Text;
 using System.Collections;
 using SimpleDatabaseReplicator.SQL.Databases;
 using System.ComponentModel;
+using System.Text.Json.Serialization;
 using Humanizer;
 using static Humanizer.On;
 
@@ -137,7 +138,32 @@ namespace SimpleDatabaseReplicator
         [DisplayName("Ignore conflict errors")]
         public bool IgnoreConflictErrors { get; set; } = false;
 
-        /// <summary>Runs the whole batch (and its hooks) in a single transaction.</summary>
+        /// <summary>Batch size of tables that never had one: commit every 200 rows.</summary>
+        public const int DefaultBatchSize = 200;
+
+        /// <summary>
+        /// Rows per commit: 0 keeps everything in one transaction, 1 is one commit per
+        /// command, any other number commits every so many rows. Negative marks a setting
+        /// saved before the field existed; <see cref="EffectiveBatchSize"/> then resolves
+        /// it from <see cref="RunInTransaction"/>.
+        /// </summary>
+        [DisplayName("Batch size")]
+        public int ExecutionBatchSize { get; set; } = -1;
+
+        /// <summary>
+        /// The batch size in use: a saved one, else the old "single transaction" flag, else
+        /// <see cref="DefaultBatchSize"/>.
+        /// </summary>
+        [JsonIgnore]
+        public int EffectiveBatchSize => ExecutionBatchSize >= 0
+            ? ExecutionBatchSize
+            : (RunInTransaction ? 0 : DefaultBatchSize);
+
+        /// <summary>
+        /// Keeps the old "whole batch in one transaction" flag. New settings write it next to
+        /// <see cref="ExecutionBatchSize"/> so that older versions of the application still
+        /// read the intent; the code uses <see cref="EffectiveBatchSize"/>.
+        /// </summary>
         [DisplayName("Run in transaction")]
         public bool RunInTransaction { get; set; } = false;
 
@@ -217,6 +243,7 @@ namespace SimpleDatabaseReplicator
             other.CompareKeyMax = CompareKeyMax;
             other.DataCompareSaved = DataCompareSaved;
             other.IgnoreConflictErrors = IgnoreConflictErrors;
+            other.ExecutionBatchSize = ExecutionBatchSize;
             other.RunInTransaction = RunInTransaction;
             other.PreBatchSql = PreBatchSql;
             other.PostBatchSql = PostBatchSql;
@@ -238,6 +265,7 @@ namespace SimpleDatabaseReplicator
             other.CompareKeyMin = CompareKeyMin;
             other.CompareKeyMax = CompareKeyMax;
             other.IgnoreConflictErrors = IgnoreConflictErrors;
+            other.ExecutionBatchSize = ExecutionBatchSize;
             other.RunInTransaction = RunInTransaction;
             other.PreBatchSql = PreBatchSql;
             other.PostBatchSql = PostBatchSql;

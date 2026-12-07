@@ -40,6 +40,12 @@ namespace SimpleDatabaseReplicator.UI
 
             var accept = () =>
             {
+                if (!execution.Validate(out string error))
+                {
+                    Dialogs.Show(error);
+                    return;
+                }
+
                 Confirmed = true;
                 Close();
             };

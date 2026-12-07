@@ -53,6 +53,9 @@ namespace SimpleDatabaseReplicator.DB
         /// <summary>Active transaction, when the caller started one through this wrapper.</summary>
         public IDbTransaction Transaction { get; private set; }
 
+        /// <summary>True while a transaction started through this wrapper is open.</summary>
+        public bool HasTransaction => Transaction != null;
+
         /// <summary>
         /// Connection handed to SqlKata: while a transaction is active, commands created
         /// from it enlist automatically.

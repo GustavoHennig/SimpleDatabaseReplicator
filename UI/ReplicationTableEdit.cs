@@ -412,6 +412,12 @@ namespace SimpleDatabaseReplicator.UI
                 return;
             }
 
+            if (!execution.Validate(out string executionError))
+            {
+                Dialogs.Show(executionError);
+                return;
+            }
+
             table.SynchronizationMode = mode;
             table.EnableIdentitySync = chkIdentitySync.IsChecked == true;
             execution.ApplyTo(table);
