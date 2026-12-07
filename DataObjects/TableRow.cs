@@ -23,6 +23,17 @@ using static Mysqlx.Expect.Open.Types.Condition.Types;
 
 namespace SimpleDatabaseReplicator
 {
+    /// <summary>Which database receives the command for a compared row.</summary>
+    public enum RowDirection
+    {
+        /// <summary>Runs against the destination (source → target).</summary>
+        ToTarget = 0,
+        /// <summary>Runs against the source (target → source).</summary>
+        ToSource = 1,
+        /// <summary>Both sides claim the row; nothing runs until the user picks a direction.</summary>
+        Conflict = 2
+    }
+
     public class TableRow
     {
 
@@ -30,6 +41,15 @@ namespace SimpleDatabaseReplicator
         // Set when the row exists only in the destination (mirror comparison); applying it deletes it.
         public bool NotExistsInSource;
         public bool DifferentFromDestination;
+
+        /// <summary>Side this row's command was resolved to; Conflict rows are never applied.</summary>
+        public RowDirection Direction = RowDirection.ToTarget;
+
+        /// <summary>
+        /// The matching row on the other side, when it exists. Reverse updates write its
+        /// values, and the direction column compares its winner field.
+        /// </summary>
+        public TableRow Counterpart;
 
         /// <summary>
         /// For memory-only comparison

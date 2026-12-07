@@ -16,6 +16,7 @@
 using SimpleDatabaseReplicator.SQL;
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -64,8 +65,10 @@ namespace SimpleDatabaseReplicator.DB
             }
         }
 
-        public void ExecuteSyncIntoTable(List<TableRow> l, Table dest, CancellationToken cancellationToken, string postUpdateSQL = null)
+        public void ExecuteSyncIntoTable(List<TableRow> l, Table dest, CancellationToken cancellationToken, string postUpdateSQL = null, TableInfo optionsTable = null)
         {
+            var options = optionsTable ?? dest.TableInfo;
+            bool useTransaction = options.RunInTransaction;
 
             try
             {
@@ -81,9 +84,16 @@ namespace SimpleDatabaseReplicator.DB
                     return;
                 }
 
-                var db = new QueryFactory(dbConnection.DB, dbType.KataCompiler);
+                if (useTransaction)
+                    dbConnection.BeginTransaction();
 
-                Stopwatch sw = Stopwatch.StartNew();
+                try
+                {
+                    RunHook(options.PreBatchSql);
+
+                    var db = new QueryFactory(dbConnection.EffectiveConnection, dbType.KataCompiler);
+
+                    Stopwatch sw = Stopwatch.StartNew();
 
 
 
@@ -103,47 +113,38 @@ namespace SimpleDatabaseReplicator.DB
                         $"Não foi possível determinar as colunas da tabela {dest.TableInfo.FormattedTableName}.");
 
                 const int safeParameterLimit = 30000;
-                var batchSize = Math.Max(1, Math.Min(200, safeParameterLimit / Math.Max(1, columns.Count)));
+                // Row hooks run per row, so a batch must not group several rows when they are set.
+                bool hasRowHooks = !string.IsNullOrWhiteSpace(options.PreRowSql) ||
+                    !string.IsNullOrWhiteSpace(options.PostRowSql);
+                var batchSize = hasRowHooks
+                    ? 1
+                    : Math.Max(1, Math.Min(200, safeParameterLimit / Math.Max(1, columns.Count)));
                 var insertBatches = inserts
                     .Select((row, index) => new { row, index })
                     .GroupBy(x => x.index / batchSize)
                     .Select(g => g.Select(x => x.row).ToList());
 
-                
+
                 foreach (var batch in insertBatches)
-{ 
+                {
                     cancellationToken.ThrowIfCancellationRequested();
-
-                   
-                    var values = batch.Select(row =>
-                        columns.Select(column =>
-                        {
-                            if (!row.Data.TryGetValue(column, out var cell))
-                            {
-                                throw new InvalidOperationException(
-                                    $"A coluna '{column}' não foi encontrada nos dados de origem da tabela " +
-                                    $"{dest.TableInfo.FormattedTableName}.");
-                            }
-
-                            return cell.Value;
-                        }).ToList());
-
 
                     try
                     {
+                        var values = batch.Select(row =>
+                            columns.Select(column =>
+                            {
+                                if (!row.Data.TryGetValue(column, out var cell))
+                                {
+                                    throw new InvalidOperationException(
+                                        $"A coluna '{column}' não foi encontrada nos dados de origem da tabela " +
+                                        $"{dest.TableInfo.FormattedTableName}.");
+                                }
 
-                        //if (dest.TableInfo.SynchronizationMode == TableInfo.SyncMode.ByLimitOffset)
-                        //{
-                        //    throw new ApplicationException("AllAtOnce not implemented");
+                                return cell.Value;
+                            }).ToList());
 
-                        //    var query = db.Query(dest.TableInfo.FormattedTableName);
-
-                        //    foreach (var key in dest.TableInfo.Keys)
-                        //    {
-                        //        query = query.Where(key, ri.Data[key].Value);
-                        //}
-
-
+                        RunHook(options.PreRowSql);
 
                         if (dbConnection.DB is NpgsqlConnection postgresConnection)
                         {
@@ -151,13 +152,16 @@ namespace SimpleDatabaseReplicator.DB
                                 postgresConnection,
                                 dest.TableInfo,
                                 columns,
-                                values);
+                                values,
+                                dbConnection.Transaction);
                         }
                         else
                         {
                             intAffected += db.Query(dest.TableInfo.FormattedTableName)
                                 .Insert(columns, values);
                         }
+
+                        RunHook(options.PostRowSql);
 
                         nroRegs += batch.Count;
 
@@ -183,12 +187,15 @@ namespace SimpleDatabaseReplicator.DB
 
                     try
                     {
+                        RunHook(options.PreRowSql);
+
                         if (dbConnection.DB is NpgsqlConnection postgresConnection)
                         {
                             intAffected += ExecutePostgresUpdate(
                                 postgresConnection,
                                 dest.TableInfo,
-                                ri);
+                                ri,
+                                dbConnection.Transaction);
                         }
                         else
                         {
@@ -200,6 +207,9 @@ namespace SimpleDatabaseReplicator.DB
 
                             intAffected += query.Update(ri.GetValues());
                         }
+
+                        RunHook(options.PostRowSql);
+
                         // For debug:
                         //dbType.KataCompiler.Compile(db.Query(dest.TableInfo.TableName).Where(dest.TableInfo.ColumnKeyName, ri.Key).AsUpdate(ri.Data)).Sql.ToString();
 
@@ -233,9 +243,11 @@ namespace SimpleDatabaseReplicator.DB
 
                     try
                     {
+                        RunHook(options.PreRowSql);
+
                         if (dbConnection.DB is NpgsqlConnection postgresConnection)
                         {
-                            intAffected += ExecutePostgresDelete(postgresConnection, dest.TableInfo, ri);
+                            intAffected += ExecutePostgresDelete(postgresConnection, dest.TableInfo, ri, dbConnection.Transaction);
                         }
                         else
                         {
@@ -247,6 +259,8 @@ namespace SimpleDatabaseReplicator.DB
 
                             intAffected += query.Delete();
                         }
+
+                        RunHook(options.PostRowSql);
                     }
                     catch (Exception error)
                     {
@@ -265,12 +279,24 @@ namespace SimpleDatabaseReplicator.DB
                     }
                 }
 
+                RunHook(options.PostBatchSql);
+
                 if (firstError != null && !dest.TableInfo.IgnoreConflictErrors)
                 {
                     throw new InvalidOperationException(
                         $"Falha ao sincronizar {dest.TableInfo.FormattedTableName}. " +
                         $"{cntErrors} operação(ões) falharam. Primeiro erro: {firstError.Message}",
                         firstError);
+                }
+
+                    if (useTransaction)
+                        dbConnection.CommitTransaction();
+                }
+                catch
+                {
+                    if (useTransaction)
+                        dbConnection.RollbackTransaction();
+                    throw;
                 }
             }
             catch (OperationCanceledException)
@@ -284,11 +310,19 @@ namespace SimpleDatabaseReplicator.DB
             }
         }
 
+        /// <summary>Runs a user-provided hook script, when one is configured.</summary>
+        private void RunHook(string sql)
+        {
+            if (!string.IsNullOrWhiteSpace(sql))
+                dbConnection.ExecuteSQL(sql);
+        }
+
         private static int ExecutePostgresInsertBatch(
             NpgsqlConnection connection,
             TableInfo table,
             IReadOnlyList<string> columns,
-            IEnumerable<IEnumerable<object>> rows)
+            IEnumerable<IEnumerable<object>> rows,
+            IDbTransaction transaction = null)
         {
             var materializedRows = rows.Select(row => row.ToList()).ToList();
             if (materializedRows.Count == 0)
@@ -304,6 +338,7 @@ namespace SimpleDatabaseReplicator.DB
                 .Append(") VALUES ");
 
             using var command = connection.CreateCommand();
+            command.Transaction = transaction as NpgsqlTransaction;
             for (var rowIndex = 0; rowIndex < materializedRows.Count; rowIndex++)
             {
                 var row = materializedRows[rowIndex];
@@ -346,7 +381,8 @@ namespace SimpleDatabaseReplicator.DB
         private static int ExecutePostgresUpdate(
             NpgsqlConnection connection,
             TableInfo table,
-            TableRow row)
+            TableRow row,
+            IDbTransaction transaction = null)
         {
             var columns = row.Data.Keys
                 .Where(column => !string.IsNullOrWhiteSpace(column))
@@ -364,6 +400,7 @@ namespace SimpleDatabaseReplicator.DB
                 .Append(" SET ");
 
             using var command = connection.CreateCommand();
+            command.Transaction = transaction as NpgsqlTransaction;
             for (var index = 0; index < columns.Count; index++)
             {
                 var column = columns[index];
@@ -411,7 +448,8 @@ namespace SimpleDatabaseReplicator.DB
         private static int ExecutePostgresDelete(
             NpgsqlConnection connection,
             TableInfo table,
-            TableRow row)
+            TableRow row,
+            IDbTransaction transaction = null)
         {
             var keys = GetEffectiveKeys(table);
             if (keys.Count == 0)
@@ -426,6 +464,7 @@ namespace SimpleDatabaseReplicator.DB
                 .Append(" WHERE ");
 
             using var command = connection.CreateCommand();
+            command.Transaction = transaction as NpgsqlTransaction;
             for (var index = 0; index < keys.Count; index++)
             {
                 var key = keys[index];

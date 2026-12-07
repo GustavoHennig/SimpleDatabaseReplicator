@@ -23,7 +23,12 @@ namespace SimpleDatabaseReplicator
     public class TableComparator
     {
 
-        public List<TableRow> SearchForObjectDifferences(Table source, Table dest, bool findRowsMissingInSource = false)
+        public List<TableRow> SearchForObjectDifferences(
+            Table source,
+            Table dest,
+            TableComparisonMode mode = TableComparisonMode.Update,
+            string winnerField = null,
+            WinnerComparison winnerComparison = WinnerComparison.GreaterWins)
         {
             List<TableRow> ret = new List<TableRow>();
 
@@ -34,13 +39,22 @@ namespace SimpleDatabaseReplicator
             //Compares each source row with the same in the destination (using dictionary keys)
             foreach (TableRow riS in source.Data.Values)
             {
-                if (dest.Data.ContainsKey(riS.KeyValue))
+                if (dest.Data.TryGetValue(riS.KeyValue, out var riD))
                 {
 
-                    if (!TableRowComparator.Compare(riS, dest.Data[riS.KeyValue], true))
+                    if (!TableRowComparator.Compare(riS, riD, true))
                     {
                         riS.DifferentFromDestination = true;
                         riS.NotExistsInDestination = false;
+                        riS.Counterpart = riD;
+
+                        var direction = ResolveUpdateDirection(riS, riD, mode, winnerField, winnerComparison);
+                        if (direction == null)
+                        {
+                            // One-way comparison and the destination is the winner: nothing to do.
+                            continue;
+                        }
+                        riS.Direction = direction.Value;
                         ret.Add(riS);
                     }
                 }
@@ -48,12 +62,14 @@ namespace SimpleDatabaseReplicator
                 {
                     riS.DifferentFromDestination = true;
                     riS.NotExistsInDestination = true;
+                    riS.Direction = RowDirection.ToTarget;
                     ret.Add(riS);
                 }
             }
 
-            // Mirror: destination rows without a source counterpart are deleted.
-            if (findRowsMissingInSource)
+            // Rows that exist only in the destination: mirror deletes them, bidirectional
+            // copies them into the source. Update mode ignores both.
+            if (mode != TableComparisonMode.Update)
             {
                 foreach (TableRow riD in dest.Data.Values)
                 {
@@ -62,11 +78,86 @@ namespace SimpleDatabaseReplicator
 
                     riD.DifferentFromDestination = true;
                     riD.NotExistsInSource = true;
+                    riD.Direction = mode == TableComparisonMode.Mirror
+                        ? RowDirection.ToTarget
+                        : RowDirection.ToSource;
                     ret.Add(riD);
                 }
             }
 
             return ret;
+        }
+
+        /// <summary>
+        /// Direction for a row present on both sides but with different values. Null means
+        /// the row is skipped (one-way comparison where the destination is newer).
+        /// </summary>
+        private static RowDirection? ResolveUpdateDirection(
+            TableRow sourceRow,
+            TableRow destRow,
+            TableComparisonMode mode,
+            string winnerField,
+            WinnerComparison winnerComparison)
+        {
+            if (string.IsNullOrWhiteSpace(winnerField))
+                return RowDirection.ToTarget;
+
+            if (!sourceRow.Data.TryGetValue(winnerField, out var sourceCell) ||
+                !destRow.Data.TryGetValue(winnerField, out var destCell))
+                return RowDirection.ToTarget;
+
+            int comparison = CompareValues(sourceCell.Value, destCell.Value);
+            if (comparison == 0)
+                return RowDirection.Conflict;
+
+            bool sourceWins = winnerComparison == WinnerComparison.GreaterWins
+                ? comparison > 0
+                : comparison < 0;
+            if (sourceWins)
+                return RowDirection.ToTarget;
+
+            return mode == TableComparisonMode.Bidirectional
+                ? RowDirection.ToSource
+                : null;
+        }
+
+        /// <summary>
+        /// Orders two raw database values for the winner rule: NULL first, values of the
+        /// same type by their own order, numbers across types, anything else as text.
+        /// </summary>
+        private static int CompareValues(object x, object y)
+        {
+            bool xIsNull = x == null || x is DBNull;
+            bool yIsNull = y == null || y is DBNull;
+            if (xIsNull || yIsNull)
+                return xIsNull == yIsNull ? 0 : xIsNull ? -1 : 1;
+
+            if (x is string xText && y is string yText)
+                return Math.Sign(string.Compare(xText, yText, StringComparison.CurrentCultureIgnoreCase));
+
+            if (x.GetType() == y.GetType() && x is IComparable comparable)
+                return Math.Sign(comparable.CompareTo(y));
+
+            // The same date column can come back as DateTime from one provider and
+            // DateTimeOffset from another.
+            if (x is DateTimeOffset xOffset && y is DateTime yDate)
+                return xOffset.DateTime.CompareTo(yDate);
+            if (x is DateTime xDate && y is DateTimeOffset yOffset)
+                return xDate.CompareTo(yOffset.DateTime);
+
+            if (IsNumber(x) && IsNumber(y))
+                return Convert.ToDecimal(x).CompareTo(Convert.ToDecimal(y));
+
+            return Math.Sign(string.Compare(
+                Convert.ToString(x, System.Globalization.CultureInfo.InvariantCulture),
+                Convert.ToString(y, System.Globalization.CultureInfo.InvariantCulture),
+                StringComparison.CurrentCultureIgnoreCase));
+        }
+
+        private static bool IsNumber(object value)
+        {
+            var typeCode = Type.GetTypeCode(value.GetType());
+            return typeCode >= TypeCode.SByte && typeCode <= TypeCode.Decimal;
         }
     }
 

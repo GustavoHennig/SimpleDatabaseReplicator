@@ -91,7 +91,7 @@ namespace SimpleDatabaseReplicator
             return curTable + 1;
         }
 
-        public ReplicationPreviewResult Preview(ReplicationTaskInfo job, TableInfo selectedTable, SyncParameters syncParameters, CancellationToken cancellationToken, bool mirror = false)
+        public ReplicationPreviewResult Preview(ReplicationTaskInfo job, TableInfo selectedTable, SyncParameters syncParameters, CancellationToken cancellationToken)
         {
             try
             {
@@ -102,6 +102,7 @@ namespace SimpleDatabaseReplicator
 
                 List<TableRow> modifiedRows = new List<TableRow>();
                 Table destTable = null;
+                Table sourceTable = null;
 
                 using (var dbSource = DbCon.Create(sourceConnectionInfo))
                 using (var dbDest = DbCon.Create(destinationConnectionInfo))
@@ -124,19 +125,24 @@ namespace SimpleDatabaseReplicator
 
                     // Load tables using the same method as replication
                     var tableData = LoadSourceAndDestinationTables(job, selectedTable, dbSource, dbDest, syncParams, cancellationToken, throwOnReadError: true);
-                    Table sourceTable = tableData.SourceTable;
+                    sourceTable = tableData.SourceTable;
                     destTable = tableData.DestinationTable;
-
                     // Compare tables and get differences
                     var tc = new TableComparator();
-                    modifiedRows = tc.SearchForObjectDifferences(sourceTable, destTable, mirror);
+                    modifiedRows = tc.SearchForObjectDifferences(
+                        sourceTable,
+                        destTable,
+                        selectedTable.ComparisonMode,
+                        selectedTable.WinnerField,
+                        selectedTable.WinnerComparison);
 
                     _messageHandler.SendStatus($"Preview complete. Found {modifiedRows.Count} differences.", job);
                 }
 
                 return new ReplicationPreviewResult { 
                     ModifiedRows = modifiedRows,
-                    TableDestination = destTable
+                    TableDestination = destTable,
+                    TableSource = sourceTable
                 };
             }
             catch (OperationCanceledException)
@@ -352,6 +358,7 @@ namespace SimpleDatabaseReplicator
     {
         public List<TableRow> ModifiedRows { get; set; }
         public Table TableDestination { get; set; }
+        public Table TableSource { get; set; }
         public string Message { get; set; }
     }
 }

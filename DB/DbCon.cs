@@ -50,6 +50,60 @@ namespace SimpleDatabaseReplicator.DB
         }
         public IDbConnection DB => dbConnection;
 
+        /// <summary>Active transaction, when the caller started one through this wrapper.</summary>
+        public IDbTransaction Transaction { get; private set; }
+
+        /// <summary>
+        /// Connection handed to SqlKata: while a transaction is active, commands created
+        /// from it enlist automatically.
+        /// </summary>
+        public IDbConnection EffectiveConnection =>
+            Transaction == null ? dbConnection : new TransactionalDbConnection(dbConnection, Transaction);
+
+        public void BeginTransaction()
+        {
+            CheckConnection();
+            Transaction ??= dbConnection.BeginTransaction();
+        }
+
+        public void CommitTransaction()
+        {
+            var transaction = Transaction;
+            Transaction = null;
+            if (transaction == null)
+                return;
+
+            try
+            {
+                transaction.Commit();
+            }
+            finally
+            {
+                transaction.Dispose();
+            }
+        }
+
+        public void RollbackTransaction()
+        {
+            var transaction = Transaction;
+            Transaction = null;
+            if (transaction == null)
+                return;
+
+            try
+            {
+                transaction.Rollback();
+            }
+            catch
+            {
+                // The provider may already have rolled back (e.g. after a fatal error).
+            }
+            finally
+            {
+                transaction.Dispose();
+            }
+        }
+
         /// <summary>
         /// Command timeout applied to commands created through <see cref="DbCon"/>.
         /// The provider default (30s on Npgsql/SqlClient) is too tight for large tables
@@ -63,6 +117,8 @@ namespace SimpleDatabaseReplicator.DB
             IDbCommand com = dbConnection.CreateCommand();
             com.CommandText = sql;
             com.CommandTimeout = CommandTimeoutSeconds;
+            if (Transaction != null)
+                com.Transaction = Transaction;
             return com;
         }
 
@@ -233,6 +289,57 @@ from {DbConnectionInfo.DbType.FormatDbObj(tableSchema)}.{DbConnectionInfo.DbType
         }
 
 
+    }
+
+    /// <summary>
+    /// Read-through connection that stamps the active transaction on every command it
+    /// creates, so third-party query builders (SqlKata) join the batch transaction.
+    /// The underlying connection is owned by <see cref="DbCon"/> and is never closed here.
+    /// </summary>
+    internal sealed class TransactionalDbConnection : IDbConnection
+    {
+        private readonly IDbConnection inner;
+        private readonly IDbTransaction transaction;
+
+        public TransactionalDbConnection(IDbConnection inner, IDbTransaction transaction)
+        {
+            this.inner = inner;
+            this.transaction = transaction;
+        }
+
+        public string ConnectionString
+        {
+            get => inner.ConnectionString;
+            set => inner.ConnectionString = value;
+        }
+
+        public int ConnectionTimeout => inner.ConnectionTimeout;
+
+        public string Database => inner.Database;
+
+        public ConnectionState State => inner.State;
+
+        public IDbTransaction BeginTransaction() => inner.BeginTransaction();
+
+        public IDbTransaction BeginTransaction(IsolationLevel il) => inner.BeginTransaction(il);
+
+        public void ChangeDatabase(string databaseName) => inner.ChangeDatabase(databaseName);
+
+        public void Close() => inner.Close();
+
+        public IDbCommand CreateCommand()
+        {
+            var command = inner.CreateCommand();
+            command.Transaction = transaction;
+            return command;
+        }
+
+        public void Open() => inner.Open();
+
+        public void Dispose()
+        {
+            // Owned by DbCon; disposing the wrapper must not close the shared connection.
+        }
     }
 
     /// <summary>

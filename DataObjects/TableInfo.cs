@@ -24,6 +24,24 @@ using static Humanizer.On;
 
 namespace SimpleDatabaseReplicator
 {
+    /// <summary>Rows a data comparison takes into account.</summary>
+    public enum TableComparisonMode
+    {
+        /// <summary>Only rows present on both sides; the target receives the source changes.</summary>
+        Update = 0,
+        /// <summary>Also rows missing in the source, deleted from the target so it mirrors the source.</summary>
+        Mirror = 1,
+        /// <summary>Also rows missing on one side, copied to the other; conflicts may go either way.</summary>
+        Bidirectional = 2
+    }
+
+    /// <summary>How the winner field decides which side owns a differing row.</summary>
+    public enum WinnerComparison
+    {
+        GreaterWins = 0,
+        LesserWins = 1
+    }
+
     public class TableInfo
     {
         [ReadOnly(true)]
@@ -80,6 +98,33 @@ namespace SimpleDatabaseReplicator
 
         public bool IgnoreConflictErrors { get; set; } = false;
 
+        /// <summary>Which rows the data comparison includes and whether it may write both ways.</summary>
+        [DisplayName("Comparison mode")]
+        public TableComparisonMode ComparisonMode { get; set; } = TableComparisonMode.Update;
+
+        /// <summary>Column whose value decides the direction of an update; empty keeps the source winning.</summary>
+        [DisplayName("Winner field")]
+        public string WinnerField { get; set; }
+
+        [DisplayName("Winner comparison")]
+        public WinnerComparison WinnerComparison { get; set; } = WinnerComparison.GreaterWins;
+
+        /// <summary>Runs the whole batch (and its hooks) in a single transaction.</summary>
+        [DisplayName("Run in transaction")]
+        public bool RunInTransaction { get; set; } = false;
+
+        [DisplayName("SQL before the batch")]
+        public string PreBatchSql { get; set; }
+
+        [DisplayName("SQL after the batch")]
+        public string PostBatchSql { get; set; }
+
+        [DisplayName("SQL before each row")]
+        public string PreRowSql { get; set; }
+
+        [DisplayName("SQL after each row")]
+        public string PostRowSql { get; set; }
+
         public TableInfo()
         {
             //For Serialization only
@@ -132,6 +177,14 @@ namespace SimpleDatabaseReplicator
             other.ColumnOrderByName = ColumnOrderByName;
             other.SyncRangeSize = SyncRangeSize;
             other.IgnoreConflictErrors = IgnoreConflictErrors;
+            other.ComparisonMode = ComparisonMode;
+            other.WinnerField = WinnerField;
+            other.WinnerComparison = WinnerComparison;
+            other.RunInTransaction = RunInTransaction;
+            other.PreBatchSql = PreBatchSql;
+            other.PostBatchSql = PostBatchSql;
+            other.PreRowSql = PreRowSql;
+            other.PostRowSql = PostRowSql;
         }
 
         public override string ToString()
