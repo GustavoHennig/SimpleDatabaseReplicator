@@ -297,3 +297,6 @@ __pycache__/
 .svn/
 *.exe
 *.ffs_db
+
+# Local agent workspace
+.zcode/
