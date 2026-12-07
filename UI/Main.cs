@@ -132,6 +132,11 @@ namespace SimpleDatabaseReplicator.UI
                     DeleteSelected();
                 }
             };
+
+            // Data compare windows reach the application through these entry points.
+            DataCompareHost.CreateJob = EditNewJob;
+            DataCompareHost.OpenSaved = OpenSavedDataCompare;
+            DataCompareHost.ConnectionPairsChanged = () => homePairsPanel?.Reload();
         }
 
         #region Commands and menus
@@ -837,8 +842,9 @@ namespace SimpleDatabaseReplicator.UI
 
             Ui.Guard(() =>
             {
-                var preview = new DataPreview(createJob: EditNewJob);
-                preview.SetData(row.Job.DeepClone(newUid: false));
+                // The window compares a copy of the job; its Save writes into the job itself.
+                var preview = new DataPreview();
+                preview.SetJob(row.Job, persistOnSave: true);
                 preview.Show(this);
             });
         }
@@ -868,21 +874,52 @@ namespace SimpleDatabaseReplicator.UI
             => OpenTool(() => new SchemaCompare(source, target, OpenDataCompare, homePairsPanel.Reload),
                 reuseOpen: source == null && target == null);
 
+        // Every data compare is its own window with its own connections and cancellation, so
+        // they never reuse an open one: each starts from different tables or connections.
         private void OpenDataCompare(StoredConnection source = null, StoredConnection target = null, Window previous = null)
-            => OpenTool(() => new DataPreview(source, target, (draft, owner) =>
+            => OpenTool(() =>
             {
-                if (!EditNewJob(draft, owner))
-                    return false;
-
+                var preview = new DataPreview(source, target, standalone: true);
+                // Opened from the schema compare: creating the job hands over to the main window.
                 if (previous != null)
-                    Application.Current.Dispatcher.BeginInvoke(() =>
+                    preview.JobCreated = () => Application.Current.Dispatcher.BeginInvoke(() =>
                     {
                         previous.Close();
                         Activate();
                     });
-                return true;
-            }, standalone: true, pairSaved: homePairsPanel.Reload),
-                reuseOpen: source == null && target == null);
+                return preview;
+            }, reuseOpen: false);
+
+        /// <summary>Opens a saved data compare definition in its own window.</summary>
+        private void OpenSavedDataCompare(SavedDataCompare saved, Window owner, bool asDialog)
+        {
+            Ui.Guard(() =>
+            {
+                DataPreview preview;
+                if (saved.Task != null)
+                {
+                    preview = new DataPreview();
+                    preview.SetJob(saved.Task, persistOnSave: true, saved.Table.FormattedTableName);
+                }
+                else
+                {
+                    var source = saved.Pair.ResolveSource();
+                    var target = saved.Pair.ResolveTarget();
+                    if (source == null || target == null)
+                    {
+                        Dialogs.ShowError("A connection of this pair was removed. Fix the pair to compare it again.");
+                        return;
+                    }
+
+                    preview = new DataPreview(source, target, standalone: true, saved.Pair, saved.Table.FormattedTableName);
+                }
+
+                if (asDialog)
+                    preview.ShowAsDialog(owner);
+                else
+                    OpenTool(() => preview, reuseOpen: false);
+            });
+        }
 
         private void CreateJobFromPair(StoredConnection source, StoredConnection target, string pairName)
         {

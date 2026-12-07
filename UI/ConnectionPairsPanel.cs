@@ -569,7 +569,13 @@ namespace SimpleDatabaseReplicator.UI
             if (current == null)
                 return;
 
-            if (!Dialogs.Confirm($"Delete the connection pair '{current.Name}'?", "Delete connection pair"))
+            int definitions = current.DataCompareDefaults?.Count ?? 0;
+            string message = $"Delete the connection pair '{current.Name}'?" +
+                (definitions > 0
+                    ? $"\n\nIts {definitions} saved data compare definition(s) are forgotten too. The databases are not changed."
+                    : "");
+
+            if (!Dialogs.Confirm(message, "Delete connection pair"))
                 return;
 
             Settings.Default.ConnectionPairs.Remove(current);

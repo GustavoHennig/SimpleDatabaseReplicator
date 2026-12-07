@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Aprillz.MewUI;
@@ -63,6 +64,19 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button loadTables = new();
         private readonly bool standalone;
         private readonly Label lblStatusBar = new();
+        private readonly Command openCommand = new("compare.open", "Open…");
+        private readonly Command saveCommand = new("compare.save", "Save");
+
+        // Where Save writes the definition of the selected table: the job the window was
+        // opened from (saved, or the draft of the job editor), else the saved pair of the
+        // connections. The window itself only ever edits its own copy of the job.
+        private ReplicationTaskInfo boundJob;
+        private bool persistJobOnSave;
+        private Func<ConnectionPair> savedPair;
+        private bool shownAsDialog;
+        private string pendingTableName;
+        // Key columns offered by the toolbar; empty until the table structure is known.
+        private List<string> keyFieldNames = new();
         private readonly Label lblSelection = new();
         private readonly Label emptyHint = new();
         private readonly Color normalTextColor = Ui.Palette.WindowText;
@@ -71,11 +85,25 @@ namespace SimpleDatabaseReplicator.UI
         // survives sorting because the grid sorts these same objects.
         private List<PreviewRow> previewRows = new();
 
+        /// <summary>Runs once a job was created from this comparison and kept.</summary>
+        public Action JobCreated { get; set; }
+
+        /// <summary>
+        /// Creates a data compare window. Without connections it stays empty until
+        /// <see cref="SetJob"/> gives it a job. With them (<paramref name="standalone"/>)
+        /// it lists the tables both connections share, prefilling each table with the
+        /// definition saved for <paramref name="pair"/>.
+        /// </summary>
         public DataPreview(StoredConnection source = null, StoredConnection target = null,
-            Func<ReplicationTaskInfo, Window, bool> createJob = null, bool standalone = false,
-            Action pairSaved = null)
+            bool standalone = false, ConnectionPair pair = null, string tableName = null)
         {
             this.standalone = standalone;
+            pendingTableName = tableName;
+            if (pair != null)
+            {
+                // Resolved on every save: the pair may be edited or replaced meanwhile.
+                savedPair = () => DataCompareStore.FindPair(pair.SourceConnectionId, pair.TargetConnectionId);
+            }
             messageHandler = new MessageHandler(marshal => MarshalToUi(marshal), LogStatus, LogError);
             replicator = new Replicator(messageHandler);
 
@@ -86,7 +114,7 @@ namespace SimpleDatabaseReplicator.UI
             btnApplyChangesToDB.OnClick(() => _ = ApplyChangesToDB_Click());
             btnApplyChangesToDB.Disable();
             btnCreateJob.Content(Ui.WithIcon(Icons.Add, "Create job from comparison"));
-            btnCreateJob.IsVisible = createJob != null;
+            btnCreateJob.IsVisible = DataCompareHost.CreateJob != null;
             btnCreateJob.Disable();
             btnCreateJob.OnClick(() =>
             {
@@ -96,11 +124,15 @@ namespace SimpleDatabaseReplicator.UI
                 var draft = replicationTaskInfo.DeepClone();
                 draft.JobName = $"Replicate {table.FormattedTableName}";
                 draft.SourceTables = new List<TableInfo> { table.DeepClone() };
+                draft.SourceTables[0].DataCompareSaved = true;
                 draft.Errors.Clear();
                 draft.StatusLog.Clear();
                 draft.LastReplicationTime = Settings.Default.MinDateTime;
-                if (createJob?.Invoke(draft, this) == true)
+                if (DataCompareHost.CreateJob?.Invoke(draft, this) == true)
+                {
+                    JobCreated?.Invoke();
                     Close();
+                }
             });
 
             btnAbort.Content(Ui.WithIcon(Icons.Stop, "Abort"));
@@ -126,7 +158,7 @@ namespace SimpleDatabaseReplicator.UI
             txtFilterMax.Width(90);
             txtFilterMax.Placeholder("max");
             cmbComparisonMode.Width(130);
-            cmbComparisonMode.ItemsSource = ItemsView.Create(new List<string> { "Update", "Mirror", "Bidirectional" });
+            cmbComparisonMode.ItemsSource = ItemsView.Create(DataCompareStore.ComparisonModeNames.ToList());
             cmbComparisonMode.SelectedIndex = 0;
             cmbComparisonMode.ToolTip(
                 "Update: only differing rows, source → target. " +
@@ -141,14 +173,22 @@ namespace SimpleDatabaseReplicator.UI
             emptyHint.TextWrapping(TextWrapping.Wrap);
 
             var layout = new DockPanel().LastChildFill();
+            layout.Children(BuildMenu().DockTop());
             if (standalone)
-                layout.Children(BuildConnectionPicker(source, target, pairSaved).DockTop());
+            {
+                layout.Children(BuildConnectionPicker(source, target).DockTop());
+                // The picker knows the pair that matches the connections right now.
+                savedPair = () => picker?.SelectedPair;
+            }
             layout.Children(BuildToolbar().DockTop(),
                 BuildStatusBar().DockBottom(),
                 new Grid().Children(grid, emptyHint.CenterHorizontal().CenterVertical().IsHitTestVisible(false)));
             this.Title(standalone ? "Data compare" : "Data preview")
                 .Resizable(1000, 680, 720, 460)
                 .Content(layout);
+
+            this.Commands.Register(openCommand, OpenSavedDefinition, () => !isBusy);
+            this.Commands.Register(saveCommand, SaveDefinition, () => !isBusy);
 
             // Placeholder so the grid renders before the first preview.
             RebindPreviewRows();
@@ -196,14 +236,53 @@ namespace SimpleDatabaseReplicator.UI
             return bar;
         }
 
-        private Element BuildConnectionPicker(StoredConnection source, StoredConnection target, Action pairSaved)
+        /// <summary>File menu: opening a saved definition and saving the current one.</summary>
+        private Element BuildMenu()
+        {
+            var fileMenu = new Menu()
+                .Item(openCommand)
+                .Separator()
+                .Item(saveCommand);
+
+            return new MenuBar()
+                .Item("File", fileMenu)
+                .Padding(0)
+                .Margin(0);
+        }
+
+        /// <summary>
+        /// Shows the tables of a job. Save copies the definition of the selected table back
+        /// into <paramref name="job"/>. <paramref name="persistOnSave"/> also writes the
+        /// settings file, for a job that is already saved; a draft is kept by its editor.
+        /// </summary>
+        public void SetJob(ReplicationTaskInfo job, bool persistOnSave, string tableName = null)
+        {
+            boundJob = job;
+            persistJobOnSave = persistOnSave;
+            pendingTableName = tableName;
+            if (job != null)
+                this.Title($"Data compare - {job.JobName}");
+            SetData(job);
+        }
+
+        /// <summary>
+        /// Shows the window as a dialog, e.g. from the job editor. Definitions opened from
+        /// its File menu are then dialogs as well, so nothing modeless hangs off a dialog.
+        /// </summary>
+        public void ShowAsDialog(Window owner)
+        {
+            shownAsDialog = true;
+            ShowDialog(owner);
+        }
+
+        private Element BuildConnectionPicker(StoredConnection source, StoredConnection target)
         {
             picker = new ConnectionPairPicker(trailing: loadTables);
             picker.SetConnections(source, target);
             picker.SwapRaisesSelectionChanged = false;
             picker.SelectionChanged += OnConnectionsChanged;
             picker.Swapped += SwapPickerConnections;
-            picker.PairSaved += pairSaved;
+            picker.PairSaved += OnPairSaved;
 
             loadTables.Content(Ui.WithIcon(Icons.Refresh, "Reload tables"));
             loadTables.OnClick(() => _ = LoadTablesAsync());
@@ -281,6 +360,9 @@ namespace SimpleDatabaseReplicator.UI
                 }, cancellationToken);
                 foreach (var table in tables)
                     table.Checked = true;
+
+                // A saved pair brings its own definitions: they prefill the listed tables.
+                DataCompareStore.ApplyPairDefaults(picker.SelectedPair, tables);
                 SetData(new ReplicationTaskInfo("Data comparison")
                 {
                     SourceConnectionId = source.Id.ToString(),
@@ -499,19 +581,147 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
+        /// <summary>
+        /// Lists the tables of a job. The window always works on its own copy: nothing
+        /// reaches the original except through <see cref="SaveDefinition"/>.
+        /// </summary>
         internal void SetData(ReplicationTaskInfo replicationTaskInfo)
         {
-            this.replicationTaskInfo = replicationTaskInfo;
+            this.replicationTaskInfo = replicationTaskInfo?.DeepClone();
 
-            var tableNames = replicationTaskInfo?.SourceTables
-                .Where(t => t.Checked)
+            // Every table is offered, also the ones not marked to replicate: comparing
+            // never marks a table, and a table may be compared before being enabled.
+            var tableNames = this.replicationTaskInfo?.SourceTables
                 .Select(t => t.FormattedTableName)
                 .ToList() ?? new List<string>();
             cmbTables.Items(tableNames);
 
-            if (tableNames.Count > 0)
-                cmbTables.SelectedIndex = 0;
+            cmbTables.SelectedIndex = InitialTableIndex(tableNames);
             CmbTables_SelectedIndexChanged();
+        }
+
+        /// <summary>The table asked for by the caller, else the first one.</summary>
+        private int InitialTableIndex(List<string> tableNames)
+        {
+            int index = pendingTableName == null ? -1 : tableNames.IndexOf(pendingTableName);
+            pendingTableName = null;
+            return index >= 0 ? index : tableNames.Count > 0 ? 0 : -1;
+        }
+
+        /// <summary>
+        /// Saving the definition of the selected table: the toolbar choices plus the
+        /// options, into the job the window came from or into the saved pair of the
+        /// connections.
+        /// </summary>
+        private void SaveDefinition()
+        {
+            if (isBusy)
+                return;
+
+            var working = GetSelectedTableInfo();
+            if (working == null)
+            {
+                Dialogs.ShowInfo("Select a table first.", "Save");
+                return;
+            }
+
+            // The comparison only uses a range when both ends are given.
+            bool hasMin = long.TryParse(txtFilterMin.Text, out long min);
+            bool hasMax = long.TryParse(txtFilterMax.Text, out long max);
+            if (hasMin != hasMax)
+            {
+                Dialogs.Show("Enter both ends of the key range, or leave both empty.");
+                return;
+            }
+
+            working.ComparisonMode = (TableComparisonMode)Math.Max(0, cmbComparisonMode.SelectedIndex);
+
+            // Until the table structure is known the list is empty: keep what was saved.
+            string chosenKey = Convert.ToString(cmbFilterFields.SelectedItem);
+            if (!string.IsNullOrWhiteSpace(chosenKey))
+                working.CompareKeyColumn = chosenKey;
+            else if (keyFieldNames.Count > 0)
+                working.CompareKeyColumn = null;
+
+            working.CompareKeyMin = hasMin ? min : (long?)null;
+            working.CompareKeyMax = hasMax ? max : (long?)null;
+
+            if (boundJob != null)
+            {
+                SaveToJob(working);
+            }
+            else if (savedPair?.Invoke() is ConnectionPair pair)
+            {
+                DataCompareStore.SaveToPair(pair, working);
+                lblStatusBar.Text($"Saved as the default of the connection pair '{pair.FormatDisplayLabel()}'.");
+            }
+            else
+            {
+                Dialogs.Show(standalone
+                    ? "This comparison has nowhere to be saved.\n\nSave the connection pair first (\"Save as pair…\"), or use \"Create job from comparison\"."
+                    : "This comparison has nowhere to be saved.\n\nOpen it from a job or a saved connection pair, or use \"Create job from comparison\".");
+            }
+        }
+
+        /// <summary>Copies the definition into the table of the job this window came from.</summary>
+        private void SaveToJob(TableInfo working)
+        {
+            // The main window replaces a job object when its editor saves: follow the saved
+            // job by its id, so the definition never lands in a discarded copy. A draft is
+            // not in the settings yet and is addressed directly.
+            if (persistJobOnSave)
+                boundJob = Settings.Default.ReplicationTasks.FirstOrDefault(t => t.Uid == boundJob.Uid) ?? boundJob;
+
+            if (boundJob.IsRunning)
+            {
+                Dialogs.ShowWarning(
+                    "Stop the job before saving: its replication run shares the execution settings of the table.",
+                    "Save");
+                return;
+            }
+
+            var target = DataCompareStore.FindTable(boundJob, working.FormattedTableName);
+            if (target == null)
+            {
+                target = working.CloneShell();
+                boundJob.SourceTables ??= new List<TableInfo>();
+                boundJob.SourceTables.Add(target);
+            }
+
+            working.CopyCompareSettingsTo(target);
+            target.DataCompareSaved = true;
+
+            if (persistJobOnSave)
+            {
+                Settings.Save();
+                lblStatusBar.Text(
+                    $"Saved the data compare definition of {working.FormattedTableName} in the job '{boundJob.JobName}'.");
+            }
+            else
+            {
+                lblStatusBar.Text("Saved into the job being edited. Save the job to keep it.");
+            }
+        }
+
+        /// <summary>File &gt; Open: lists every saved definition and opens the chosen one in a new window.</summary>
+        private void OpenSavedDefinition()
+        {
+            if (isBusy)
+                return;
+
+            var dialog = new DataCompareOpenDialog();
+            dialog.ShowDialog(this);
+            if (dialog.Opened != null)
+                DataCompareHost.OpenSaved?.Invoke(dialog.Opened, this, shownAsDialog);
+        }
+
+        /// <summary>The pair was saved: the home page lists pairs, and the pair may carry definitions.</summary>
+        private void OnPairSaved()
+        {
+            DataCompareHost.ConnectionPairsChanged?.Invoke();
+            // The table being worked on keeps the choices made so far.
+            DataCompareStore.ApplyPairDefaults(
+                picker?.SelectedPair, replicationTaskInfo?.SourceTables, GetSelectedTableInfo());
         }
 
         private string DestinationName =>
@@ -975,6 +1185,7 @@ namespace SimpleDatabaseReplicator.UI
             LoadComparisonOptions();
             var tableInfo = GetSelectedTableInfo();
             BindKeyFields(tableInfo);
+            LoadKeyRange(tableInfo);
             _ = LoadSchemaInBackground(tableInfo);
         }
 
@@ -1056,7 +1267,7 @@ namespace SimpleDatabaseReplicator.UI
             }
             else
             {
-                lblStatusBar.Text("Options saved.");
+                lblStatusBar.Text("Options updated. Use File > Save to keep them.");
             }
         }
 
@@ -1076,11 +1287,23 @@ namespace SimpleDatabaseReplicator.UI
             return columns;
         }
 
+        /// <summary>Shows the saved key of the table, or the table key when it has none of its own.</summary>
         private void BindKeyFields(TableInfo table)
         {
-            var items = table?.Columns.Select(column => column.Name).ToList() ?? new List<string>();
-            cmbFilterFields.Items(items);
-            cmbFilterFields.SelectedIndex = items.IndexOf(table?.ColumnKeyName);
+            keyFieldNames = table?.Columns.Select(column => column.Name).ToList() ?? new List<string>();
+            cmbFilterFields.Items(keyFieldNames);
+            cmbFilterFields.SelectedIndex = keyFieldNames.IndexOf(table?.CompareKeyColumn ?? table?.ColumnKeyName);
+        }
+
+        /// <summary>
+        /// Restores the saved key range, so a range that narrows the comparison is always
+        /// visible instead of silently hiding rows. Runs when the table is selected only:
+        /// the key list is rebound once the structure arrives and must not wipe typed ends.
+        /// </summary>
+        private void LoadKeyRange(TableInfo table)
+        {
+            txtFilterMin.Text(table?.CompareKeyMin?.ToString() ?? "");
+            txtFilterMax.Text(table?.CompareKeyMax?.ToString() ?? "");
         }
 
         /// <summary>
@@ -1346,6 +1569,12 @@ namespace SimpleDatabaseReplicator.UI
             cancellationTokenSource = new CancellationTokenSource();
             var cancellationToken = cancellationTokenSource.Token;
 
+            // Apply uses its own handler: row errors are counted by the runner and
+            // summarized once when the batch ends, instead of a dialog per failed row.
+            var applyHandler = new MessageHandler(marshal => MarshalToUi(marshal), LogStatus, _ => { });
+
+            DbSyncRunner targetRunner = null;
+            DbSyncRunner sourceRunner = null;
             try
             {
                 SetBusy(true);
@@ -1353,38 +1582,24 @@ namespace SimpleDatabaseReplicator.UI
                 lblStatusBar.Text("Applying the changes…");
 
                 var optionsTable = GetSelectedTableInfo();
-                bool suppressReplication = optionsTable?.SuppressReplication == true;
-                bool suppressTarget = suppressReplication &&
-                    BaseDbType.CreateInstance(replicationTaskInfo.DbProviderDestination).SupportsReplicationSuppression;
-                bool suppressSource = suppressReplication &&
-                    BaseDbType.CreateInstance(replicationTaskInfo.DbProviderSource).SupportsReplicationSuppression;
-                using DbCon dbDest = toTarget.Count > 0 || suppressTarget
+                using DbCon dbDest = toTarget.Count > 0
                     ? DbCon.Create(new DbConnectionInfo(
                         replicationTaskInfo.ConnectionStringDestination,
                         replicationTaskInfo.DbProviderDestination))
                     : null;
-                using DbCon dbSource = toSource.Count > 0 || suppressSource
+                using DbCon dbSource = toSource.Count > 0
                     ? DbCon.Create(new DbConnectionInfo(
                         replicationTaskInfo.ConnectionStringSource,
                         replicationTaskInfo.DbProviderSource))
                     : null;
 
-                try
+                await Task.Run(() =>
                 {
-                    // Cover both sessions for the whole batch: the runner marks its own
-                    // connection too, and the scope is reference-counted.
-                    if (suppressTarget)
-                        dbDest?.BeginReplicationSuppression();
-                    if (suppressSource)
-                        dbSource?.BeginReplicationSuppression();
-
-                    await Task.Run(() =>
-                    {
                     if (toTarget.Count > 0)
                     {
-                        var runner = new DbSyncRunner(dbDest, messageHandler);
-                        runner.OnProgress = delegate (double v, double max) { };
-                        runner.ExecuteSyncIntoTable(
+                        targetRunner = new DbSyncRunner(dbDest, applyHandler);
+                        targetRunner.OnProgress = delegate (double v, double max) { };
+                        targetRunner.ExecuteSyncIntoTable(
                             toTarget.Select(row => BuildExecutionRow(row, false)).ToList(),
                             previewResult.TableDestination,
                             cancellationToken,
@@ -1394,23 +1609,24 @@ namespace SimpleDatabaseReplicator.UI
 
                     if (toSource.Count > 0)
                     {
-                        var runner = new DbSyncRunner(dbSource, messageHandler);
-                        runner.OnProgress = delegate (double v, double max) { };
-                        runner.ExecuteSyncIntoTable(
+                        sourceRunner = new DbSyncRunner(dbSource, applyHandler);
+                        sourceRunner.OnProgress = delegate (double v, double max) { };
+                        sourceRunner.ExecuteSyncIntoTable(
                             toSource.Select(row => BuildExecutionRow(row, true)).ToList(),
                             previewResult.TableSource,
                             cancellationToken,
                             null,
                             optionsTable);
                     }
-                }, cancellationToken);
-                    return true;
-                }
-                finally
+                    }, cancellationToken);
+
+                if (HasRowErrors(targetRunner, sourceRunner))
                 {
-                    EndSuppression(dbDest);
-                    EndSuppression(dbSource);
+                    ShowApplySummary(targetRunner, sourceRunner);
+                    return false;
                 }
+
+                return true;
             }
             catch (OperationCanceledException)
             {
@@ -1423,6 +1639,10 @@ namespace SimpleDatabaseReplicator.UI
                 {
                     // A cancelled command surfaces as a provider error.
                     lblStatusBar.Text("Apply cancelled. Compare again to see the remaining differences.");
+                }
+                else if (HasRowErrors(targetRunner, sourceRunner))
+                {
+                    ShowApplySummary(targetRunner, sourceRunner);
                 }
                 else
                 {
@@ -1437,19 +1657,56 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-        private void EndSuppression(DbCon connection)
+        private static bool HasRowErrors(DbSyncRunner targetRunner, DbSyncRunner sourceRunner)
         {
-            if (connection == null)
-                return;
+            return (targetRunner?.LastExecutionResult?.ErrorCount ?? 0) +
+                (sourceRunner?.LastExecutionResult?.ErrorCount ?? 0) > 0;
+        }
 
-            try
+        /// <summary>
+        /// Single end-of-batch report built from the runner counters, so individual row
+        /// failures such as primary key conflicts never open a dialog of their own.
+        /// </summary>
+        private void ShowApplySummary(DbSyncRunner targetRunner, DbSyncRunner sourceRunner)
+        {
+            var results = new[] { targetRunner?.LastExecutionResult, sourceRunner?.LastExecutionResult }
+                .Where(result => result != null)
+                .ToList();
+            int applied = results.Where(result => !result.RolledBack).Sum(result => result.AffectedRows);
+            int failed = results.Sum(result => result.ErrorCount);
+            bool rolledBack = results.Any(result => result.RolledBack);
+            string firstError = results
+                .Select(result => result.FirstErrorMessage)
+                .FirstOrDefault(message => !string.IsNullOrWhiteSpace(message));
+            string fatalError = results
+                .Select(result => result.FatalErrorMessage)
+                .FirstOrDefault(message => !string.IsNullOrWhiteSpace(message));
+
+            var summary = new StringBuilder();
+            summary.AppendLine(rolledBack
+                ? "The transaction was rolled back because of errors."
+                : "Some changes could not be applied.");
+            summary.AppendLine();
+            summary.AppendLine($"Applied: {applied} change(s)");
+            summary.AppendLine($"Failed: {failed} change(s)");
+            if (!string.IsNullOrWhiteSpace(firstError))
             {
-                connection.EndReplicationSuppression();
+                summary.AppendLine();
+                summary.AppendLine("First error:");
+                summary.AppendLine(firstError);
             }
-            catch (Exception ex)
+            if (!string.IsNullOrWhiteSpace(fatalError))
             {
-                LogStatus($"Could not restore the replication session: {ex.Message}");
+                summary.AppendLine();
+                summary.AppendLine("Batch error:");
+                summary.AppendLine(fatalError);
             }
+            summary.AppendLine();
+            summary.Append("The preview was kept. Click Compare again to refresh the remaining differences.");
+
+            lblStatusBar.Text = $"{applied} change(s) applied, {failed} failed. " +
+                "Click Compare again to refresh the remaining differences.";
+            Dialogs.ShowWarning(summary.ToString(), "Apply changes");
         }
 
         private void BtnAbort_Click()

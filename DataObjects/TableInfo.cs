@@ -96,7 +96,10 @@ namespace SimpleDatabaseReplicator
         [DisplayName("Batch size")]
         public int SyncRangeSize { get; set; } = 20000;
 
-        public bool IgnoreConflictErrors { get; set; } = false;
+        // ------------------------------------------------------------------
+        // Data compare: what a comparison decides. Only the data compare reads these;
+        // the replication engine always compares with its own defaults.
+        // ------------------------------------------------------------------
 
         /// <summary>Which rows the data comparison includes and whether it may write both ways.</summary>
         [DisplayName("Comparison mode")]
@@ -109,17 +112,42 @@ namespace SimpleDatabaseReplicator
         [DisplayName("Winner comparison")]
         public WinnerComparison WinnerComparison { get; set; } = WinnerComparison.GreaterWins;
 
+        /// <summary>Column the data compare matches rows by; null keeps the table key.</summary>
+        [DisplayName("Compare key column")]
+        public string CompareKeyColumn { get; set; }
+
+        /// <summary>Lower end of the key range the data compare restores for this table; null for none.</summary>
+        [DisplayName("Compare key from")]
+        public long? CompareKeyMin { get; set; }
+
+        /// <summary>Upper end of the key range the data compare restores for this table; null for none.</summary>
+        [DisplayName("Compare key to")]
+        public long? CompareKeyMax { get; set; }
+
+        /// <summary>True once the data compare definition of this table was saved with its task.</summary>
+        [Browsable(false)]
+        public bool DataCompareSaved { get; set; } = false;
+
+        // ------------------------------------------------------------------
+        // Execution: how a batch is written. Shared by the replication run and by the
+        // data compare apply, which use the same runner and the same table.
+        // ------------------------------------------------------------------
+
+        /// <summary>Continues past a row that conflicts, instead of failing the whole table.</summary>
+        [DisplayName("Ignore conflict errors")]
+        public bool IgnoreConflictErrors { get; set; } = false;
+
         /// <summary>Runs the whole batch (and its hooks) in a single transaction.</summary>
         [DisplayName("Run in transaction")]
         public bool RunInTransaction { get; set; } = false;
 
-        /// <summary>Marks the session so the provider's replication ignores these writes.</summary>
-        [DisplayName("Suppress replication")]
-        public bool SuppressReplication { get; set; } = false;
-
         [DisplayName("SQL before the batch")]
         public string PreBatchSql { get; set; }
 
+        /// <summary>
+        /// SQL after the batch. It also runs when the batch fails after the SQL before the
+        /// batch ran, so a pair of hooks always stays balanced.
+        /// </summary>
         [DisplayName("SQL after the batch")]
         public string PostBatchSql { get; set; }
 
@@ -184,12 +212,63 @@ namespace SimpleDatabaseReplicator
             other.ComparisonMode = ComparisonMode;
             other.WinnerField = WinnerField;
             other.WinnerComparison = WinnerComparison;
+            other.CompareKeyColumn = CompareKeyColumn;
+            other.CompareKeyMin = CompareKeyMin;
+            other.CompareKeyMax = CompareKeyMax;
+            other.DataCompareSaved = DataCompareSaved;
+            other.IgnoreConflictErrors = IgnoreConflictErrors;
             other.RunInTransaction = RunInTransaction;
-            other.SuppressReplication = SuppressReplication;
             other.PreBatchSql = PreBatchSql;
             other.PostBatchSql = PostBatchSql;
             other.PreRowSql = PreRowSql;
             other.PostRowSql = PostRowSql;
+        }
+
+        /// <summary>
+        /// Copies the settings the data compare edits (comparison and execution) onto
+        /// <paramref name="other"/>. Table structure, key and synchronization settings are
+        /// left alone: those belong to the replication.
+        /// </summary>
+        public void CopyCompareSettingsTo(TableInfo other)
+        {
+            other.ComparisonMode = ComparisonMode;
+            other.WinnerField = WinnerField;
+            other.WinnerComparison = WinnerComparison;
+            other.CompareKeyColumn = CompareKeyColumn;
+            other.CompareKeyMin = CompareKeyMin;
+            other.CompareKeyMax = CompareKeyMax;
+            other.IgnoreConflictErrors = IgnoreConflictErrors;
+            other.RunInTransaction = RunInTransaction;
+            other.PreBatchSql = PreBatchSql;
+            other.PostBatchSql = PostBatchSql;
+            other.PreRowSql = PreRowSql;
+            other.PostRowSql = PostRowSql;
+        }
+
+        /// <summary>
+        /// Clears the saved data compare definition of this table. The execution settings
+        /// stay, because the replication run shares them.
+        /// </summary>
+        public void ResetCompareSettings()
+        {
+            ComparisonMode = TableComparisonMode.Update;
+            WinnerField = null;
+            WinnerComparison = WinnerComparison.GreaterWins;
+            CompareKeyColumn = null;
+            CompareKeyMin = null;
+            CompareKeyMax = null;
+            DataCompareSaved = false;
+        }
+
+        /// <summary>Shell of this table for settings that are saved without its structure.</summary>
+        public TableInfo CloneShell()
+        {
+            return new TableInfo
+            {
+                TableSchema = TableSchema,
+                TableName = TableName,
+                FormattedTableName = FormattedTableName
+            };
         }
 
         public override string ToString()

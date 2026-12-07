@@ -21,28 +21,23 @@ namespace SimpleDatabaseReplicator.SQL.Databases
 {
     public class PostgresDbType : BaseDbType
     {
-        // Origin used for repair writes; it is per database and created on demand.
-        private const string RepairOrigin = "simple_replicator_repair";
-
         public PostgresDbType()
         {
             this.KataCompiler = new SqlKata.Compilers.PostgresCompiler();
         }
 
-        public override bool SupportsReplicationSuppression => true;
+        // Origin used for repair writes; it is per database and created on demand.
+        private const string RepairOrigin = "simple_replicator_repair";
 
-        public override string ReplicationSuppressionDescription =>
-            "Tags this session with a PostgreSQL replication origin so logical decoders can ignore these writes.";
-
-        public override string GetReplicationSuppressionSetupSql() => $@"
-SELECT pg_replication_origin_create('{RepairOrigin}')
-WHERE NOT EXISTS (
-    SELECT 1 FROM pg_catalog.pg_replication_origin WHERE roname = '{RepairOrigin}'
-);
-SELECT pg_replication_origin_session_setup('{RepairOrigin}');";
-
-        public override string GetReplicationSuppressionTeardownSql() =>
-            "SELECT pg_replication_origin_session_reset();";
+        public override ReplicationSuppressionSql ReplicationSuppression => new()
+        {
+            Description = "Tags this session with a replication origin, so logical decoding skips these " +
+                "writes. Physical replication is not affected.",
+            BeforeBatch = $@"SELECT pg_replication_origin_create('{RepairOrigin}')
+WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_replication_origin WHERE roname = '{RepairOrigin}');
+SELECT pg_replication_origin_session_setup('{RepairOrigin}');",
+            AfterBatch = "SELECT pg_replication_origin_session_reset();"
+        };
 
 
         public override string GetIdentityCommand(string name)

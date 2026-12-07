@@ -77,12 +77,13 @@ namespace SimpleDatabaseReplicator.UI
             });
         }
 
-        internal static void ShowWarning(string message)
+        internal static void ShowWarning(string message, string title = null)
         {
             MessageBox.Prompt(new MessageBoxOptions
             {
                 Message = message,
                 Icon = PromptIconKind.Warning,
+                Title = title,
                 Owner = ActiveWindow()
             });
         }

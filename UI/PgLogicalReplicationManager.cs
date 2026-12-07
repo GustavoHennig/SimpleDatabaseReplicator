@@ -961,7 +961,11 @@ namespace SimpleDatabaseReplicator.UI
                 DestinationTables = new List<TableInfo> { destinationTable }
             };
 
-            var preview = new DataPreview(createJob: createJob);
+            // A saved pair for these connections prefills the table and receives the Save.
+            var pair = DataCompareStore.FindPair(source.Id, destination.Id);
+            DataCompareStore.ApplyPairDefaults(pair, task.SourceTables);
+
+            var preview = new DataPreview(pair: pair);
             preview.SetData(task);
             preview.Show(this);
         }

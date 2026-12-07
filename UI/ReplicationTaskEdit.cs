@@ -20,6 +20,7 @@ using System.Threading.Tasks;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
 using SimpleDatabaseReplicator.DB;
+using SimpleDatabaseReplicator.SQL.Databases;
 using SimpleDatabaseReplicator.Util;
 
 namespace SimpleDatabaseReplicator.UI
@@ -64,6 +65,7 @@ namespace SimpleDatabaseReplicator.UI
 
         private GridView tablesGrid;
         private Button btnEditTable;
+        private Button btnCompareTable;
         private Button btnRemoveTable;
         private Button btnMoveUp;
         private Button btnMoveDown;
@@ -226,6 +228,7 @@ namespace SimpleDatabaseReplicator.UI
         {
             var addButton = SideButton("Add…", Icons.Add, AddTable);
             btnEditTable = SideButton("Edit…", Icons.Edit, EditSelectedTable);
+            btnCompareTable = SideButton("Compare…", Icons.Eye, CompareSelectedTable);
             btnRemoveTable = SideButton("Remove", Icons.Delete, RemoveSelectedTable);
             btnMoveUp = SideButton("Move up", Icons.ArrowUp, () => MoveSelectedTable(-1));
             btnMoveDown = SideButton("Move down", Icons.ArrowDown, () => MoveSelectedTable(1));
@@ -237,7 +240,7 @@ namespace SimpleDatabaseReplicator.UI
             var sideBar = new StackPanel()
                 .Vertical()
                 .Spacing(8)
-                .Children(addButton, btnEditTable, btnRemoveTable,
+                    .Children(addButton, btnEditTable, btnCompareTable, btnRemoveTable,
                     new Separator(),
                     btnMoveUp, btnMoveDown,
                     tablesStatusLabel.TextWrapping(TextWrapping.Wrap));
@@ -362,6 +365,10 @@ namespace SimpleDatabaseReplicator.UI
                     .Header("Destination table")
                     .StarWidth(2)
                     .Text(r => DestinationTextFor(r)),
+                new GridViewColumn<TableRow>()
+                    .Header("Data compare")
+                    .Width(100)
+                    .Text(r => r.Source.DataCompareSaved ? "Saved" : ""),
                 new GridViewColumn<TableRow>()
                     .Header("Mode")
                     .Width(130)
@@ -550,6 +557,7 @@ namespace SimpleDatabaseReplicator.UI
             int index = tableRows.IndexOf(SelectedTableRow);
             bool hasSelection = index >= 0;
             btnEditTable.IsEnabled(hasSelection);
+            btnCompareTable.IsEnabled(hasSelection);
             btnRemoveTable.IsEnabled(hasSelection);
             btnMoveUp.IsEnabled(hasSelection && index > 0);
             btnMoveDown.IsEnabled(hasSelection && index < tableRows.Count - 1);
@@ -586,9 +594,50 @@ namespace SimpleDatabaseReplicator.UI
                 return false;
             }
 
-            var editor = new ReplicationTableEdit(table, source.ConnectionString, source.DbProvider);
+            var destination = cmbDestination.SelectedItem as StoredConnection;
+            var editor = new ReplicationTableEdit(table, source.ConnectionString, source.DbProvider,
+                destination == null ? null : BaseDbType.CreateInstance(destination.DbProvider));
             editor.ShowDialog(this);
             return editor.Confirmed;
+        }
+
+        /// <summary>
+        /// Opens the data compare of the selected table, filled with the settings saved in
+        /// this task. The window works on a copy and only its Save writes back, into these
+        /// very table objects: Cancel here still discards everything.
+        /// </summary>
+        private void CompareSelectedTable()
+        {
+            var row = SelectedTableRow;
+            var source = cmbSource.SelectedItem as StoredConnection;
+            var destination = cmbDestination.SelectedItem as StoredConnection;
+            if (row == null || source == null || destination == null)
+            {
+                Dialogs.Show("Select the source and destination connections and a table first.");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(row.Source.FormattedTableName))
+            {
+                Dialogs.Show("Give the table a name before comparing it.");
+                return;
+            }
+
+            var view = new ReplicationTaskInfo(task.JobName)
+            {
+                SourceConnectionId = source.Id.ToString(),
+                DestinationConnectionId = destination.Id.ToString(),
+                ConnectionStringSource = source.ConnectionString,
+                ConnectionStringDestination = destination.ConnectionString,
+                DbProviderSource = source.DbProvider,
+                DbProviderDestination = destination.DbProvider,
+                SourceTables = tableRows.Select(r => r.Source).ToList()
+            };
+
+            var preview = new DataPreview();
+            preview.SetJob(view, persistOnSave: false, row.Source.FormattedTableName);
+            preview.ShowDialog(this);
+            RefreshTables();
         }
 
         private void RemoveSelectedTable()

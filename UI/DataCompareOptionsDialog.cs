@@ -7,31 +7,22 @@ using SimpleDatabaseReplicator.SQL.Databases;
 namespace SimpleDatabaseReplicator.UI
 {
     /// <summary>
-    /// Comparison and execution options of one table: the winner rule that decides the
-    /// direction of an update, plus the transaction flag and the batch/row SQL hooks.
+    /// Options of one compared table: the winner rule that decides the direction of an
+    /// update, plus the execution settings every batch of the table shares.
     /// </summary>
     public class DataCompareOptionsDialog : Window
     {
-        private const string MonoFont = "Consolas";
         private const string WinnerNone = "(none: source wins)";
 
-        private readonly TableInfo table;
         private readonly ComboBox cmbWinnerField = new();
         private readonly ComboBox cmbWinnerComparison = new();
-        private readonly CheckBox chkTransaction = new();
-        private readonly CheckBox chkSuppressReplication = new();
-        private readonly MultiLineTextBox txtPreBatch = new();
-        private readonly MultiLineTextBox txtPostBatch = new();
-        private readonly MultiLineTextBox txtPreRow = new();
-        private readonly MultiLineTextBox txtPostRow = new();
+        private readonly ExecutionOptionsPanel execution;
 
         /// <summary>Whether the dialog was closed with OK.</summary>
         public bool Confirmed { get; private set; }
 
-        public DataCompareOptionsDialog(TableInfo table, List<string> columns, BaseDbType provider)
+        public DataCompareOptionsDialog(TableInfo table, List<string> columns, BaseDbType destinationProvider)
         {
-            this.table = table;
-
             cmbWinnerField.StretchHorizontal();
             var winnerFields = new List<string> { WinnerNone };
             winnerFields.AddRange(columns);
@@ -44,27 +35,8 @@ namespace SimpleDatabaseReplicator.UI
             cmbWinnerComparison.ItemsSource = ItemsView.Create(new List<string> { "Greater wins", "Lesser wins" });
             cmbWinnerComparison.SelectedIndex = (int)table.WinnerComparison;
 
-            chkTransaction.Content("Run the whole batch in a single transaction");
-            bool canSuppressReplication = provider?.SupportsReplicationSuppression == true;
-            chkSuppressReplication.Content("Suppress replication for these writes");
-            chkSuppressReplication.IsChecked(table.SuppressReplication && canSuppressReplication);
-            chkSuppressReplication.IsEnabled(canSuppressReplication);
-            var suppressionHint = Ui.Caption(canSuppressReplication
-                ? provider.ReplicationSuppressionDescription
-                : "This provider cannot suppress replication from a session.");
-
-            foreach (var sqlBox in new[] { txtPreBatch, txtPostBatch, txtPreRow, txtPostRow })
-            {
-                sqlBox.FontFamily(MonoFont);
-                sqlBox.AcceptTab();
-                sqlBox.Height(72);
-                sqlBox.StretchHorizontal();
-            }
-
-            txtPreBatch.Text(table.PreBatchSql ?? "");
-            txtPostBatch.Text(table.PostBatchSql ?? "");
-            txtPreRow.Text(table.PreRowSql ?? "");
-            txtPostRow.Text(table.PostRowSql ?? "");
+            execution = new ExecutionOptionsPanel(destinationProvider);
+            execution.Load(table);
 
             var accept = () =>
             {
@@ -90,13 +62,8 @@ namespace SimpleDatabaseReplicator.UI
                         Ui.Field("Winner field", cmbWinnerField).GridPosition(0, 0),
                         Ui.Field("Winner comparison", cmbWinnerComparison).GridPosition(0, 1)),
                 Ui.Divider(),
-                chkTransaction,
-                chkSuppressReplication,
-                suppressionHint,
-                SqlBlock("SQL before the batch", txtPreBatch),
-                SqlBlock("SQL after the batch", txtPostBatch),
-                SqlBlock("SQL before each row", txtPreRow),
-                SqlBlock("SQL after each row", txtPostRow));
+                Ui.Caption("Execution settings are shared with the replication run of this table."),
+                execution);
 
             this.Title("Data compare options")
                 .Resizable(760, 680, 640, 520)
@@ -111,15 +78,6 @@ namespace SimpleDatabaseReplicator.UI
             Ui.UseDialogKeys(this, accept);
         }
 
-        private static Element SqlBlock(string caption, MultiLineTextBox box)
-        {
-            var stack = new StackPanel();
-            stack.Vertical();
-            stack.Spacing(2);
-            stack.Children(Ui.Caption(caption), box);
-            return stack;
-        }
-
         /// <summary>Copies the confirmed values back to the table settings.</summary>
         public void ApplyTo(TableInfo target)
         {
@@ -127,15 +85,7 @@ namespace SimpleDatabaseReplicator.UI
                 ? null
                 : Convert.ToString(cmbWinnerField.SelectedItem);
             target.WinnerComparison = (WinnerComparison)Math.Max(0, cmbWinnerComparison.SelectedIndex);
-            target.RunInTransaction = chkTransaction.IsChecked == true;
-            target.SuppressReplication = chkSuppressReplication.IsChecked == true;
-            target.PreBatchSql = EmptyToNull(txtPreBatch.Text);
-            target.PostBatchSql = EmptyToNull(txtPostBatch.Text);
-            target.PreRowSql = EmptyToNull(txtPreRow.Text);
-            target.PostRowSql = EmptyToNull(txtPostRow.Text);
+            execution.ApplyTo(target);
         }
-
-        private static string EmptyToNull(string text) =>
-            string.IsNullOrWhiteSpace(text) ? null : text;
     }
 }

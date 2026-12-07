@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace SimpleDatabaseReplicator.Util
@@ -13,6 +14,12 @@ namespace SimpleDatabaseReplicator.Util
         public string Name { get; set; } = "";
         public Guid SourceConnectionId { get; set; }
         public Guid TargetConnectionId { get; set; }
+
+        /// <summary>
+        /// Data compare definitions saved for this pair, one per table. They prefill the
+        /// tables compared outside a replication task and keep only the compare settings.
+        /// </summary>
+        public List<TableInfo> DataCompareDefaults { get; set; } = new List<TableInfo>();
 
         public StoredConnection ResolveSource() => FindConnection(SourceConnectionId);
 

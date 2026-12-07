@@ -104,48 +104,6 @@ namespace SimpleDatabaseReplicator.DB
             }
         }
 
-        // Nested suppression scopes: the session is marked on the first Begin and
-        // restored when the outermost End runs (the runner and the batch can both ask).
-        private int replicationSuppressionDepth;
-
-        /// <summary>
-        /// Marks this session so the provider's replication ignores its writes. Nested
-        /// calls are counted; providers without a mechanism are a no-op.
-        /// </summary>
-        public void BeginReplicationSuppression()
-        {
-            var setup = DbConnectionInfo.DbType.GetReplicationSuppressionSetupSql();
-            if (string.IsNullOrWhiteSpace(setup))
-                return;
-
-            if (replicationSuppressionDepth++ > 0)
-                return;
-
-            try
-            {
-                ExecuteSQL(setup);
-            }
-            catch
-            {
-                replicationSuppressionDepth--;
-                throw;
-            }
-        }
-
-        /// <summary>Undoes one <see cref="BeginReplicationSuppression"/>; the last one restores the session.</summary>
-        public void EndReplicationSuppression()
-        {
-            if (replicationSuppressionDepth == 0)
-                return;
-
-            if (--replicationSuppressionDepth > 0)
-                return;
-
-            var teardown = DbConnectionInfo.DbType.GetReplicationSuppressionTeardownSql();
-            if (!string.IsNullOrWhiteSpace(teardown))
-                ExecuteSQL(teardown);
-        }
-
         /// <summary>
         /// Command timeout applied to commands created through <see cref="DbCon"/>.
         /// The provider default (30s on Npgsql/SqlClient) is too tight for large tables

@@ -116,6 +116,9 @@ namespace SimpleDatabaseReplicator.Util
             Default.ReplicationTasks ??= new List<ReplicationTaskInfo>();
             Default.Connections ??= new List<StoredConnection>();
             Default.PgLogicalConfigurations ??= new List<PgLogicalReplicationConfiguration>();
+            Default.ConnectionPairs ??= new List<ConnectionPair>();
+            foreach (var pair in Default.ConnectionPairs)
+                pair.DataCompareDefaults ??= new List<TableInfo>();
 
             ApplyCulture();
 

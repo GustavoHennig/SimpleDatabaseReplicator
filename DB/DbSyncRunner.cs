@@ -36,6 +36,13 @@ namespace SimpleDatabaseReplicator.DB
         {
         }
 
+        /// <summary>
+        /// Outcome of the last <see cref="ExecuteSyncIntoTable"/> call. It is kept even
+        /// when the call throws because some rows failed, so callers can summarize the
+        /// batch instead of surfacing one error per row.
+        /// </summary>
+        public SyncExecutionResult LastExecutionResult { get; private set; }
+
         public void ExecuteInstructions(Table source, Table dest, CancellationToken cancellationToken)
         {
             TableComparator tc = new TableComparator();
@@ -67,28 +74,31 @@ namespace SimpleDatabaseReplicator.DB
 
         public void ExecuteSyncIntoTable(List<TableRow> l, Table dest, CancellationToken cancellationToken, string postUpdateSQL = null, TableInfo optionsTable = null)
         {
+            var result = new SyncExecutionResult();
+            LastExecutionResult = result;
+
             var options = optionsTable ?? dest.TableInfo;
             bool useTransaction = options.RunInTransaction;
-            bool suppressReplication = options.SuppressReplication;
+
+            // Declared outside the try so the finally can publish them to the result even
+            // when the batch stops halfway through a fatal error.
+            int intAffected = 0;
+            int cntErrors = 0;
+            int cntSkipped = 0;
+            Exception firstError = null;
+            bool rowErrorsThrown = false;
+            bool preBatchHookRan = false;
+            bool postBatchHookRan = false;
 
             try
             {
-                int intAffected = 0;
                 int nroRegs = 0;
                 int max = l.Count(t => t.DifferentFromDestination);
-                int cntErrors = 0;
-                int cntSkipped = 0;
-                Exception firstError = null;
                 if (max == 0)
                 {
                     messageHandler.SendStatus($"Syncing {dest.TableInfo.TableName}: nothing different", null, true);
                     return;
                 }
-
-                // The session is marked before the transaction so the provider setting
-                // survives a commit or rollback; it is restored in the finally below.
-                if (suppressReplication)
-                    dbConnection.BeginReplicationSuppression();
 
                 if (useTransaction)
                     dbConnection.BeginTransaction();
@@ -96,6 +106,7 @@ namespace SimpleDatabaseReplicator.DB
                 try
                 {
                     RunHook(options.PreBatchSql);
+                    preBatchHookRan = true;
 
                     var db = new QueryFactory(dbConnection.EffectiveConnection, dbType.KataCompiler);
 
@@ -286,9 +297,11 @@ namespace SimpleDatabaseReplicator.DB
                 }
 
                 RunHook(options.PostBatchSql);
+                postBatchHookRan = true;
 
                 if (firstError != null && !dest.TableInfo.IgnoreConflictErrors)
                 {
+                    rowErrorsThrown = true;
                     throw new InvalidOperationException(
                         $"Falha ao sincronizar {dest.TableInfo.FormattedTableName}. " +
                         $"{cntErrors} operação(ões) falharam. Primeiro erro: {firstError.Message}",
@@ -301,7 +314,10 @@ namespace SimpleDatabaseReplicator.DB
                 catch
                 {
                     if (useTransaction)
+                    {
                         dbConnection.RollbackTransaction();
+                        result.RolledBack = true;
+                    }
                     throw;
                 }
             }
@@ -311,22 +327,32 @@ namespace SimpleDatabaseReplicator.DB
             }
             catch (Exception e)
             {
+                if (!rowErrorsThrown)
+                    result.FatalErrorMessage = e.Message;
                 messageHandler.SendError(e.Message, null);
                 throw;
             }
             finally
             {
-                if (suppressReplication)
+                result.AffectedRows = intAffected;
+                result.ErrorCount = cntErrors;
+                result.SkippedCount = cntSkipped;
+                result.FirstErrorMessage = firstError?.Message;
+
+                // A hook pair must stay balanced: when the batch dies after "SQL before the
+                // batch" ran (failure, rollback or cancellation), its counterpart still runs,
+                // so a session setting such as replication suppression is never left on a
+                // pooled connection. Never mask the batch result with a cleanup failure.
+                if (preBatchHookRan && !postBatchHookRan)
                 {
                     try
                     {
-                        dbConnection.EndReplicationSuppression();
+                        RunHook(options.PostBatchSql);
                     }
                     catch (Exception e)
                     {
-                        // Never mask the batch result with a cleanup failure.
                         messageHandler.SendError(
-                            $"Could not restore the replication session: {e.Message}", null);
+                            $"Could not run the SQL after the batch: {e.Message}", null);
                     }
                 }
             }
@@ -558,5 +584,27 @@ namespace SimpleDatabaseReplicator.DB
             return $"\"{identifier.Replace("\"", "\"\"")}\"";
         }
 
+    }
+
+    /// <summary>Counters for one batch applied by <see cref="DbSyncRunner"/>.</summary>
+    public class SyncExecutionResult
+    {
+        /// <summary>Rows the provider reported as affected.</summary>
+        public int AffectedRows { get; set; }
+
+        /// <summary>Rows that failed. A failed INSERT batch counts all of its rows.</summary>
+        public int ErrorCount { get; set; }
+
+        /// <summary>Rows skipped by the runner.</summary>
+        public int SkippedCount { get; set; }
+
+        /// <summary>Message of the first failure, when any row failed.</summary>
+        public string FirstErrorMessage { get; set; }
+
+        /// <summary>Error that stopped the batch for a reason other than row failures.</summary>
+        public string FatalErrorMessage { get; set; }
+
+        /// <summary>True when the batch ran in a transaction that was rolled back.</summary>
+        public bool RolledBack { get; set; }
     }
 }

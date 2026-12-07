@@ -46,11 +46,11 @@ namespace SimpleDatabaseReplicator.UI
         private readonly TextBox txtBatchSize = new();
         private readonly ComboBox cmbSyncMode = new();
         private readonly CheckBox chkIdentitySync = new();
-        private readonly CheckBox chkIgnoreConflicts = new();
         private readonly Label modeHint = new();
         private readonly Label schemaStatus = new();
         private readonly Label columnsCount = new();
         private readonly Button btnReload = new();
+        private readonly ExecutionOptionsPanel execution;
 
         private GridView columnsGrid;
 
@@ -68,12 +68,18 @@ namespace SimpleDatabaseReplicator.UI
             "Reads the source in batches with LIMIT/OFFSET ordered by the order-by column. Large changes may need several runs to converge."
         };
 
-        public ReplicationTableEdit(TableInfo table, string sourceConnectionString, DbTypeEnum sourceProvider)
+        /// <param name="destinationProvider">
+        /// Provider of the database the batch writes to. It decides the replication
+        /// suppression scripts offered in the execution settings; null leaves them out.
+        /// </param>
+        public ReplicationTableEdit(TableInfo table, string sourceConnectionString, DbTypeEnum sourceProvider,
+            BaseDbType destinationProvider = null)
         {
             this.target = table ?? throw new ArgumentNullException(nameof(table));
             this.table = table.DeepClone();
             this.sourceConnectionString = sourceConnectionString;
             this.sourceProvider = sourceProvider;
+            execution = new ExecutionOptionsPanel(destinationProvider);
 
             columnsGrid = BuildColumnsGrid();
 
@@ -82,7 +88,6 @@ namespace SimpleDatabaseReplicator.UI
             cmbSyncMode.Items(SyncModeNames);
             cmbSyncMode.OnSelectionChanged(_ => ApplyMode());
             chkIdentitySync.Content("Synchronize identity / sequence values");
-            chkIgnoreConflicts.Content("Continue when a row conflicts, instead of failing the table");
             btnReload.Content(Ui.WithIcon(Icons.Refresh, "Reload columns"));
             btnReload.OnClick(() => _ = ReloadColumnsAsync());
 
@@ -97,13 +102,38 @@ namespace SimpleDatabaseReplicator.UI
                         .Children(
                             BuildHeader().DockTop(),
                             Ui.DialogFooter(cancelButton, saveButton).DockBottom(),
-                            BuildColumnsSection()));
+                            BuildTabs()));
 
             Ui.UseDialogKeys(this, null);
             LoadData();
         }
 
         #region Layout
+
+        /// <summary>The columns of the table, and the execution settings its batches share.</summary>
+        private Element BuildTabs()
+        {
+            var executionTab = new StackPanel()
+                .Vertical()
+                .Padding(16)
+                .Children(execution);
+
+            var tabs = new TabControl();
+            tabs.TabItems(
+                new TabItem
+                {
+                    Header = new Label().Text("Columns"),
+                    HeaderText = "Columns",
+                    Content = BuildColumnsSection()
+                },
+                new TabItem
+                {
+                    Header = new Label().Text("Execution"),
+                    HeaderText = "Execution",
+                    Content = new ScrollViewer().VerticalScroll(ScrollMode.Auto).Content(executionTab)
+                });
+            return tabs;
+        }
 
         private Element BuildHeader()
         {
@@ -125,7 +155,7 @@ namespace SimpleDatabaseReplicator.UI
             var options = new StackPanel()
                 .Horizontal()
                 .Spacing(24)
-                .Children(chkIdentitySync.CenterVertical(), chkIgnoreConflicts.CenterVertical());
+                .Children(chkIdentitySync.CenterVertical());
 
             var batching = new Grid()
                 .Columns("*,*,*")
@@ -233,7 +263,7 @@ namespace SimpleDatabaseReplicator.UI
             txtOrderByColumn.Text(table.ColumnOrderByName ?? "");
             txtBatchSize.Text(table.SyncRangeSize.ToString());
             chkIdentitySync.IsChecked(table.EnableIdentitySync);
-            chkIgnoreConflicts.IsChecked(table.IgnoreConflictErrors);
+            execution.Load(table);
 
             RefreshColumns();
             UpdateSchemaStatus();
@@ -384,7 +414,7 @@ namespace SimpleDatabaseReplicator.UI
 
             table.SynchronizationMode = mode;
             table.EnableIdentitySync = chkIdentitySync.IsChecked == true;
-            table.IgnoreConflictErrors = chkIgnoreConflicts.IsChecked == true;
+            execution.ApplyTo(table);
 
             table.CopyTo(target);
             Confirmed = true;
