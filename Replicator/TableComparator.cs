@@ -106,7 +106,21 @@ namespace SimpleDatabaseReplicator
                 !destRow.Data.TryGetValue(winnerField, out var destCell))
                 return RowDirection.ToTarget;
 
-            int comparison = CompareValues(sourceCell.Value, destCell.Value);
+            object sourceValue = sourceCell.Value;
+            object destValue = destCell.Value;
+            bool sourceIsNull = sourceValue == null || sourceValue is DBNull;
+            bool destIsNull = destValue == null || destValue is DBNull;
+            if (sourceIsNull || destIsNull)
+            {
+                // NULL never wins, whatever the comparison mode; two NULLs are a conflict.
+                if (sourceIsNull && destIsNull)
+                    return RowDirection.Conflict;
+                if (sourceIsNull)
+                    return mode == TableComparisonMode.Bidirectional ? RowDirection.ToSource : null;
+                return RowDirection.ToTarget;
+            }
+
+            int comparison = CompareValues(sourceValue, destValue);
             if (comparison == 0)
                 return RowDirection.Conflict;
 

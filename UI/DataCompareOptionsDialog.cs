@@ -72,7 +72,8 @@ namespace SimpleDatabaseReplicator.UI
             content.Padding(16, 14, 16, 12);
             content.Children(
                 Ui.Caption("When both rows differ, the winner field decides which side is updated. " +
-                    "Equal values become a conflict and are never applied until you pick a direction."),
+                    "NULL always loses (two NULLs are a conflict). Equal values become a conflict " +
+                    "and are never applied until you pick a direction."),
                 new Grid()
                     .Columns("*,*")
                     .Spacing(10)
