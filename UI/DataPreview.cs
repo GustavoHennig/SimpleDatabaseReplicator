@@ -381,7 +381,7 @@ namespace SimpleDatabaseReplicator.UI
                 row.Source.Direction = direction;
                 // Operation is a snapshot of the command, so refresh it with the direction.
                 row.Operation = EffectiveOperation(row.Source);
-                row.Texts[0] = row.Operation;
+                RefreshRowTexts(row);
             }
 
             RefreshSelection();
@@ -673,15 +673,20 @@ namespace SimpleDatabaseReplicator.UI
             foreach (TableRow row in modifiedRows)
             {
                 var texts = new string[columnNames.Count];
+                var sourceTexts = new string[columnNames.Count];
+                var targetTexts = new string[columnNames.Count];
                 var values = new object[columnNames.Count];
                 var previewRow = new PreviewRow
                 {
                     Source = row,
                     Operation = EffectiveOperation(row),
                     Texts = texts,
+                    SourceTexts = sourceTexts,
+                    TargetTexts = targetTexts,
                     Values = values
                 };
                 texts[0] = previewRow.Operation;
+                sourceTexts[0] = texts[0];
                 previewResult.TableDestination.Data.TryGetValue(row.KeyValue, out var targetRow);
 
                 for (int c = 1; c < columnNames.Count; c++)
@@ -691,10 +696,10 @@ namespace SimpleDatabaseReplicator.UI
                         continue;
 
                     values[c] = cell.Value;
-                    var sourceValue = FormatPreviewValue(cell.Value);
-                    texts[c] = cell.IsDifferent && targetRow != null && targetRow.Data.TryGetValue(columnName, out var targetCell)
-                        ? $"{FormatPreviewValue(targetCell.Value)} → {sourceValue}"
-                        : sourceValue;
+                    sourceTexts[c] = FormatPreviewValue(cell.Value);
+                    if (cell.IsDifferent && targetRow != null && targetRow.Data.TryGetValue(columnName, out var targetCell))
+                        targetTexts[c] = FormatPreviewValue(targetCell.Value);
+                    texts[c] = BuildComparisonText(sourceTexts[c], targetTexts[c], row.Direction);
                 }
                 rows.Add(previewRow);
             }
@@ -716,7 +721,7 @@ namespace SimpleDatabaseReplicator.UI
             lblStatusBar.Text(
                 $"{modifiedRows.Count} differences: {inserts} insert(s), {updates} update(s), {deletes} delete(s)." +
                 (conflicts > 0 ? $" {conflicts} conflict(s) need a direction." : "") +
-                " Changed values show target → source. Click a column header to sort.");
+                " Changed values read before → after in the command direction. Click a column header to sort.");
         }
 
         private void BuildGridColumns(List<string> columnNames)
@@ -850,6 +855,28 @@ namespace SimpleDatabaseReplicator.UI
             if (row.NotExistsInSource)
                 return toSource ? "INSERT" : "DELETE";
             return "UPDATE";
+        }
+
+        /// <summary>
+        /// Text of a differing cell as before → after: writing the target shows
+        /// target → source, writing the source shows source → target.
+        /// </summary>
+        private static string BuildComparisonText(string sourceValue, string targetValue, RowDirection direction)
+        {
+            if (targetValue == null)
+                return sourceValue;
+
+            return direction == RowDirection.ToSource
+                ? $"{sourceValue} → {targetValue}"
+                : $"{targetValue} → {sourceValue}";
+        }
+
+        /// <summary>Re-renders a row's cell texts after its direction changed.</summary>
+        private static void RefreshRowTexts(PreviewRow row)
+        {
+            row.Texts[0] = row.Operation;
+            for (int c = 1; c < row.Texts.Length; c++)
+                row.Texts[c] = BuildComparisonText(row.SourceTexts[c], row.TargetTexts[c], row.Source.Direction);
         }
 
         private void LogStatus(string text)
@@ -1353,6 +1380,10 @@ namespace SimpleDatabaseReplicator.UI
             // Whether the row is checked for "Apply checked".
             public bool Checked;
             public string[] Texts;
+            // Formatted source value of each column, kept to rebuild the before → after text.
+            public string[] SourceTexts;
+            // Formatted target value of each column when it differs, else null.
+            public string[] TargetTexts;
             // Raw source value of each grid column, the sort key of the column.
             public object[] Values;
         }
