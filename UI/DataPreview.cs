@@ -75,7 +75,9 @@ namespace SimpleDatabaseReplicator.UI
         private ReplicationTaskInfo boundJob;
         private bool persistJobOnSave;
         private Func<ConnectionPair> savedPair;
-        private bool shownAsDialog;
+        private ReplicationTaskEdit newJobEditor;
+        internal Func<TableInfo, bool> CanSaveDraftTable { get; set; }
+        internal Action DraftTableSaved { get; set; }
         private string pendingTableName;
         // Key columns offered by the toolbar; empty until the table structure is known.
         private List<string> keyFieldNames = new();
@@ -118,8 +120,15 @@ namespace SimpleDatabaseReplicator.UI
             btnCreateJob.Content(Ui.WithIcon(Icons.Add, "Create job from comparison"));
             btnCreateJob.IsVisible = DataCompareHost.CreateJob != null;
             btnCreateJob.Disable();
+            Closed += () => newJobEditor?.Close();
             btnCreateJob.OnClick(() =>
             {
+                if (newJobEditor != null)
+                {
+                    newJobEditor.Activate();
+                    return;
+                }
+
                 var table = GetSelectedTableInfo();
                 if (previewResult == null || table == null)
                     return;
@@ -130,11 +139,20 @@ namespace SimpleDatabaseReplicator.UI
                 draft.Errors.Clear();
                 draft.StatusLog.Clear();
                 draft.LastReplicationTime = Settings.Default.MinDateTime;
-                if (DataCompareHost.CreateJob?.Invoke(draft, this) == true)
+                var editor = DataCompareHost.CreateJob?.Invoke(draft, this);
+                if (editor == null)
+                    return;
+
+                newJobEditor = editor;
+                editor.Closed += () =>
                 {
-                    JobCreated?.Invoke();
-                    Close();
-                }
+                    newJobEditor = null;
+                    if (editor.Confirmed)
+                    {
+                        JobCreated?.Invoke();
+                        Close();
+                    }
+                };
             });
 
             btnAbort.Content(Ui.WithIcon(Icons.Stop, "Abort"));
@@ -265,16 +283,6 @@ namespace SimpleDatabaseReplicator.UI
             if (job != null)
                 this.Title($"Data compare - {job.JobName}");
             SetData(job);
-        }
-
-        /// <summary>
-        /// Shows the window as a dialog, e.g. from the job editor. Definitions opened from
-        /// its File menu are then dialogs as well, so nothing modeless hangs off a dialog.
-        /// </summary>
-        public void ShowAsDialog(Window owner)
-        {
-            shownAsDialog = true;
-            ShowDialog(owner);
         }
 
         private Element BuildConnectionPicker(StoredConnection source, StoredConnection target)
@@ -679,7 +687,15 @@ namespace SimpleDatabaseReplicator.UI
             // job by its id, so the definition never lands in a discarded copy. A draft is
             // not in the settings yet and is addressed directly.
             if (persistJobOnSave)
-                boundJob = Settings.Default.ReplicationTasks.FirstOrDefault(t => t.Uid == boundJob.Uid) ?? boundJob;
+            {
+                var savedJob = Settings.Default.ReplicationTasks.FirstOrDefault(t => t.Uid == boundJob.Uid);
+                if (savedJob == null || DataCompareHost.IsEditingJob?.Invoke(boundJob.Uid) == true)
+                {
+                    Dialogs.ShowWarning("The job was removed or is open for editing. Save the comparison from the job editor if it is open.", "Save");
+                    return;
+                }
+                boundJob = savedJob;
+            }
 
             if (boundJob.IsRunning)
             {
@@ -690,6 +706,12 @@ namespace SimpleDatabaseReplicator.UI
             }
 
             var target = DataCompareStore.FindTable(boundJob, working.FormattedTableName);
+            if (CanSaveDraftTable != null && (target == null || !CanSaveDraftTable(target)))
+            {
+                Dialogs.ShowWarning("The table or its connections changed. Reopen Data Compare from the job editor to save its settings.", "Save");
+                return;
+            }
+
             if (target == null)
             {
                 target = working.CloneShell();
@@ -708,6 +730,7 @@ namespace SimpleDatabaseReplicator.UI
             }
             else
             {
+                DraftTableSaved?.Invoke();
                 lblStatusBar.Text("Saved into the job being edited. Save the job to keep it.");
             }
         }
@@ -721,7 +744,7 @@ namespace SimpleDatabaseReplicator.UI
             var dialog = new DataCompareOpenDialog();
             dialog.ShowDialog(this);
             if (dialog.Opened != null)
-                DataCompareHost.OpenSaved?.Invoke(dialog.Opened, this, shownAsDialog);
+                DataCompareHost.OpenSaved?.Invoke(dialog.Opened);
         }
 
         /// <summary>The pair was saved: the home page lists pairs, and the pair may carry definitions.</summary>

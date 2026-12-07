@@ -48,6 +48,7 @@ namespace SimpleDatabaseReplicator.UI
 
         /// <summary>Tool windows already open, so a launcher click reuses them instead of stacking new ones.</summary>
         private readonly Dictionary<Type, Window> openTools = new();
+        private readonly Dictionary<string, ReplicationTaskEdit> jobEditors = new();
 
         private GridView jobsGrid;
         private List<GridViewColumn<JobRow>> jobsGridColumns;
@@ -126,7 +127,7 @@ namespace SimpleDatabaseReplicator.UI
                     e.Handled = true;
                     RunChecked();
                 }
-                else if (e.Key == Key.Delete && CanEditSelected())
+                else if (e.Key == Key.Delete && CanDeleteSelected())
                 {
                     e.Handled = true;
                     DeleteSelected();
@@ -135,6 +136,7 @@ namespace SimpleDatabaseReplicator.UI
 
             // Data compare windows reach the application through these entry points.
             DataCompareHost.CreateJob = EditNewJob;
+            DataCompareHost.IsEditingJob = jobEditors.ContainsKey;
             DataCompareHost.OpenSaved = OpenSavedDataCompare;
             DataCompareHost.ConnectionPairsChanged = () => homePairsPanel?.Reload();
         }
@@ -155,7 +157,7 @@ namespace SimpleDatabaseReplicator.UI
             Register("main.new", "New job", Icons.Add, () => { ShowJobs(); AddJob(); }, "Create a new replication job");
             Register("main.edit", "Edit", Icons.Edit, () => EditSelected(), "Edit the selected job", CanEditSelected);
             Register("main.duplicate", "Duplicate", Icons.Duplicate, () => DuplicateSelected(), "Create a copy of the selected job", CanEditSelected);
-            Register("main.delete", "Delete", Icons.Delete, () => DeleteSelected(), "Delete the selected job", CanEditSelected);
+            Register("main.delete", "Delete", Icons.Delete, () => DeleteSelected(), "Delete the selected job", CanDeleteSelected);
             Register("main.run", "Run checked", Icons.Play, () => RunChecked(), "Run every job marked with a check",
                 () => jobRows.Any(CanRunChecked));
             Register("main.abort", "Abort", Icons.Stop, () => AbortAll(), "Stop all running tasks", () => jobRows.Any(IsJobActive));
@@ -671,45 +673,71 @@ namespace SimpleDatabaseReplicator.UI
             return row != null && !IsJobActive(row);
         }
 
+        private bool CanDeleteSelected()
+            => CanEditSelected() && !jobEditors.ContainsKey(SelectedRow().Job.Uid);
+
         private void AddJob()
             => EditNewJob(new ReplicationTaskInfo("New task"), this);
 
-        private bool EditNewJob(ReplicationTaskInfo draft, Window owner)
+        private ReplicationTaskEdit EditNewJob(ReplicationTaskInfo draft, Window owner)
         {
             var editor = new ReplicationTaskEdit(draft);
-            editor.ShowDialog(owner);
-            if (!editor.Confirmed)
-                return false;
+            editor.Closed += () =>
+            {
+                if (!editor.Confirmed)
+                    return;
 
-            Settings.Default.ReplicationTasks.Add(draft);
-            Settings.Save();
-            RefreshControls();
-            ShowJobs();
-            SelectJob(draft.Uid);
-            if (owner != this)
-                Application.Current.Dispatcher.BeginInvoke(() => Activate());
-            return true;
+                Settings.Default.ReplicationTasks.Add(draft);
+                Settings.Save();
+                RefreshControls();
+                ShowJobs();
+                SelectJob(draft.Uid);
+                if (owner != this)
+                    Application.Current.Dispatcher.BeginInvoke(() => Activate());
+            };
+            editor.Show(owner);
+            return editor;
         }
 
         private void EditSelected()
         {
             var row = SelectedRow();
-            if (row == null)
+            if (row == null || IsJobActive(row))
                 return;
+
+            var original = row.Job;
+            if (jobEditors.TryGetValue(original.Uid, out var open))
+            {
+                open.Activate();
+                return;
+            }
 
             // The editor works on a copy so Cancel never leaks changes into the saved task.
-            var draft = row.Job.DeepClone(newUid: false);
+            var draft = original.DeepClone(newUid: false);
             var editor = new ReplicationTaskEdit(draft);
-            editor.ShowDialog(this);
-            if (!editor.Confirmed)
-                return;
-
-            int index = Settings.Default.ReplicationTasks.FindIndex(t => t.Uid == draft.Uid);
-            if (index >= 0)
-                Settings.Default.ReplicationTasks[index] = draft;
-            row.Job = draft;
-            Settings.Save();
-            RefreshControls();
+            jobEditors.Add(original.Uid, editor);
+            editor.Closed += () =>
+            {
+                jobEditors.Remove(original.Uid);
+                if (editor.Confirmed)
+                {
+                    int index = Settings.Default.ReplicationTasks.IndexOf(original);
+                    if (index >= 0)
+                    {
+                        Settings.Default.ReplicationTasks[index] = draft;
+                        row.Job = draft;
+                        Settings.Save();
+                        RebindJobs();
+                    }
+                    else
+                    {
+                        Dialogs.ShowWarning("This job changed while the editor was open. Reopen it to edit the current settings.");
+                    }
+                }
+                RefreshControls();
+            };
+            editor.Show(this);
+            RefreshCommands();
         }
 
         private void DuplicateSelected()
@@ -729,7 +757,7 @@ namespace SimpleDatabaseReplicator.UI
         private void DeleteSelected()
         {
             var row = SelectedRow();
-            if (row == null)
+            if (!CanDeleteSelected())
                 return;
 
             if (!Dialogs.Confirm($"Delete the task '{row.Job.JobName}'? The databases are not changed.", "Delete task"))
@@ -776,7 +804,8 @@ namespace SimpleDatabaseReplicator.UI
 
         private static bool IsJobActive(JobRow row) => row.RunCancellation != null || row.Job.IsRunning;
 
-        private static bool CanRunChecked(JobRow row) => row.IsChecked && !IsJobActive(row);
+        private bool CanRunChecked(JobRow row)
+            => row.IsChecked && !IsJobActive(row) && !jobEditors.ContainsKey(row.Job.Uid);
 
         private void RunChecked()
         {
@@ -864,8 +893,11 @@ namespace SimpleDatabaseReplicator.UI
                 }
 
                 var window = factory();
-                openTools[typeof(T)] = window;
-                window.OnClosing(_ => openTools.Remove(typeof(T)));
+                if (reuseOpen)
+                {
+                    openTools[typeof(T)] = window;
+                    window.Closed += () => openTools.Remove(typeof(T));
+                }
                 window.Show(this);
             });
         }
@@ -891,7 +923,7 @@ namespace SimpleDatabaseReplicator.UI
             }, reuseOpen: false);
 
         /// <summary>Opens a saved data compare definition in its own window.</summary>
-        private void OpenSavedDataCompare(SavedDataCompare saved, Window owner, bool asDialog)
+        private void OpenSavedDataCompare(SavedDataCompare saved)
         {
             Ui.Guard(() =>
             {
@@ -914,10 +946,7 @@ namespace SimpleDatabaseReplicator.UI
                     preview = new DataPreview(source, target, standalone: true, saved.Pair, saved.Table.FormattedTableName);
                 }
 
-                if (asDialog)
-                    preview.ShowAsDialog(owner);
-                else
-                    OpenTool(() => preview, reuseOpen: false);
+                preview.Show(this);
             });
         }
 
@@ -939,7 +968,7 @@ namespace SimpleDatabaseReplicator.UI
             => OpenTool(() => new DdlExporter(source), reuseOpen: source == null);
 
         private void OpenPgLogical(StoredConnection connectionA = null, StoredConnection connectionB = null)
-            => OpenTool(() => new PgLogicalReplicationManager(EditNewJob, connectionA, connectionB),
+            => OpenTool(() => new PgLogicalReplicationManager(connectionA, connectionB),
                 reuseOpen: connectionA == null && connectionB == null);
 
         private void OpenConnections(StoredConnection connection = null)

@@ -67,16 +67,13 @@ namespace SimpleDatabaseReplicator.UI
             "With pending changes"
         };
 
-        private readonly Func<ReplicationTaskInfo, Window, bool> createJob;
         private readonly StoredConnection initialConnectionA;
         private readonly StoredConnection initialConnectionB;
 
         public PgLogicalReplicationManager(
-            Func<ReplicationTaskInfo, Window, bool> createJob = null,
             StoredConnection initialConnectionA = null,
             StoredConnection initialConnectionB = null)
         {
-            this.createJob = createJob;
             this.initialConnectionA = initialConnectionA;
             this.initialConnectionB = initialConnectionB;
             btnNew.Content(Ui.WithIcon(Icons.Add, "New"));

@@ -27,14 +27,14 @@ namespace SimpleDatabaseReplicator.UI
 {
     /// <summary>
     /// Edits a replication task: connections, table mapping, advanced options and the
-    /// errors of the last run. The dialog edits the task it is given; the caller decides
+    /// errors of the last run. The window edits the task it is given; the caller decides
     /// whether to keep it (<see cref="Confirmed"/>) or discard it.
     /// </summary>
     public class ReplicationTaskEdit : Window
     {
         private const string MonoFont = "Consolas";
 
-        /// <summary>Whether the dialog was closed with Save.</summary>
+        /// <summary>Whether the window was closed with Save.</summary>
         public bool Confirmed { get; private set; }
 
         /// <summary>Row view used by the tables grid: the source table plus its mapping text.</summary>
@@ -45,6 +45,7 @@ namespace SimpleDatabaseReplicator.UI
         }
 
         private readonly ReplicationTaskInfo task;
+        private readonly List<DataPreview> tableComparisons = new();
         private readonly List<TableRow> tableRows = new();
         private List<TableRow> visibleRows = new();
 
@@ -78,6 +79,11 @@ namespace SimpleDatabaseReplicator.UI
         public ReplicationTaskEdit(ReplicationTaskInfo taskToEdit)
         {
             task = taskToEdit;
+            Closed += () =>
+            {
+                foreach (var preview in tableComparisons.ToArray())
+                    preview.Close();
+            };
             tablesGrid = BuildTablesGrid();
 
             txtTableFilter.Placeholder("Filter tables…");
@@ -634,10 +640,18 @@ namespace SimpleDatabaseReplicator.UI
                 SourceTables = tableRows.Select(r => r.Source).ToList()
             };
 
-            var preview = new DataPreview();
+            var preview = new DataPreview
+            {
+                CanSaveDraftTable = table =>
+                    IsEnabled && tableRows.Any(r => ReferenceEquals(r.Source, table)) &&
+                    ReferenceEquals(cmbSource.SelectedItem, source) &&
+                    ReferenceEquals(cmbDestination.SelectedItem, destination),
+                DraftTableSaved = RefreshTables
+            };
+            tableComparisons.Add(preview);
+            preview.Closed += () => tableComparisons.Remove(preview);
             preview.SetJob(view, persistOnSave: false, row.Source.FormattedTableName);
-            preview.ShowDialog(this);
-            RefreshTables();
+            preview.Show(this);
         }
 
         private void RemoveSelectedTable()
@@ -800,7 +814,7 @@ namespace SimpleDatabaseReplicator.UI
 
         /// <summary>
         /// Validates the form, reads the column definitions of the replicated tables from the
-        /// source database (the engine builds its statements from them) and closes the dialog.
+        /// source database (the engine builds its statements from them) and closes the window.
         /// </summary>
         private async void Save()
         {

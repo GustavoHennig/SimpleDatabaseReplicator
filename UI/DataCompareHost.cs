@@ -10,14 +10,13 @@ namespace SimpleDatabaseReplicator.UI
     /// </summary>
     internal static class DataCompareHost
     {
-        /// <summary>
-        /// Opens a saved definition in a new window. As a dialog when the calling window is
-        /// one, so nothing modeless hangs off a dialog.
-        /// </summary>
-        public static Action<SavedDataCompare, Window, bool> OpenSaved;
+        /// <summary>Opens a saved definition in a new window.</summary>
+        public static Action<SavedDataCompare> OpenSaved;
 
-        /// <summary>Creates a job from a comparison; returns true when the job was kept.</summary>
-        public static Func<ReplicationTaskInfo, Window, bool> CreateJob;
+        /// <summary>Opens the editor for a job created from a comparison.</summary>
+        public static Func<ReplicationTaskInfo, Window, ReplicationTaskEdit> CreateJob;
+
+        public static Func<string, bool> IsEditingJob;
 
         /// <summary>A connection pair was saved from a compare window.</summary>
         public static Action ConnectionPairsChanged;

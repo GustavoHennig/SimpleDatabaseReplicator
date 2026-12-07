@@ -96,6 +96,12 @@ namespace SimpleDatabaseReplicator.UI
             if (selected == null)
                 return;
 
+            if (selected.Task != null && DataCompareHost.IsEditingJob?.Invoke(selected.Task.Uid) == true)
+            {
+                Dialogs.ShowWarning("Close the job editor before deleting its saved comparison.", "Delete saved definition");
+                return;
+            }
+
             string table = selected.Table.FormattedTableName ?? selected.Table.TableName;
             bool deleted = Dialogs.Confirm(
                 $"Forget the saved data compare of {table}?\n\n" +
