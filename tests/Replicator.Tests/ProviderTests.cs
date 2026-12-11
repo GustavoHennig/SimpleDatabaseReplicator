@@ -2,12 +2,37 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SimpleDatabaseReplicator.DB;
 using SimpleDatabaseReplicator.SQL.Databases;
 using SqlKata;
+using Npgsql;
+using SimpleDatabaseReplicator.DataObjects;
 
 namespace SimpleDatabaseReplicator.Tests;
 
 [TestClass]
 public class ProviderTests
 {
+    [TestMethod]
+    public void PostgresBatchesMatchCompositeKeysWithoutRewritingThem()
+    {
+        var table = new TableInfo { TableName = "items", TableSchema = "demo", Keys = { "tenant", "id" } };
+        var rows = new List<TableRow> { Row(1, "a"), Row(2, null) };
+        var parameters = new List<NpgsqlParameter>();
+        var update = PostgresRowWriter.BuildPostgresUpdateBatch(new Table(table), rows, parameters);
+        StringAssert.Contains(update, """SET "payload" = v."value_0" FROM""");
+        StringAssert.Contains(update, """WHERE t."tenant" = v."key_0" AND t."id" = v."key_1" """.Trim());
+        Assert.HasCount(3, parameters);
+        CollectionAssert.AreEqual(new string[] { "a", null }, (string[])parameters[0].Value);
+
+        parameters.Clear();
+        var delete = PostgresRowWriter.BuildPostgresDeleteBatch(table, rows, parameters);
+        StringAssert.Contains(delete, """WHERE t."tenant" = v."key_0" AND t."id" = v."key_1" """.Trim());
+        Assert.HasCount(2, parameters);
+
+        static TableRow Row(int id, string payload) => new()
+        {
+            Data = { ["tenant"] = new TableCell(10), ["id"] = new TableCell(id), ["payload"] = new TableCell(payload) }
+        };
+    }
+
     [TestMethod]
     public void QueryDialectsCompileOrderedPagesAndEscapeIdentifiers()
     {
