@@ -19,6 +19,7 @@ namespace SimpleDatabaseReplicator.UI
         private const string IdleHint = "Choose the source and the target, then click Compare. The script to align the target appears here.";
 
         private readonly ConnectionPairPicker picker = new();
+        private readonly CheckBox chkIncludeDefaults = new();
         private readonly CheckBox chkIncludePartitions = new();
         private readonly CheckBox chkIncludeIndexes = new();
         private readonly CheckBox chkIncludeFks = new();
@@ -44,6 +45,7 @@ namespace SimpleDatabaseReplicator.UI
             Action pairSaved = null)
         {
             operation = new WindowOperation(this);
+            chkIncludeDefaults.Content("Defaults");
             chkIncludePartitions.Content("Table partitions");
             chkIncludeIndexes.Content("Indexes").Check();
             chkIncludeFks.Content("Foreign keys").Check();
@@ -76,7 +78,7 @@ namespace SimpleDatabaseReplicator.UI
                     compareRows?.Invoke(comparedSource, comparedTarget, this);
             });
 
-            lblSummary.Text("The script runs on the target and makes it match the source.");
+            lblSummary.Text("Review the generated script and any manual steps before running it on the target.");
 
             emptyHint.Text(IdleHint);
             emptyHint.TextWrapping(TextWrapping.Wrap);
@@ -127,6 +129,7 @@ namespace SimpleDatabaseReplicator.UI
                     Settings.Default.Connections.FirstOrDefault(c => c.Id.ToString() == Settings.Default.SchemaCompareTargetConnectionId));
             }
 
+            chkIncludeDefaults.OnCheckStateChanged(_ => InvalidateResult());
             chkIncludePartitions.OnCheckStateChanged(_ => InvalidateResult());
             chkIncludeIndexes.OnCheckStateChanged(_ => InvalidateResult());
             chkIncludeFks.OnCheckStateChanged(_ => InvalidateResult());
@@ -146,7 +149,7 @@ namespace SimpleDatabaseReplicator.UI
             resultsTabs.IsVisible = false;
             emptyHint.Text(IdleHint);
             emptyHint.IsVisible = true;
-            lblSummary.Text("The script runs on the target and makes it match the source.");
+            lblSummary.Text("Review the generated script and any manual steps before running it on the target.");
         }
 
         #region Layout
@@ -164,15 +167,15 @@ namespace SimpleDatabaseReplicator.UI
         {
             var options = new StackPanel();
             options.Horizontal();
-            options.Spacing(20);
-            options.Children(chkIncludePartitions, chkIncludeIndexes, chkIncludeFks, chkUseGuards);
+            options.Spacing(12);
+            options.Children(chkIncludePartitions, chkIncludeIndexes, chkIncludeFks, chkIncludeDefaults);
 
             var actions = new StackPanel().Horizontal().Spacing(8).Children(btnCancel, btnCompare);
             var row = new DockPanel();
             row.Spacing(12);
             row.Children(actions.DockRight(), options.CenterVertical());
 
-            var header = Ui.SectionHeader("Options", Ui.Hint("Only tables, columns, keys and the options below are compared."));
+            var header = Ui.SectionHeader("Options", chkUseGuards);
             var panel = new StackPanel();
             panel.Vertical();
             panel.Spacing(10);
@@ -199,6 +202,7 @@ namespace SimpleDatabaseReplicator.UI
 
             var options = new CompareOptions
             {
+                IncludeDefaults = chkIncludeDefaults.IsChecked == true,
                 IncludePartitions = chkIncludePartitions.IsChecked == true,
                 IncludeIndexes = chkIncludeIndexes.IsChecked == true,
                 IncludeForeignKeys = chkIncludeFks.IsChecked == true,
@@ -354,6 +358,7 @@ namespace SimpleDatabaseReplicator.UI
         private void ToggleUi(bool enabled)
         {
             picker.SetEnabled(enabled);
+            chkIncludeDefaults.IsEnabled(enabled);
             chkIncludePartitions.IsEnabled(enabled);
             chkIncludeIndexes.IsEnabled(enabled);
             chkIncludeFks.IsEnabled(enabled);
@@ -388,19 +393,6 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-        private void BtnExport_Click()
-        {
-            var file = FileDialog.SaveFile(new SaveFileDialogOptions
-            {
-                Title = "Save DDL Script",
-                Filters = new[] { new FileFilter("SQL Files (*.sql)", "*.sql"), new FileFilter("All Files (*.*)", "*.*") }
-            });
-            if (file != null && !string.IsNullOrEmpty(rtbResults.Text))
-            {
-                System.IO.File.WriteAllText(file, rtbResults.Text);
-                lblSummary.Text($"Script saved to {file}");
-            }
-        }
-
+        private void BtnExport_Click() => Ui.ExportSql(rtbResults.Text, lblSummary);
     }
 }

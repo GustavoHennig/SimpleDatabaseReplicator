@@ -44,10 +44,10 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
                         Add(DiffType.AlterColumnType, column);
                     if (column.IsNullable != current.IsNullable)
                         Add(DiffType.AlterColumnNullability, column);
-                    if (column.DefaultExpression != current.DefaultExpression)
+                    if (options.IncludeDefaults && column.DefaultExpression != current.DefaultExpression)
                         Add(DiffType.ChangeDefault, column);
                     if (column.IsAutoIncrement != current.IsAutoIncrement ||
-                        column.IdentityGeneration != current.IdentityGeneration || column.IsGenerated != current.IsGenerated || column.GenerationKind != current.GenerationKind)
+                        column.IdentityGeneration != current.IdentityGeneration || (options.IncludeDefaults && (column.IsGenerated != current.IsGenerated || column.GenerationKind != current.GenerationKind)))
                         Add(DiffType.ChangeIdentity, column);
                 }
 

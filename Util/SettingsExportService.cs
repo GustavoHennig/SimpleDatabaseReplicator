@@ -74,7 +74,7 @@ namespace SimpleDatabaseReplicator.Util
                 ? CreatePlainEnvelope(payload)
                 : CreateEncryptedEnvelope(payload, options.FilePassword);
 
-            Settings.WriteFileAtomically(path, JsonSerializer.Serialize(envelope, JsonOptions));
+            AtomicFile.WriteAllText(path, JsonSerializer.Serialize(envelope, JsonOptions));
         }
 
         public SettingsImportResult Import(string path, string filePassword)

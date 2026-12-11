@@ -374,6 +374,27 @@ namespace SimpleDatabaseReplicator.UI
             };
         }
 
+        public static void ExportSql(string script, Label status)
+        {
+            if (string.IsNullOrWhiteSpace(script))
+                return;
+
+            Guard(() =>
+            {
+                var file = FileDialog.SaveFile(new SaveFileDialogOptions
+                {
+                    Title = "Save DDL script",
+                    FileName = "schema.sql",
+                    Filters = new[] { new FileFilter("SQL files (*.sql)", "*.sql"), new FileFilter("All files (*.*)", "*.*") }
+                });
+                if (string.IsNullOrWhiteSpace(file))
+                    return;
+
+                AtomicFile.WriteAllText(file, script);
+                status.Text($"Script saved to {file}");
+            });
+        }
+
         /// <summary>Runs a handler and reports failures through the standard error dialog.</summary>
         public static void Guard(Action action)
         {

@@ -378,20 +378,7 @@ namespace SimpleDatabaseReplicator.UI
                 () => SetBusy(false, lblScript.Text));
         }
 
-        private void ExportScript()
-        {
-            var file = FileDialog.SaveFile(new SaveFileDialogOptions
-            {
-                Title = "Save DDL Script",
-                FileName = "schema.sql",
-                Filters = new[] { new FileFilter("SQL Files (*.sql)", "*.sql"), new FileFilter("All Files (*.*)", "*.*") }
-            });
-            if (file != null && !string.IsNullOrEmpty(rtbResults.Text))
-            {
-                System.IO.File.WriteAllText(file, rtbResults.Text);
-                lblScript.Text($"Script saved to {file}");
-            }
-        }
+        private void ExportScript() => Ui.ExportSql(rtbResults.Text, lblScript);
 
         #endregion
     }

@@ -47,7 +47,8 @@ public sealed class SchemaScriptTests
         target.ExecuteSQL("CREATE TABLE t (a INTEGER, b TEXT DEFAULT 'x', PRIMARY KEY (b,a))");
         var left = DatabaseSchema.Load(source, false);
         var right = DatabaseSchema.Load(target, false);
-        var options = new CompareOptions();
+        Assert.HasCount(1, SchemaComparer.Compare(left, right, new CompareOptions()));
+        var options = new CompareOptions { IncludeDefaults = true };
         var script = DdlGenerator.Generate(left, right, SchemaComparer.Compare(left, right, options), options);
         Assert.AreEqual(2, script.ManualSteps);
         StringAssert.Contains(script.Text, "ChangeDefault");
