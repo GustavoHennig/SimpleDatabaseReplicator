@@ -177,16 +177,14 @@ namespace SimpleDatabaseReplicator.DB
                     }
 
                     // Keep every value explicitly aligned with the INSERT column list.
-                    var inserts = l
-                        .Where(ri => ri.NotExistsInDestination && ri.DifferentFromDestination)
-                        .ToList();
+                    var inserts = l.Where(ri => ri.NotExistsInDestination && ri.DifferentFromDestination);
                     var columns = dest.TableInfo.Columns
                         .Select(c => c.Name)
                         .Where(name => !string.IsNullOrWhiteSpace(name))
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .ToList();
 
-                    if (columns.Count == 0 && inserts.Count > 0)
+                    if (columns.Count == 0 && inserts.Any())
                         throw new InvalidOperationException(
                             $"Não foi possível determinar as colunas da tabela {dest.TableInfo.FormattedTableName}.");
 
@@ -197,13 +195,8 @@ namespace SimpleDatabaseReplicator.DB
                     var rowsPerCommand = hasRowHooks
                         ? 1
                         : Math.Max(1, Math.Min(statementSize, safeParameterLimit / Math.Max(1, columns.Count)));
-                    var insertBatches = inserts
-                        .Select((row, index) => new { row, index })
-                        .GroupBy(x => x.index / rowsPerCommand)
-                        .Select(g => g.Select(x => x.row).ToList());
-
                     insertWatch.Start();
-                    foreach (var batch in insertBatches)
+                    foreach (var batch in inserts.Chunk(rowsPerCommand))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
 
@@ -236,8 +229,8 @@ namespace SimpleDatabaseReplicator.DB
 
                             RunHook(options.PostRowSql);
 
-                            nroRegs += batch.Count;
-                            rowsSinceCommit += batch.Count;
+                            nroRegs += batch.Length;
+                            rowsSinceCommit += batch.Length;
                             affectedSinceCommit += affected;
 
                             if (sw.ElapsedMilliseconds > 500)
@@ -249,7 +242,7 @@ namespace SimpleDatabaseReplicator.DB
                         }
                         catch (Exception error)
                         {
-                            cntErrors += batch.Count;
+                            cntErrors += batch.Length;
                             firstError ??= error;
                             messageHandler.SendError(error.Message, null);
                         }

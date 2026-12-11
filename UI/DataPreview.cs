@@ -48,6 +48,7 @@ namespace SimpleDatabaseReplicator.UI
         private CancellationTokenSource schemaLoadCts;
         private readonly SemaphoreSlim schemaLoadGate = new(1, 1);
         private bool isBusy;
+        private bool isClosed;
 
         private readonly SearchableComboBox cmbTables = new();
         private readonly SearchableComboBox cmbFilterFields = new();
@@ -120,7 +121,16 @@ namespace SimpleDatabaseReplicator.UI
             btnCreateJob.Content(Ui.WithIcon(Icons.Add, "Create job from comparison"));
             btnCreateJob.IsVisible = DataCompareHost.CreateJob != null;
             btnCreateJob.Disable();
-            Closed += () => newJobEditor?.Close();
+            Closed += () =>
+            {
+                isClosed = true;
+                previewResult = null;
+                grid.ItemsSource = null;
+                previewRows = new();
+                cancellationTokenSource?.Cancel();
+                schemaLoadCts?.Cancel();
+                newJobEditor?.Close();
+            };
             btnCreateJob.OnClick(() =>
             {
                 if (newJobEditor != null)
@@ -352,8 +362,9 @@ namespace SimpleDatabaseReplicator.UI
             }
 
             SetData(null);
-            cancellationTokenSource = new CancellationTokenSource();
-            var cancellationToken = cancellationTokenSource.Token;
+            using var operation = new CancellationTokenSource();
+            cancellationTokenSource = operation;
+            var cancellationToken = operation.Token;
             SetBusy(true);
             lblStatusBar.Text("Reading tables…");
             try
@@ -368,6 +379,7 @@ namespace SimpleDatabaseReplicator.UI
                         .Where(table => targetTables.Contains((table.TableSchema, table.TableName)))
                         .OrderBy(table => table.FormattedTableName).ToList();
                 }, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
                 foreach (var table in tables)
                     table.Checked = true;
 
@@ -391,6 +403,9 @@ namespace SimpleDatabaseReplicator.UI
             }
             catch (Exception ex)
             {
+                if (isClosed)
+                    return;
+
                 if (cancellationToken.IsCancellationRequested)
                 {
                     // A cancelled command surfaces as a provider error.
@@ -404,7 +419,9 @@ namespace SimpleDatabaseReplicator.UI
             }
             finally
             {
-                SetBusy(false);
+                cancellationTokenSource = null;
+                if (!isClosed)
+                    SetBusy(false);
                 // The selection change fired while still busy, so fetch the first
                 // table's schema now that the screen is idle again.
                 _ = LoadSchemaInBackground(GetSelectedTableInfo());
@@ -473,9 +490,6 @@ namespace SimpleDatabaseReplicator.UI
             foreach (var row in selected)
             {
                 row.Source.Direction = direction;
-                // Operation is a snapshot of the command, so refresh it with the direction.
-                row.Operation = EffectiveOperation(row.Source);
-                RefreshRowTexts(row);
             }
 
             RefreshSelection();
@@ -536,12 +550,37 @@ namespace SimpleDatabaseReplicator.UI
 
         private void UpdateSelectionSummary()
         {
-            int checkedRows = previewRows.Count(row => row.Checked);
-            // With nothing checked, Apply all uses every row: show that set's directions.
-            var basis = (checkedRows > 0 ? previewRows.Where(row => row.Checked) : previewRows).ToList();
-            int toTarget = basis.Count(row => row.Source.Direction == RowDirection.ToTarget);
-            int toSource = basis.Count(row => row.Source.Direction == RowDirection.ToSource);
-            int conflicts = basis.Count(row => row.Source.Direction == RowDirection.Conflict);
+            int checkedRows = 0;
+            int toTarget = 0, toSource = 0, conflicts = 0;
+            int checkedToTarget = 0, checkedToSource = 0, checkedConflicts = 0;
+            foreach (var row in previewRows)
+            {
+                if (row.Checked)
+                    checkedRows++;
+
+                switch (row.Source.Direction)
+                {
+                    case RowDirection.ToTarget:
+                        toTarget++;
+                        if (row.Checked)
+                            checkedToTarget++;
+                        break;
+                    case RowDirection.ToSource:
+                        toSource++;
+                        if (row.Checked)
+                            checkedToSource++;
+                        break;
+                    case RowDirection.Conflict:
+                        conflicts++;
+                        if (row.Checked)
+                            checkedConflicts++;
+                        break;
+                }
+            }
+
+            if (checkedRows > 0)
+                (toTarget, toSource, conflicts) = (checkedToTarget, checkedToSource, checkedConflicts);
+
             lblSelection.Text(previewRows.Count == 0
                 ? ""
                 : $"{checkedRows} of {previewRows.Count} checked · → {toTarget} ← {toSource}" +
@@ -795,8 +834,9 @@ namespace SimpleDatabaseReplicator.UI
             ClearPreviewRows();
             emptyHint.IsVisible = false;
 
-            cancellationTokenSource = new CancellationTokenSource();
-            var cancellationToken = cancellationTokenSource.Token;
+            using var operation = new CancellationTokenSource();
+            cancellationTokenSource = operation;
+            var cancellationToken = operation.Token;
 
             // The selected table is the one compared in this preview.
             selectedTable.Checked = true;
@@ -807,6 +847,7 @@ namespace SimpleDatabaseReplicator.UI
                 if (!selectedTable.IsSchemaLoaded)
                 {
                     await EnsureSchemaLoadedAsync(selectedTable, cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
                     BindKeyFields(selectedTable);
                 }
                 if (ReplicationColumnTypes.GetEffectiveKeys(selectedTable).Count == 0)
@@ -820,7 +861,9 @@ namespace SimpleDatabaseReplicator.UI
 
                 selectedTable.ComparisonMode = (TableComparisonMode)Math.Max(0, cmbComparisonMode.SelectedIndex);
                 lblStatusBar.Text($"Comparing {selectedTable.FormattedTableName}…");
-                previewResult = await Task.Run(() => replicator.Preview(replicationTaskInfo, selectedTable, syncParameters, cancellationToken));
+                var result = await Task.Run(() => replicator.Preview(replicationTaskInfo, selectedTable, syncParameters, cancellationToken));
+                cancellationToken.ThrowIfCancellationRequested();
+                previewResult = result;
 
                 if (previewResult != null)
                     DisplayPreviewResults(selectedTable);
@@ -829,10 +872,16 @@ namespace SimpleDatabaseReplicator.UI
             }
             catch (OperationCanceledException)
             {
-                lblStatusBar.Text("Comparison cancelled.");
+                if (!isClosed)
+                    lblStatusBar.Text("Comparison cancelled.");
             }
             catch (Exception ex)
             {
+                previewResult = null;
+                if (isClosed)
+                    return;
+
+                ClearPreviewRows();
                 if (cancellationToken.IsCancellationRequested)
                 {
                     // A cancelled command surfaces as a provider error.
@@ -846,7 +895,9 @@ namespace SimpleDatabaseReplicator.UI
             }
             finally
             {
-                SetBusy(false);
+                cancellationTokenSource = null;
+                if (!isClosed)
+                    SetBusy(false);
             }
         }
 
@@ -903,42 +954,9 @@ namespace SimpleDatabaseReplicator.UI
                 }
             }
 
-            // One PreviewRow per difference, holding the text and the raw source value of
-            // every grid column.
-            var rows = new List<PreviewRow>();
-            foreach (TableRow row in modifiedRows)
-            {
-                var texts = new string[columnNames.Count];
-                var sourceTexts = new string[columnNames.Count];
-                var targetTexts = new string[columnNames.Count];
-                var values = new object[columnNames.Count];
-                var previewRow = new PreviewRow
-                {
-                    Source = row,
-                    Operation = EffectiveOperation(row),
-                    Texts = texts,
-                    SourceTexts = sourceTexts,
-                    TargetTexts = targetTexts,
-                    Values = values
-                };
-                texts[0] = previewRow.Operation;
-                sourceTexts[0] = texts[0];
-                previewResult.TableDestination.Data.TryGetValue(row.KeyValue, out var targetRow);
-
-                for (int c = 1; c < columnNames.Count; c++)
-                {
-                    var columnName = columnNames[c];
-                    if (!row.Data.TryGetValue(columnName, out var cell))
-                        continue;
-
-                    values[c] = cell.Value;
-                    sourceTexts[c] = FormatPreviewValue(cell.Value);
-                    if (cell.IsDifferent && targetRow != null && targetRow.Data.TryGetValue(columnName, out var targetCell))
-                        targetTexts[c] = FormatPreviewValue(targetCell.Value);
-                    texts[c] = BuildComparisonText(sourceTexts[c], targetTexts[c], row.Direction);
-                }
-                rows.Add(previewRow);
-            }
+            var rows = new List<PreviewRow>(modifiedRows.Count);
+            foreach (var row in modifiedRows)
+                rows.Add(new PreviewRow { Source = row });
 
             // Keep the columns when the layout did not change (the same table compared
             // again): so do the widths the user adjusted and the active sort.
@@ -1004,7 +1022,6 @@ namespace SimpleDatabaseReplicator.UI
                 if (c == 1)
                     columns.Add(BuildDirectionColumn());
 
-                int columnIndex = c;
                 bool isOperation = c == 0;
                 string columnName = columnNames[c];
                 var column = new GridViewColumn<PreviewRow>()
@@ -1021,7 +1038,7 @@ namespace SimpleDatabaseReplicator.UI
                 }
                 else
                 {
-                    column.SortBy(row => row.Values[columnIndex], DbValueComparer.Instance);
+                    column.SortBy(row => row.Source.Data.TryGetValue(columnName, out var cell) ? cell.Value : null, DbValueComparer.Instance);
                 }
 
                 column.Template(
@@ -1041,11 +1058,14 @@ namespace SimpleDatabaseReplicator.UI
                             return;
                         }
 
-                        if (!row.Source.Data.TryGetValue(columnName, out _))
+                        if (!row.Source.Data.TryGetValue(columnName, out var sourceCell))
                             return;
 
-                        string sourceText = row.SourceTexts[columnIndex];
-                        string targetText = row.TargetTexts[columnIndex];
+                        string sourceText = FormatPreviewValue(sourceCell.Value);
+                        string targetText = sourceCell.IsDifferent &&
+                            row.Source.Counterpart?.Data.TryGetValue(columnName, out var targetCell) == true
+                            ? FormatPreviewValue(targetCell.Value)
+                            : null;
                         if (targetText == null)
                         {
                             AddValueRun(block, sourceText, normalTextColor, strike: false);
@@ -1134,28 +1154,6 @@ namespace SimpleDatabaseReplicator.UI
         }
 
         /// <summary>
-        /// Text of a differing cell as before → after: writing the target shows
-        /// target → source, writing the source shows source → target.
-        /// </summary>
-        private static string BuildComparisonText(string sourceValue, string targetValue, RowDirection direction)
-        {
-            if (targetValue == null)
-                return sourceValue;
-
-            return direction == RowDirection.ToSource
-                ? $"{sourceValue} → {targetValue}"
-                : $"{targetValue} → {sourceValue}";
-        }
-
-        /// <summary>Re-renders a row's cell texts after its direction changed.</summary>
-        private static void RefreshRowTexts(PreviewRow row)
-        {
-            row.Texts[0] = row.Operation;
-            for (int c = 1; c < row.Texts.Length; c++)
-                row.Texts[c] = BuildComparisonText(row.SourceTexts[c], row.TargetTexts[c], row.Source.Direction);
-        }
-
-        /// <summary>
         /// Adds one side of a comparison: the winner in blue, the loser in red and struck
         /// through, NULLs in italic.
         /// </summary>
@@ -1172,7 +1170,8 @@ namespace SimpleDatabaseReplicator.UI
 
         private void LogStatus(string text)
         {
-            MarshalToUi(() => lblStatusBar.Text = text);
+            if (!isClosed)
+                lblStatusBar.Text = text;
         }
 
         private static string FormatPreviewValue(object value)
@@ -1196,7 +1195,8 @@ namespace SimpleDatabaseReplicator.UI
 
         private void LogError(string message)
         {
-            MarshalToUi(() => Dialogs.ShowError(message));
+            if (!isClosed)
+                Dialogs.ShowError(message);
         }
 
         private void CmbTables_SelectedIndexChanged()
@@ -1339,12 +1339,16 @@ namespace SimpleDatabaseReplicator.UI
         /// </summary>
         private async Task LoadSchemaInBackground(TableInfo table)
         {
-            if (table == null || table.IsSchemaLoaded || replicationTaskInfo == null || isBusy)
+            if (isClosed)
                 return;
 
             schemaLoadCts?.Cancel();
-            schemaLoadCts = new CancellationTokenSource();
-            var cancellationToken = schemaLoadCts.Token;
+            if (table == null || table.IsSchemaLoaded || replicationTaskInfo == null || isBusy)
+                return;
+
+            using var operation = new CancellationTokenSource();
+            schemaLoadCts = operation;
+            var cancellationToken = operation.Token;
 
             try
             {
@@ -1352,7 +1356,7 @@ namespace SimpleDatabaseReplicator.UI
                 await EnsureSchemaLoadedAsync(table, cancellationToken);
                 // Ignore the result if the user picked another table or started an
                 // operation meanwhile (the operation rebinds and reports on its own).
-                if (isBusy || GetSelectedTableInfo() != table)
+                if (cancellationToken.IsCancellationRequested || isBusy || GetSelectedTableInfo() != table)
                     return;
                 BindKeyFields(table);
                 lblStatusBar.Text("Ready");
@@ -1367,6 +1371,11 @@ namespace SimpleDatabaseReplicator.UI
                     lblStatusBar.Text("Could not load the table schema.");
                     Dialogs.ShowError(ex.Message);
                 }
+            }
+            finally
+            {
+                if (schemaLoadCts == operation)
+                    schemaLoadCts = null;
             }
         }
 
@@ -1425,59 +1434,40 @@ namespace SimpleDatabaseReplicator.UI
         /// </summary>
         private async Task ApplyChangesToDB_Click()
         {
-            var rows = previewResult?.ModifiedRows;
-            if (rows == null || rows.Count == 0)
+            if (isBusy || previewRows.Count == 0)
                 return;
 
-            var checkedRows = previewRows.Where(row => row.Checked).ToList();
-            if (checkedRows.Count > 0)
-                await ApplyCheckedChangesAsync(checkedRows);
-            else
-                await ApplyAllChangesAsync(rows);
-        }
+            bool hasChecked = previewRows.Any(row => row.Checked);
+            int conflicts = 0;
+            var applicable = new List<TableRow>();
+            foreach (var row in previewRows)
+            {
+                if (hasChecked && !row.Checked)
+                    continue;
 
-        private async Task ApplyAllChangesAsync(List<TableRow> rows)
-        {
-            var applicable = rows.Where(row => row.Direction != RowDirection.Conflict).ToList();
-            int conflicts = rows.Count - applicable.Count;
+                if (row.Source.Direction == RowDirection.Conflict)
+                    conflicts++;
+                else
+                    applicable.Add(row.Source);
+            }
+
             if (applicable.Count == 0)
             {
-                Dialogs.ShowInfo("Nothing to apply: every row is a conflict. Pick a direction first.", "Apply changes");
+                Dialogs.ShowInfo(hasChecked
+                    ? "Nothing to apply: every checked row is a conflict. Pick a direction first."
+                    : "Nothing to apply: every row is a conflict. Pick a direction first.", "Apply changes");
                 return;
             }
 
-            if (!ConfirmApply(applicable, conflicts))
+            if (!ConfirmApply(applicable, conflicts) || isClosed || !await ExecuteSyncAsync(applicable) || isClosed)
                 return;
 
-            if (!await ExecuteSyncAsync(applicable))
-                return;
-
+            int appliedCount = applicable.Count;
             RemoveAppliedRows(applicable);
+            applicable.Clear();
+            string scope = hasChecked ? "checked " : "";
             lblStatusBar.Text =
-                $"Applied {applicable.Count} change(s). {previewRows.Count} difference(s) left.{lastApplyTiming}";
-        }
-
-        /// <summary>Applies only the rows checked in the grid, keeping the rest of the preview.</summary>
-        private async Task ApplyCheckedChangesAsync(List<PreviewRow> checkedRows)
-        {
-            var rows = checkedRows.Select(row => row.Source).ToList();
-            var applicable = rows.Where(row => row.Direction != RowDirection.Conflict).ToList();
-            int conflicts = rows.Count - applicable.Count;
-            if (applicable.Count == 0)
-            {
-                Dialogs.ShowInfo("Nothing to apply: every checked row is a conflict. Pick a direction first.", "Apply changes");
-                return;
-            }
-
-            if (!ConfirmApply(applicable, conflicts))
-                return;
-
-            if (!await ExecuteSyncAsync(applicable))
-                return;
-
-            RemoveAppliedRows(applicable);
-            lblStatusBar.Text =
-                $"Applied {applicable.Count} checked change(s). {previewRows.Count} difference(s) left.{lastApplyTiming}";
+                $"Applied {appliedCount} {scope}change(s). {previewRows.Count} difference(s) left.{lastApplyTiming}";
         }
 
         /// <summary>Confirms a batch, splitting what is written on each side.</summary>
@@ -1508,11 +1498,22 @@ namespace SimpleDatabaseReplicator.UI
         /// </summary>
         private void RemoveAppliedRows(List<TableRow> applied)
         {
-            var appliedSources = applied.ToHashSet(ReferenceEqualityComparer.Instance);
-            previewResult.ModifiedRows = previewResult.ModifiedRows
-                .Where(row => !appliedSources.Contains(row))
-                .ToList();
-            previewRows.RemoveAll(row => appliedSources.Contains(row.Source));
+            if (applied.Count == previewRows.Count)
+            {
+                previewRows = new();
+            }
+            else
+            {
+                var appliedSources = applied.ToHashSet(ReferenceEqualityComparer.Instance);
+                previewResult.ModifiedRows.RemoveAll(appliedSources.Contains);
+                previewRows.RemoveAll(row => appliedSources.Contains(row.Source));
+
+                // Shrink after a large partial apply without reallocating for small removals.
+                if (previewRows.Count <= previewRows.Capacity / 2)
+                    previewRows.TrimExcess();
+                if (previewResult.ModifiedRows.Count <= previewResult.ModifiedRows.Capacity / 2)
+                    previewResult.ModifiedRows.TrimExcess();
+            }
 
             if (previewRows.Count == 0)
             {
@@ -1532,7 +1533,7 @@ namespace SimpleDatabaseReplicator.UI
         /// Builds the row as the receiving side sees it: flags are relative to the table
         /// being written, and reverse updates carry the counterpart's values.
         /// </summary>
-        private static TableRow BuildExecutionRow(TableRow row, bool toSource)
+        private static TableRow BuildReverseExecutionRow(TableRow row)
         {
             var result = new TableRow
             {
@@ -1540,13 +1541,6 @@ namespace SimpleDatabaseReplicator.UI
                 Data = row.Data,
                 DifferentFromDestination = true
             };
-
-            if (!toSource)
-            {
-                result.NotExistsInDestination = row.NotExistsInDestination;
-                result.NotExistsInSource = row.NotExistsInSource;
-                return result;
-            }
 
             if (row.NotExistsInSource)
             {
@@ -1574,28 +1568,30 @@ namespace SimpleDatabaseReplicator.UI
         /// </summary>
         private async Task<bool> ExecuteSyncAsync(List<TableRow> rows)
         {
-            var applicable = rows.Where(row => row.Direction != RowDirection.Conflict).ToList();
-            if (applicable.Count == 0)
-                return false;
+            var sourceTable = previewResult.TableSource;
+            var destinationTable = previewResult.TableDestination;
+            int sourceCount = rows.Count(row => row.Direction == RowDirection.ToSource);
+            int targetCount = rows.Count - sourceCount;
 
-            var toTarget = applicable.Where(row => row.Direction != RowDirection.ToSource).ToList();
-            var toSource = applicable.Where(row => row.Direction == RowDirection.ToSource).ToList();
-
-            if (toSource.Count > 0 && previewResult.TableSource == null)
+            if (sourceCount > 0 && sourceTable == null)
             {
                 Dialogs.ShowError("The source table is not available for reverse writes. Compare again.");
                 return false;
             }
 
             // Reverse writes touch the source database: always ask before enabling them.
-            if (toSource.Count > 0 && !Dialogs.Confirm(
+            if (sourceCount > 0 && !Dialogs.Confirm(
                     $"This batch also writes to the SOURCE database '{SourceName}'.\n\n" +
-                    $"{toSource.Count} command(s) will run against it. Continue?",
+                    $"{sourceCount} command(s) will run against it. Continue?",
                     "Write to the source database"))
                 return false;
 
-            cancellationTokenSource = new CancellationTokenSource();
-            var cancellationToken = cancellationTokenSource.Token;
+            if (isClosed)
+                return false;
+
+            using var operation = new CancellationTokenSource();
+            cancellationTokenSource = operation;
+            var cancellationToken = operation.Token;
 
             // Apply uses its own handler: row errors are counted by the runner and
             // summarized once when the batch ends, instead of a dialog per failed row.
@@ -1610,71 +1606,71 @@ namespace SimpleDatabaseReplicator.UI
                 lblStatusBar.Text("Applying the changes…");
 
                 var optionsTable = GetSelectedTableInfo();
-                using DbCon dbDest = toTarget.Count > 0
-                    ? DbCon.Create(new DbConnectionInfo(
-                        replicationTaskInfo.ConnectionStringDestination,
-                        replicationTaskInfo.DbProviderDestination))
-                    : null;
-                using DbCon dbSource = toSource.Count > 0
-                    ? DbCon.Create(new DbConnectionInfo(
-                        replicationTaskInfo.ConnectionStringSource,
-                        replicationTaskInfo.DbProviderSource))
-                    : null;
+                var job = replicationTaskInfo;
 
                 await Task.Run(() =>
                 {
-                    if (toTarget.Count > 0)
+                    if (targetCount > 0)
                     {
+                        using var dbDest = DbCon.Create(job.ConnectionStringDestination, job.DbProviderDestination);
                         targetRunner = new DbSyncRunner(dbDest, applyHandler);
                         targetRunner.OnProgress = delegate (double v, double max) { };
                         targetRunner.ExecuteSyncIntoTable(
-                            toTarget.Select(row => BuildExecutionRow(row, false)).ToList(),
-                            previewResult.TableDestination,
+                            sourceCount == 0 ? rows : rows.Where(row => row.Direction == RowDirection.ToTarget).ToList(),
+                            destinationTable,
                             cancellationToken,
                             null,
                             optionsTable);
                     }
 
-                    if (toSource.Count > 0)
+                    if (sourceCount > 0)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        using var dbSource = DbCon.Create(job.ConnectionStringSource, job.DbProviderSource);
                         sourceRunner = new DbSyncRunner(dbSource, applyHandler);
                         sourceRunner.OnProgress = delegate (double v, double max) { };
                         sourceRunner.ExecuteSyncIntoTable(
-                            toSource.Select(row => BuildExecutionRow(row, true)).ToList(),
-                            previewResult.TableSource,
+                            rows.Where(row => row.Direction == RowDirection.ToSource).Select(BuildReverseExecutionRow).ToList(),
+                            sourceTable,
                             cancellationToken,
                             null,
                             optionsTable);
                     }
-                    }, cancellationToken);
+                }, cancellationToken);
 
-                    if (HasRowErrors(targetRunner, sourceRunner))
-                    {
-                        lastApplyTiming = FormatTiming(targetRunner, sourceRunner);
-                        ShowApplySummary(targetRunner, sourceRunner);
-                        return false;
-                    }
+                if (isClosed)
+                    return false;
 
-                    lastApplyTiming = FormatTiming(targetRunner, sourceRunner);
-                    return true;
+                lastApplyTiming = FormatTiming(targetRunner, sourceRunner);
+                if (HasRowErrors(targetRunner, sourceRunner))
+                {
+                    ShowApplySummary(targetRunner, sourceRunner);
+                    return false;
+                }
+
+                return true;
             }
             catch (OperationCanceledException)
             {
-                lblStatusBar.Text("Apply cancelled. Compare again to see the remaining differences.");
+                if (!isClosed)
+                    lblStatusBar.Text("Apply cancelled. Compare again to see the remaining differences.");
                 return false;
             }
             catch (Exception ex)
             {
+                if (isClosed)
+                    return false;
+
                 if (cancellationToken.IsCancellationRequested)
                 {
                     // A cancelled command surfaces as a provider error.
                     lblStatusBar.Text("Apply cancelled. Compare again to see the remaining differences.");
                 }
-            else if (HasRowErrors(targetRunner, sourceRunner))
-            {
-                lastApplyTiming = FormatTiming(targetRunner, sourceRunner);
-                ShowApplySummary(targetRunner, sourceRunner);
-            }
+                else if (HasRowErrors(targetRunner, sourceRunner))
+                {
+                    lastApplyTiming = FormatTiming(targetRunner, sourceRunner);
+                    ShowApplySummary(targetRunner, sourceRunner);
+                }
                 else
                 {
                     lblStatusBar.Text("Ready");
@@ -1684,7 +1680,9 @@ namespace SimpleDatabaseReplicator.UI
             }
             finally
             {
-                SetBusy(false);
+                cancellationTokenSource = null;
+                if (!isClosed)
+                    SetBusy(false);
             }
         }
 
@@ -1782,24 +1780,11 @@ namespace SimpleDatabaseReplicator.UI
             cancellationTokenSource.Cancel();
         }
 
-        /// <summary>
-        /// One difference shown by the grid. It carries its own source row and texts because
-        /// the grid sorts its own view: the index handed to a cell template is the sorted
-        /// position, not the position in the comparison result.
-        /// </summary>
         private sealed class PreviewRow
         {
             public TableRow Source;
-            public string Operation;
-            // Whether the row is checked for "Apply checked".
+            public string Operation => EffectiveOperation(Source);
             public bool Checked;
-            public string[] Texts;
-            // Formatted source value of each column, kept to rebuild the before → after text.
-            public string[] SourceTexts;
-            // Formatted target value of each column when it differs, else null.
-            public string[] TargetTexts;
-            // Raw source value of each grid column, the sort key of the column.
-            public object[] Values;
         }
 
         /// <summary>

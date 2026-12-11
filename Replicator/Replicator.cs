@@ -102,9 +102,7 @@ namespace SimpleDatabaseReplicator
                 var sourceConnectionInfo = ResolveConnection(job.SourceConnectionId, job.ConnectionStringSource, job.DbProviderSource);
                 var destinationConnectionInfo = ResolveConnection(job.DestinationConnectionId, job.ConnectionStringDestination, job.DbProviderDestination);
 
-                List<TableRow> modifiedRows = new List<TableRow>();
-                Table destTable = null;
-                Table sourceTable = null;
+                TableLoadResult tableData;
 
                 using (var dbSource = DbCon.Create(sourceConnectionInfo))
                 using (var dbDest = DbCon.Create(destinationConnectionInfo))
@@ -129,25 +127,24 @@ namespace SimpleDatabaseReplicator
                         UpdateSyncRanges(selectedTable, ref syncParams);
 
                     // Load tables using the same method as replication
-                    var tableData = LoadSourceAndDestinationTables(job, selectedTable, dbSource, dbDest, syncParams, cancellationToken, throwOnReadError: true);
-                    sourceTable = tableData.SourceTable;
-                    destTable = tableData.DestinationTable;
-                    // Compare tables and get differences
-                    var tc = new TableComparator();
-                    modifiedRows = tc.SearchForObjectDifferences(
-                        sourceTable,
-                        destTable,
-                        selectedTable.ComparisonMode,
-                        selectedTable.WinnerField,
-                        selectedTable.WinnerComparison);
-
-                    _messageHandler.SendStatus($"Preview complete. Found {modifiedRows.Count} differences.", job);
+                    tableData = LoadSourceAndDestinationTables(job, selectedTable, dbSource, dbDest, syncParams, cancellationToken, throwOnReadError: true);
                 }
+
+                var modifiedRows = new TableComparator().SearchForObjectDifferences(
+                    tableData.SourceTable,
+                    tableData.DestinationTable,
+                    selectedTable.ComparisonMode,
+                    selectedTable.WinnerField,
+                    selectedTable.WinnerComparison,
+                    consumeRows: true,
+                    cancellationToken: cancellationToken);
+
+                _messageHandler.SendStatus($"Preview complete. Found {modifiedRows.Count} differences.", job);
 
                 return new ReplicationPreviewResult { 
                     ModifiedRows = modifiedRows,
-                    TableDestination = destTable,
-                    TableSource = sourceTable
+                    TableDestination = tableData.DestinationTable,
+                    TableSource = tableData.SourceTable
                 };
             }
             catch (OperationCanceledException)

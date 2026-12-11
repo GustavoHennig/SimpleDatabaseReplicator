@@ -56,7 +56,16 @@ namespace SimpleDatabaseReplicator
         /// </summary>
         public string KeyValue;
 
-        public Dictionary<string, TableCell> Data = new Dictionary<string, TableCell>();
+        public Dictionary<string, TableCell> Data;
+
+        public TableRow() : this(0)
+        {
+        }
+
+        internal TableRow(int columnCount)
+        {
+            Data = new Dictionary<string, TableCell>(columnCount);
+        }
 
         public IEnumerable<KeyValuePair< string, object>> GetValues()
         {
@@ -74,6 +83,11 @@ namespace SimpleDatabaseReplicator
                 effectiveKeys.Add(manualDefinedKey);
             }
 
+            BuildCompositeKey(effectiveKeys);
+        }
+
+        internal void BuildCompositeKey(IReadOnlyList<string> effectiveKeys)
+        {
             if (effectiveKeys.Count == 0)
                 throw new InvalidOperationException(
                     "A tabela não possui chave primária ou chave manual configurada.");

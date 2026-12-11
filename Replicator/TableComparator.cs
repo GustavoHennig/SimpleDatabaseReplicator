@@ -16,19 +16,25 @@
 using SimpleDatabaseReplicator.DataObjects;
 using System;
 using System.Collections.Generic;
-using System.Text;
+using System.Threading;
 
 namespace SimpleDatabaseReplicator
 {
     public class TableComparator
     {
 
+        /// <summary>
+        /// Finds differences. When consuming rows, the input tables retain only schema
+        /// metadata, and the returned differences own the rows needed for review and apply.
+        /// </summary>
         public List<TableRow> SearchForObjectDifferences(
             Table source,
             Table dest,
             TableComparisonMode mode = TableComparisonMode.Update,
             string winnerField = null,
-            WinnerComparison winnerComparison = WinnerComparison.GreaterWins)
+            WinnerComparison winnerComparison = WinnerComparison.GreaterWins,
+            bool consumeRows = false,
+            CancellationToken cancellationToken = default)
         {
             List<TableRow> ret = new List<TableRow>();
 
@@ -37,16 +43,23 @@ namespace SimpleDatabaseReplicator
 
 
             //Compares each source row with the same in the destination (using dictionary keys)
-            foreach (TableRow riS in source.Data.Values)
+            foreach (var entry in source.Data)
             {
-                if (dest.Data.TryGetValue(riS.KeyValue, out var riD))
+                cancellationToken.ThrowIfCancellationRequested();
+                TableRow riS = entry.Value;
+                // Dictionary removal during enumeration is supported on .NET Core 3.0+.
+                if (consumeRows)
+                    source.Data.Remove(entry.Key);
+
+                if (consumeRows
+                    ? dest.Data.Remove(riS.KeyValue, out var riD)
+                    : dest.Data.TryGetValue(riS.KeyValue, out riD))
                 {
 
                     if (!TableRowComparator.Compare(riS, riD, true))
                     {
                         riS.DifferentFromDestination = true;
                         riS.NotExistsInDestination = false;
-                        riS.Counterpart = riD;
 
                         var direction = ResolveUpdateDirection(riS, riD, mode, winnerField, winnerComparison);
                         if (direction == null)
@@ -54,6 +67,7 @@ namespace SimpleDatabaseReplicator
                             // One-way comparison and the destination is the winner: nothing to do.
                             continue;
                         }
+                        riS.Counterpart = riD;
                         riS.Direction = direction.Value;
                         ret.Add(riS);
                     }
@@ -67,13 +81,17 @@ namespace SimpleDatabaseReplicator
                 }
             }
 
+            if (consumeRows)
+                source.Data = new();
+
             // Rows that exist only in the destination: mirror deletes them, bidirectional
             // copies them into the source. Update mode ignores both.
             if (mode != TableComparisonMode.Update)
             {
                 foreach (TableRow riD in dest.Data.Values)
                 {
-                    if (source.Data.ContainsKey(riD.KeyValue))
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!consumeRows && source.Data.ContainsKey(riD.KeyValue))
                         continue;
 
                     riD.DifferentFromDestination = true;
@@ -84,6 +102,9 @@ namespace SimpleDatabaseReplicator
                     ret.Add(riD);
                 }
             }
+
+            if (consumeRows)
+                dest.Data = new();
 
             return ret;
         }

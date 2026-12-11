@@ -103,30 +103,28 @@ namespace SimpleDatabaseReplicator.DB
                     tb.PostgresColumnTypes = ReplicationColumnTypes.ReadTypes(dr, table,
                         ReplicationColumnTypes.GetEffectiveKeys(table).Append(columnKeyName));
 
-                    object[] col = new object[dr.FieldCount];
-
-                    //ArrayList l = new ArrayList();
-
-                    TableRow row;
-                    long t = DateTime.Now.Ticks;
+                    var columnNames = new string[dr.FieldCount];
+                    for (int i = 0; i < columnNames.Length; i++)
+                        columnNames[i] = dr.GetName(i);
+                    var keys = ReplicationColumnTypes.GetEffectiveKeys(table);
 
                     while (dr.Read())
                     {
                         cancellationToken.ThrowIfCancellationRequested();
 
-                        row = new TableRow();
+                        var row = new TableRow(columnNames.Length);
 
-                        for (int i = 0; i < dr.FieldCount; i++)
+                        for (int i = 0; i < columnNames.Length; i++)
                         {
                             object dbValue = dr.GetValue(i);
                             if (dbValue == DBNull.Value)
                             {
                                 dbValue = null;
                             }
-                            row.Data.Add(dr.GetName(i), new DataObjects.TableCell( dbValue));
+                            row.Data.Add(columnNames[i], new DataObjects.TableCell(dbValue));
                         }
 
-                        row.BuildCompositeKey(table.Keys, table.ColumnKeyName);
+                        row.BuildCompositeKey(keys);
                         if (!tb.Data.TryAdd(row.KeyValue, row))
                         {
                             throw new InvalidOperationException(
