@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
 {
-    internal class PostgresDdlProvider : IBaseDdlProvider
+    internal sealed class PostgresDdlProvider : IBaseDdlProvider
     {
         public bool SupportsIfExistsGuard => true;
         public string QuoteIdent(string ident) => "\"" + ident.Replace("\"", "\"\"") + "\"";
@@ -12,7 +12,7 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
             ? QuoteIdent(name)
             : QuoteIdent(schema) + "." + QuoteIdent(name);
 
-        public TypeArity ClassifyType(string dbTypeName)
+        private static TypeArity ClassifyType(string dbTypeName)
         {
             var t = (dbTypeName ?? string.Empty).ToLowerInvariant();
             if (t == "numeric" || t == "decimal") return TypeArity.PrecisionScale;
@@ -57,12 +57,6 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
 
         public string PrimaryKeyInline(IEnumerable<string> cols)
             => "  PRIMARY KEY (" + string.Join(", ", cols.Select(c => QuoteIdent(c))) + ")";
-
-        public string UniqueInline(string name, IEnumerable<string> cols)
-        {
-            var colsExpr = string.Join(", ", cols.Select(c => QuoteIdent(c)));
-            return name == null ? $"  UNIQUE ({colsExpr})" : $"  CONSTRAINT {QuoteIdent(name)} UNIQUE ({colsExpr})";
-        }
 
         public string ForeignKeyInline(string name, IEnumerable<string> cols, string refSchema, string refTable, IEnumerable<string> refCols)
         {

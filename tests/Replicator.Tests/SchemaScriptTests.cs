@@ -145,6 +145,17 @@ public sealed class SchemaScriptTests
         Assert.DoesNotContain("CREATE INDEX", script.Text);
     }
 
+    [TestMethod]
+    public void MissingDialectProducesOnlyManualSteps()
+    {
+        var schema = new DatabaseSchema(new SqlServerDbType());
+        schema.Tables.Add("dbo.sample", new SchemaTable("dbo", "sample"));
+        var script = DdlGenerator.ForExport(schema, new[] { "dbo.sample" }, new CompareOptions(), CancellationToken.None);
+        Assert.AreEqual(1, script.ManualSteps);
+        StringAssert.StartsWith(script.Text, "-- Manual review:");
+        Assert.DoesNotContain("CREATE TABLE", script.Text);
+    }
+
     private static DbCon OpenSqlite() =>
         DbCon.Create(new DbConnectionInfo("Data Source=:memory:;Pooling=False", DbTypeEnum.Sqlite));
 }
