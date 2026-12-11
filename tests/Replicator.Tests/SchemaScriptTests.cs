@@ -104,6 +104,46 @@ public sealed class SchemaScriptTests
         Assert.DoesNotContain("CREATE TABLE \"demo\".\"Part\"", script.Text);
     }
 
+    [TestMethod]
+    public void PostgresExportRetainsIndexExpressionsAndReferentialActions()
+    {
+        var schema = new DatabaseSchema(new PostgresDbType());
+        var table = new SchemaTable("public", "items");
+        table.Columns.Add("id", new SchemaColumn { Name = "id", SqlTypeDeclaration = "integer" });
+        table.Columns.Add("next_id", new SchemaColumn
+        {
+            Name = "next_id", SqlTypeDeclaration = "integer", IsGenerated = true,
+            GenerationKind = "STORED", DefaultExpression = "id + 1"
+        });
+        table.Indexes.Add(new SchemaIndex { Name = "ix", CreateSql = "CREATE INDEX ix ON public.items USING btree ((id + 1) DESC)" });
+        table.ForeignKeys.Add(new SchemaForeignKey
+        {
+            Name = "related", RefSchema = "public", RefTable = "items",
+            Definition = "FOREIGN KEY (id) REFERENCES public.items(id) ON DELETE CASCADE"
+        });
+        table.PrimaryKey.Add("id");
+        schema.Tables.Add("public.items", table);
+        var script = DdlGenerator.ForExport(schema, new[] { "public.items" }, new CompareOptions(), CancellationToken.None);
+        StringAssert.Contains(script.Text, "GENERATED ALWAYS AS (id + 1) STORED");
+        StringAssert.Contains(script.Text, "CREATE INDEX IF NOT EXISTS ix ON public.items USING btree ((id + 1) DESC)");
+        StringAssert.Contains(script.Text, "ON DELETE CASCADE");
+    }
+
+    [TestMethod]
+    public void GuardCannotHideAChangedIndexDefinition()
+    {
+        using var source = OpenSqlite();
+        using var target = OpenSqlite();
+        source.ExecuteSQL("CREATE TABLE t (a INTEGER); CREATE INDEX ix ON t(a DESC)");
+        target.ExecuteSQL("CREATE TABLE t (a INTEGER); CREATE INDEX ix ON t(a)");
+        var left = DatabaseSchema.Load(source, false);
+        var right = DatabaseSchema.Load(target, false);
+        var options = new CompareOptions();
+        var script = DdlGenerator.Generate(left, right, SchemaComparer.Compare(left, right, options), options);
+        Assert.AreEqual(1, script.ManualSteps);
+        Assert.DoesNotContain("CREATE INDEX", script.Text);
+    }
+
     private static DbCon OpenSqlite() =>
         DbCon.Create(new DbConnectionInfo("Data Source=:memory:;Pooling=False", DbTypeEnum.Sqlite));
 }

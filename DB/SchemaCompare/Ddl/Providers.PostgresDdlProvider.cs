@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -46,7 +46,9 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
         {
             var line = "  " + QuoteIdent(col.Name) + " " + NormalizeType(col);
             if (!col.IsNullable) line += " NOT NULL";
-            if (col.IdentityGeneration != null)
+            if (col.IsGenerated)
+                line += $" GENERATED ALWAYS AS ({col.DefaultExpression}) {col.GenerationKind}";
+            else if (col.IdentityGeneration != null)
                 line += $" GENERATED {col.IdentityGeneration} AS IDENTITY";
             else if (includeDefault && !string.IsNullOrWhiteSpace(col.DefaultExpression))
                 line += " DEFAULT " + col.DefaultExpression;

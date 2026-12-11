@@ -47,7 +47,7 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
                     if (column.DefaultExpression != current.DefaultExpression)
                         Add(DiffType.ChangeDefault, column);
                     if (column.IsAutoIncrement != current.IsAutoIncrement ||
-                        column.IdentityGeneration != current.IdentityGeneration || column.IsGenerated != current.IsGenerated)
+                        column.IdentityGeneration != current.IdentityGeneration || column.IsGenerated != current.IsGenerated || column.GenerationKind != current.GenerationKind)
                         Add(DiffType.ChangeIdentity, column);
                 }
 
@@ -70,7 +70,7 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
                     foreach (var fk in table.ForeignKeys)
                     {
                         if (!existing.ForeignKeys.Any(other =>
-                            other.Columns.SequenceEqual(fk.Columns, names) &&
+                            other.Definition == fk.Definition && other.Columns.SequenceEqual(fk.Columns, names) &&
                             names.Equals(other.RefSchema, fk.RefSchema) && names.Equals(other.RefTable, fk.RefTable) &&
                             other.RefColumns.SequenceEqual(fk.RefColumns, names)))
                             Add(DiffType.AddForeignKey, foreignKey: fk);

@@ -55,7 +55,7 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
 
             void AddIndex(SchemaTable table, SchemaIndex index) =>
                 indexes.Add(index.CreateSql != null
-                    ? SqliteDdlProvider.CatalogStatement(index.CreateSql, guarded)
+                    ? CatalogStatement(index.CreateSql, guarded)
                     : provider.CreateIndex(index.Name, table.Schema, table.Name,
                     index.Columns, index.IsUnique, guarded, index.Predicate));
 
@@ -87,7 +87,7 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
                                 Manual(diff, "Removing inline SQLite foreign keys requires editing the table definition.");
                                 break;
                             }
-                            script.AppendLine(SqliteDdlProvider.CatalogStatement(table.CreateSql, guarded));
+                            script.AppendLine(CatalogStatement(table.CreateSql, guarded));
                             ready.Add(key);
                             if (options.IncludeIndexes)
                                 foreach (var index in table.Indexes)
@@ -120,7 +120,7 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
 
                         if (options.IncludeIndexes)
                         {
-                            foreach (var index in table.Indexes.Where(index => index.Columns.Count > 0))
+                            foreach (var index in table.Indexes.Where(index => index.CreateSql != null || index.Columns.Count > 0))
                                 AddIndex(table, index);
                         }
                         break;
@@ -146,7 +146,11 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
                         script.AppendLine($"ALTER TABLE {name} ADD {provider.PrimaryKeyInline(diff.PrimaryKey).Trim()};");
                         break;
                     case DiffType.AddIndex:
-                        AddIndex(table, diff.Index);
+                        if (target.Tables.TryGetValue(key, out var existing) &&
+                            existing.Indexes.Any(index => target.Tables.Comparer.Equals(index.Name, diff.Index.Name)))
+                            Manual(diff, $"An index named '{OneLine(diff.Index.Name)}' already exists with a different definition.");
+                        else
+                            AddIndex(table, diff.Index);
                         break;
                     case DiffType.AddForeignKey when postgres:
                         foreignKeys.Add((table, diff.ForeignKey));
@@ -178,8 +182,21 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
             return new DdlScript(script.ToString(), manualSteps);
         }
 
+        private static string CatalogStatement(string sql, bool guarded)
+        {
+            // Both catalogs return a normalized CREATE prefix. Keep the complete
+            // definition, including quoted identifiers, expression indexes and CHECK clauses.
+            foreach (var prefix in new[] { "CREATE TABLE ", "CREATE INDEX ", "CREATE UNIQUE INDEX " })
+            {
+                if (sql.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    return (guarded ? sql.Insert(prefix.Length, "IF NOT EXISTS ") : sql) + ";";
+            }
+            throw new InvalidOperationException("Unrecognized schema declaration.");
+        }
+
         private static string ForeignKeyClause(IBaseDdlProvider provider, SchemaForeignKey key) =>
-            provider.ForeignKeyInline(key.Name, key.Columns, key.RefSchema, key.RefTable, key.RefColumns);
+            key.Definition != null ? $"CONSTRAINT {provider.QuoteIdent(key.Name)} {key.Definition}" :
+                provider.ForeignKeyInline(key.Name, key.Columns, key.RefSchema, key.RefTable, key.RefColumns);
 
         private static bool NeedsExistingSequence(SchemaColumn column) =>
             column.IsAutoIncrement && column.IdentityGeneration == null &&

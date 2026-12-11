@@ -6,18 +6,6 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
 {
     internal class SqliteDdlProvider : IBaseDdlProvider
     {
-        public static string CatalogStatement(string sql, bool guarded)
-        {
-            // SQLite normalizes the CREATE prefix in sqlite_master. Keep the complete
-            // definition, including quoted identifiers, expression indexes and CHECK clauses.
-            foreach (var prefix in new[] { "CREATE TABLE ", "CREATE INDEX ", "CREATE UNIQUE INDEX " })
-            {
-                if (sql.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                    return (guarded ? sql.Insert(prefix.Length, "IF NOT EXISTS ") : sql) + ";";
-            }
-            throw new InvalidOperationException("Unrecognized SQLite schema declaration.");
-        }
-
         public bool SupportsIfExistsGuard => true;
         public string QuoteIdent(string ident) => "\"" + ident.Replace("\"", "\"\"") + "\"";
         public string Qualify(string schema, string name) => QuoteIdent(name); // SQLite has no schemas
