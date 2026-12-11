@@ -8,7 +8,9 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
     {
         public bool SupportsIfExistsGuard => true;
         public string QuoteIdent(string ident) => "\"" + ident.Replace("\"", "\"\"") + "\"";
-        public string Qualify(string schema, string name) => QuoteIdent(schema) + "." + QuoteIdent(name);
+        public string Qualify(string schema, string name) => string.IsNullOrEmpty(schema)
+            ? QuoteIdent(name)
+            : QuoteIdent(schema) + "." + QuoteIdent(name);
 
         public TypeArity ClassifyType(string dbTypeName)
         {
@@ -21,6 +23,8 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
 
         public string NormalizeType(SchemaColumn col)
         {
+            if (!string.IsNullOrWhiteSpace(col.SqlTypeDeclaration))
+                return col.SqlTypeDeclaration;
             var t = (col.DbTypeName ?? col.Name ?? string.Empty).ToLowerInvariant();
             var ar = ClassifyType(t);
             switch (ar)
@@ -42,9 +46,10 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
         {
             var line = "  " + QuoteIdent(col.Name) + " " + NormalizeType(col);
             if (!col.IsNullable) line += " NOT NULL";
-            // DefaultExpression may be null if not loaded; keep optional
-            var def = (col.GetType().GetProperty("DefaultExpression")?.GetValue(col) as string);
-            if (includeDefault && !string.IsNullOrWhiteSpace(def)) line += " DEFAULT " + def;
+            if (col.IdentityGeneration != null)
+                line += $" GENERATED {col.IdentityGeneration} AS IDENTITY";
+            else if (includeDefault && !string.IsNullOrWhiteSpace(col.DefaultExpression))
+                line += " DEFAULT " + col.DefaultExpression;
             return line;
         }
 

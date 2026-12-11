@@ -10,11 +10,12 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
     internal class DatabaseSchema
     {
         public BaseDbType DbType { get; }
-        public Dictionary<string, SchemaTable> Tables { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, SchemaTable> Tables { get; }
 
         public DatabaseSchema(BaseDbType dbType)
         {
             DbType = dbType;
+            Tables = new(dbType is PostgresDbType ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -29,24 +30,24 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
             CancellationToken cancellationToken = default)
         {
             var tracker = new LoadTracker(progress);
+            var tables = DbSchemaLoader.GetAllTables(db, cancellationToken, includePartitions);
             if (db.DbConnectionInfo.DbType is PostgresDbType)
             {
                 var catalog = new DatabaseSchema(db.DbConnectionInfo.DbType);
-                if (PostgresCatalogLoader.TryLoad(db, catalog, tracker.Stage, cancellationToken))
+                if (PostgresCatalogLoader.TryLoad(db, catalog, tables, tracker.Stage, cancellationToken))
                     return catalog;
             }
-            return LoadTableByTable(db, tracker, cancellationToken);
+            return LoadTableByTable(db, tables, tracker, cancellationToken);
         }
 
         /// <summary>
         /// Reads each table with queries of its own: the columns on every engine, then the
         /// defaults, the indexes and the foreign keys of PostgreSQL or the extras of SQLite.
         /// </summary>
-        private static DatabaseSchema LoadTableByTable(DbCon db, LoadTracker tracker, CancellationToken cancellationToken)
+        private static DatabaseSchema LoadTableByTable(DbCon db, IReadOnlyList<TableInfo> tables,
+            LoadTracker tracker, CancellationToken cancellationToken)
         {
             var schema = new DatabaseSchema(db.DbConnectionInfo.DbType);
-            var tables = DbSchemaLoader.GetAllTables(db, cancellationToken);
-
             bool isPostgres = db.DbConnectionInfo.DbType is PostgresDbType;
             bool isSqlite = db.DbConnectionInfo.DbType is SqLiteDbType;
             tracker.UsePasses(tables.Count, isPostgres ? 4 : isSqlite ? 2 : 1, "columns");
@@ -55,7 +56,11 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 DbSchemaLoader.LoadTableInfoSchema(db, t, cancellationToken);
-                var st = new SchemaTable(t.TableSchema, t.TableName);
+                var st = new SchemaTable(t.TableSchema, t.TableName, schema.Tables.Comparer)
+                {
+                    IsPartition = t.IsPartition,
+                    IsPartitioned = t.IsPartitioned
+                };
                 foreach (var c in t.Columns)
                 {
                     st.Columns[c.Name] = new SchemaColumn
@@ -368,15 +373,18 @@ WHERE table_schema = '{qSchema}' AND table_name = '{qTable}'";
     {
         public string Schema { get; }
         public string Name { get; }
-        public Dictionary<string, SchemaColumn> Columns { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public bool IsPartition { get; init; }
+        public bool IsPartitioned { get; init; }
+        public Dictionary<string, SchemaColumn> Columns { get; }
         public List<string> PrimaryKey { get; } = new();
         public List<SchemaIndex> Indexes { get; } = new();
         public List<SchemaForeignKey> ForeignKeys { get; } = new();
 
-        public SchemaTable(string schema, string name)
+        public SchemaTable(string schema, string name, IEqualityComparer<string> comparer = null)
         {
             Schema = schema;
             Name = name;
+            Columns = new(comparer ?? StringComparer.OrdinalIgnoreCase);
         }
     }
 
@@ -390,9 +398,13 @@ WHERE table_schema = '{qSchema}' AND table_name = '{qTable}'";
         public bool IsNullable { get; set; }
         public bool IsAutoIncrement { get; set; }
         public string DefaultExpression { get; set; }
+        public string SqlTypeDeclaration { get; set; }
+        public string IdentityGeneration { get; set; }
 
         public string NormalizedType()
         {
+            if (!string.IsNullOrWhiteSpace(SqlTypeDeclaration))
+                return SqlTypeDeclaration;
             if (string.IsNullOrWhiteSpace(DbTypeName)) return "";
             var type = DbTypeName.Trim();
             // Append size/precision/scale when available

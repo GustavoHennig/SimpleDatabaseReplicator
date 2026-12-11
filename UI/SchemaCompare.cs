@@ -6,7 +6,6 @@ using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
 using SimpleDatabaseReplicator.DB;
 using SimpleDatabaseReplicator.DB.SchemaCompare;
-using SimpleDatabaseReplicator.SQL.Databases;
 using SimpleDatabaseReplicator.Util;
 
 namespace SimpleDatabaseReplicator.UI
@@ -236,24 +235,10 @@ namespace SimpleDatabaseReplicator.UI
                     var tgtSchema = DatabaseSchema.Load(tgtDb, options.IncludePartitions, targetProgress, cancellationToken);
                     var diffs = SchemaComparer.Compare(srcSchema, tgtSchema, options);
 
-                    // Choose provider based on DB type; use new emitter where implemented
-                    var ctx = new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlContext(srcDb.DbConnectionInfo.DbType, options.IncludeIndexes, options.IncludeForeignKeys, true, options.UseIfExistsGuards);
-                    string ddl;
-                    if (srcDb.DbConnectionInfo.DbType is PostgresDbType)
-                    {
-                        ddl = SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlEmitter.EmitDiff(ctx, srcSchema, tgtSchema, diffs);
-                    }
-                    else if (srcDb.DbConnectionInfo.DbType is SqLiteDbType)
-                    {
-                        // For SQLite, reuse diff path through DdlEmitter (delegates to DdlGenerator for now)
-                        ddl = SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlEmitter.EmitDiff(ctx, srcSchema, tgtSchema, diffs);
-                    }
-                    else
-                    {
-                        ddl = DdlGenerator.Generate(srcSchema, tgtSchema, diffs, options);
-                    }
+                    var ddl = DdlGenerator.Generate(srcSchema, tgtSchema, diffs, options, cancellationToken);
                     return (diffs, ddl);
                 });
+                cancellationToken.ThrowIfCancellationRequested();
 
                 Settings.Default.SchemaCompareSourceConnectionId = src.Id.ToString();
                 Settings.Default.SchemaCompareTargetConnectionId = tgt.Id.ToString();
@@ -261,11 +246,13 @@ namespace SimpleDatabaseReplicator.UI
 
                 rtbResults.Text(result.diffs.Count == 0
                     ? "-- Generated DDL to align Target to Source\n\n-- No differences found.\n"
-                    : "-- Generated DDL to align Target to Source\n" + result.ddl);
+                    : "-- Schema changes to align Target to Source\n" + result.ddl.Text);
 
                 lblSummary.Text(result.diffs.Count == 0
                     ? $"No differences between '{src.Name}' and '{tgt.Name}'."
-                    : Summarize(result.diffs));
+                    : Summarize(result.diffs) + (result.ddl.ManualSteps > 0
+                        ? $" {result.ddl.ManualSteps} item(s) require manual review."
+                        : ""));
                 var entries = result.diffs.Select(DescribeDifference).ToList();
                 if (entries.Count == 0)
                     entries.Add("No schema differences found.");

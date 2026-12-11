@@ -34,7 +34,8 @@ SELECT n.nspname, c.relname, a.attname, a.atttypid::bigint, a.atttypmod, format_
        pg_get_expr(d.adbin, d.adrelid),
        a.attidentity <> '' OR COALESCE(pg_get_expr(d.adbin, d.adrelid) LIKE 'nextval(%', false),
        EXISTS (SELECT 1 FROM pg_catalog.pg_index i
-               WHERE i.indrelid = a.attrelid AND i.indisprimary AND a.attnum = ANY (i.indkey))
+               WHERE i.indrelid = a.attrelid AND i.indisprimary AND a.attnum = ANY (i.indkey)),
+       a.attidentity::text
 FROM pg_catalog.pg_attribute a
 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -87,13 +88,18 @@ ORDER BY ns.nspname, t.relname, con.conname";
         /// name), which leaves the caller to read the database table by table.
         /// </summary>
         /// <param name="report">Receives the name of each concern read, the number of tables and the share of the load done.</param>
-        public static bool TryLoad(DbCon db, DatabaseSchema schema, Action<string, int, double> report, CancellationToken cancellationToken)
+        public static bool TryLoad(DbCon db, DatabaseSchema schema, IReadOnlyList<TableInfo> tables,
+            Action<string, int, double> report, CancellationToken cancellationToken)
         {
             try
             {
-                var tables = DbSchemaLoader.GetAllTables(db, cancellationToken);
                 foreach (var table in tables)
-                    schema.Tables[$"{table.TableSchema}.{table.TableName}"] = new SchemaTable(table.TableSchema, table.TableName);
+                    schema.Tables[$"{table.TableSchema}.{table.TableName}"] = new SchemaTable(
+                        table.TableSchema, table.TableName, schema.Tables.Comparer)
+                    {
+                        IsPartition = table.IsPartition,
+                        IsPartitioned = table.IsPartitioned
+                    };
                 int count = tables.Count;
                 report("table list", count, 0.2);
 
@@ -110,6 +116,8 @@ ORDER BY ns.nspname, t.relname, con.conname";
                     {
                         Name = column.Name,
                         DbTypeName = type.DbTypeName ?? type.TypeName,
+                        SqlTypeDeclaration = column.TypeName,
+                        IdentityGeneration = column.Identity,
                         Size = type.Size,
                         Precision = type.Precision,
                         Scale = type.Scale,
@@ -188,7 +196,8 @@ ORDER BY ns.nspname, t.relname, con.conname";
                     Nullable = dr.GetBoolean(6),
                     Default = dr.IsDBNull(7) ? null : dr.GetString(7),
                     AutoIncrement = dr.GetBoolean(8),
-                    PrimaryKey = dr.GetBoolean(9)
+                    PrimaryKey = dr.GetBoolean(9),
+                    Identity = dr.GetString(10) switch { "a" => "ALWAYS", "d" => "BY DEFAULT", _ => null }
                 });
             }
             return columns;
@@ -246,6 +255,7 @@ ORDER BY ns.nspname, t.relname, con.conname";
             public string Default { get; init; }
             public bool AutoIncrement { get; init; }
             public bool PrimaryKey { get; init; }
+            public string Identity { get; init; }
         }
 
         private sealed class TypeDescription

@@ -1,194 +1,173 @@
+using SimpleDatabaseReplicator.DB.SchemaCompare.Ddl;
 using SimpleDatabaseReplicator.SQL.Databases;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading;
 
 namespace SimpleDatabaseReplicator.DB.SchemaCompare
 {
+    internal sealed record DdlScript(string Text, int ManualSteps);
+
     internal static class DdlGenerator
     {
-        public static string Generate(DatabaseSchema source, DatabaseSchema target, List<DiffItem> diffs, CompareOptions options)
+        public static DdlScript ForExport(DatabaseSchema schema, IReadOnlyList<string> selected, CompareOptions options,
+            CancellationToken cancellationToken)
         {
-            if (source.DbType is PostgresDbType)
+            var diffs = new List<DiffItem>();
+            foreach (var key in selected)
             {
-                return PostgresDdl.Generate(source, target, diffs, options);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!schema.Tables.TryGetValue(key, out var table))
+                    throw new InvalidOperationException($"Table '{key}' is no longer available. Reload the table list.");
+
+                diffs.Add(new DiffItem { Type = DiffType.CreateTable, Schema = table.Schema, Table = table.Name });
             }
-            if (source.DbType is SqlServerDbType)
-            {
-                // Basic T-SQL using ANSI quoting; may need refinement
-                return GenericSqlDdl.Generate(source, target, diffs, options);
-            }
-            // Fallback generic generator (may not be fully correct for all engines)
-            return GenericSqlDdl.Generate(source, target, diffs, options);
+            return Generate(schema, new DatabaseSchema(schema.DbType), diffs, options, cancellationToken);
         }
-    }
 
-    internal static class PostgresDdl
-    {
-        public static string Generate(DatabaseSchema source, DatabaseSchema target, List<DiffItem> diffs, CompareOptions options)
+        public static DdlScript Generate(DatabaseSchema source, DatabaseSchema target, IReadOnlyList<DiffItem> diffs,
+            CompareOptions options, CancellationToken cancellationToken = default)
         {
-            var sb = new StringBuilder();
-            foreach (var group in diffs.GroupBy(d => (d.Schema, d.Table)))
+            IBaseDdlProvider provider = source.DbType switch
             {
-                var key = group.Key;
-                var srcTable = source.Tables[$"{key.Schema}.{key.Table}"];
-                var fq = $"{source.DbType.FormatDbObj(key.Schema)}.{source.DbType.FormatDbObj(key.Table)}";
+                PostgresDbType => new PostgresDdlProvider(),
+                SqLiteDbType => new SqliteDdlProvider(),
+                _ => null
+            };
 
-                if (group.Any(d => d.Type == DiffType.CreateTable))
+            var script = new StringBuilder();
+            var indexes = new List<string>();
+            var foreignKeys = new List<(SchemaTable Table, SchemaForeignKey Key)>();
+            var ready = new HashSet<string>(target.Tables.Keys, target.Tables.Comparer);
+            bool postgres = provider is PostgresDdlProvider;
+            bool guarded = options.UseIfExistsGuards && provider?.SupportsIfExistsGuard == true;
+            int manualSteps = 0;
+
+            void Manual(DiffItem diff, string reason)
+            {
+                var name = string.Join(".", new[] { diff.Schema, diff.Table, diff.Column }
+                    .Where(part => !string.IsNullOrEmpty(part)));
+                script.AppendLine($"-- Manual review: {diff.Type} for {OneLine(name)}. {reason}");
+                manualSteps++;
+            }
+
+            void AddIndex(SchemaTable table, SchemaIndex index) =>
+                indexes.Add(provider.CreateIndex(index.Name, table.Schema, table.Name,
+                    index.Columns, index.IsUnique, guarded, index.Predicate));
+
+            foreach (var diff in diffs)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (provider == null)
                 {
-                    // CREATE TABLE with columns and PK
-                    sb.AppendLine($"CREATE TABLE {(options.UseIfExistsGuards ? "IF NOT EXISTS " : string.Empty)}{fq} (");
-                    var cols = srcTable.Columns.Values.Select(c =>
-                    {
-                        var line = $"  {source.DbType.FormatDbObj(c.Name)} {c.NormalizedType()}";
-                        if (!c.IsNullable) line += " NOT NULL";
-                        return line;
-                    }).ToList();
-                    if (srcTable.PrimaryKey.Count > 0)
-                    {
-                        cols.Add($"  PRIMARY KEY ({string.Join(", ", srcTable.PrimaryKey.Select(p => source.DbType.FormatDbObj(p)))})");
-                    }
-                    sb.AppendLine(string.Join(",\n", cols));
-                    sb.AppendLine(");");
-                    sb.AppendLine();
+                    Manual(diff, "Executable DDL is unavailable for this provider.");
                     continue;
                 }
 
-                // ALTER TABLE changes
-                foreach (var diff in group)
+                string key = $"{diff.Schema}.{diff.Table}";
+                var table = source.Tables[key];
+                string name = provider.Qualify(diff.Schema, diff.Table);
+                switch (diff.Type)
                 {
-                    switch (diff.Type)
-                    {
-                        case DiffType.AddColumn:
-                            sb.AppendLine($"ALTER TABLE {fq} ADD COLUMN {(options.UseIfExistsGuards ? "IF NOT EXISTS " : string.Empty)}{source.DbType.FormatDbObj(diff.Column)} {diff.SourceColumn.NormalizedType()}{(diff.SourceColumn.IsNullable ? string.Empty : " NOT NULL")};");
+                    case DiffType.CreateTable:
+                        if (table.IsPartition || table.IsPartitioned || table.Columns.Count == 0)
+                        {
+                            Manual(diff, "The partition definition or complete column metadata is required.");
                             break;
-                        case DiffType.AlterColumnType:
-                            sb.AppendLine($"ALTER TABLE {fq} ALTER COLUMN {source.DbType.FormatDbObj(diff.Column)} TYPE {diff.SourceColumn.NormalizedType()};");
-                            break;
-                        case DiffType.AlterColumnNullability:
-                            sb.AppendLine($"ALTER TABLE {fq} ALTER COLUMN {source.DbType.FormatDbObj(diff.Column)} {(diff.SourceColumn.IsNullable ? "DROP" : "SET")} NOT NULL;");
-                            break;
-                        case DiffType.AddPrimaryKey:
-                            sb.AppendLine($"ALTER TABLE {fq} ADD PRIMARY KEY ({string.Join(", ", diff.PrimaryKey.Select(p => source.DbType.FormatDbObj(p)))});");
-                            break;
-                        case DiffType.AddIndex:
+                        }
+
+                        if (postgres && table.Columns.Values.Any(NeedsExistingSequence))
+                            Manual(diff, "Create or verify the referenced sequences before running this statement.");
+
+                        var declarations = table.Columns.Values.Select(column => provider.ColumnLine(column, includeDefault: true)).ToList();
+                        if (table.PrimaryKey.Count != 0)
+                            declarations.Add(provider.PrimaryKeyInline(table.PrimaryKey));
+
+                        if (options.IncludeForeignKeys)
+                        {
+                            foreach (var foreignKey in table.ForeignKeys)
                             {
-                                var idxName = !string.IsNullOrWhiteSpace(diff.Index?.Name)
-                                    ? diff.Index.Name
-                                    : MakeIdentifier($"ix_{key.Table}_{string.Join("_", diff.Index.Columns)}");
-                                var cols = string.Join(", ", diff.Index.Columns.Select(c => source.DbType.FormatDbObj(c)));
-                                var where = string.IsNullOrWhiteSpace(diff.Index?.Predicate)
-                                    ? string.Empty
-                                    : $" WHERE {diff.Index.Predicate.Trim()}";
-                                if (diff.Index.IsUnique)
-                                    sb.AppendLine($"CREATE UNIQUE INDEX {(options.UseIfExistsGuards ? "IF NOT EXISTS " : string.Empty)}{source.DbType.FormatDbObj(idxName)} ON {fq} ({cols}){where};");
+                                if (postgres)
+                                    foreignKeys.Add((table, foreignKey));
                                 else
-                                    sb.AppendLine($"CREATE INDEX {(options.UseIfExistsGuards ? "IF NOT EXISTS " : string.Empty)}{source.DbType.FormatDbObj(idxName)} ON {fq} ({cols}){where};");
+                                    declarations.Add(ForeignKeyClause(provider, foreignKey));
                             }
-                            break;
-                        case DiffType.AddForeignKey:
-                            {
-                                var cols = string.Join(", ", diff.ForeignKey.Columns.Select(c => source.DbType.FormatDbObj(c)));
-                                var refq = $"{source.DbType.FormatDbObj(diff.ForeignKey.RefSchema)}.{source.DbType.FormatDbObj(diff.ForeignKey.RefTable)}";
-                                var refcols = string.Join(", ", diff.ForeignKey.RefColumns.Select(c => source.DbType.FormatDbObj(c)));
-                                if (options.UseIfExistsGuards)
-                                    sb.AppendLine($"-- PostgreSQL does not support IF NOT EXISTS for ADD FOREIGN KEY");
-                                sb.AppendLine($"ALTER TABLE {fq} ADD FOREIGN KEY ({cols}) REFERENCES {refq} ({refcols});");
-                            }
-                            break;
-                    }
+                        }
+
+                        script.AppendLine(provider.CreateTableOpen(diff.Schema, diff.Table, guarded));
+                        script.AppendLine(string.Join($",{Environment.NewLine}", declarations));
+                        script.AppendLine(provider.CreateTableClose());
+                        ready.Add(key);
+
+                        if (options.IncludeIndexes)
+                        {
+                            foreach (var index in table.Indexes.Where(index => index.Columns.Count > 0))
+                                AddIndex(table, index);
+                        }
+                        break;
+                    case DiffType.AddColumn when postgres:
+                        if (NeedsExistingSequence(diff.SourceColumn))
+                            Manual(diff, "Create or verify the referenced sequence before running this statement.");
+                        script.AppendLine($"ALTER TABLE {name} ADD COLUMN {(guarded ? "IF NOT EXISTS " : "")}" +
+                            $"{provider.ColumnLine(diff.SourceColumn, includeDefault: true).Trim()};");
+                        break;
+                    case DiffType.AddColumn when diff.SourceColumn.IsNullable &&
+                        string.IsNullOrWhiteSpace(diff.SourceColumn.DefaultExpression):
+                        script.AppendLine($"ALTER TABLE {name} ADD COLUMN {provider.ColumnLine(diff.SourceColumn, includeDefault: false).Trim()};");
+                        break;
+                    case DiffType.AlterColumnType when postgres:
+                        script.AppendLine($"ALTER TABLE {name} ALTER COLUMN {provider.QuoteIdent(diff.Column)} " +
+                            $"TYPE {provider.NormalizeType(diff.SourceColumn)};");
+                        break;
+                    case DiffType.AlterColumnNullability when postgres:
+                        script.AppendLine($"ALTER TABLE {name} ALTER COLUMN {provider.QuoteIdent(diff.Column)} " +
+                            $"{(diff.SourceColumn.IsNullable ? "DROP" : "SET")} NOT NULL;");
+                        break;
+                    case DiffType.AddPrimaryKey when postgres:
+                        script.AppendLine($"ALTER TABLE {name} ADD {provider.PrimaryKeyInline(diff.PrimaryKey).Trim()};");
+                        break;
+                    case DiffType.AddIndex:
+                        AddIndex(table, diff.Index);
+                        break;
+                    case DiffType.AddForeignKey when postgres:
+                        foreignKeys.Add((table, diff.ForeignKey));
+                        break;
+                    default:
+                        Manual(diff, "Review the table migration required by this change.");
+                        break;
                 }
-                sb.AppendLine();
             }
-            return sb.ToString();
-        }
 
-        private static string MakeIdentifier(string baseName)
-        {
-            // Simple sanitizer for Postgres identifiers (max 63 chars)
-            var clean = new string(baseName.Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
-            if (clean.Length <= 63) return clean.ToLowerInvariant();
-            return clean.Substring(0, 63).ToLowerInvariant();
-        }
-    }
-
-    internal static class GenericSqlDdl
-    {
-        public static string Generate(DatabaseSchema source, DatabaseSchema target, List<DiffItem> diffs, CompareOptions options)
-        {
-            var sb = new StringBuilder();
-            foreach (var group in diffs.GroupBy(d => (d.Schema, d.Table)))
+            // A foreign key can depend on another new table or on a unique index.
+            foreach (var index in indexes)
+                script.AppendLine(index);
+            foreach (var (table, foreignKey) in foreignKeys)
             {
-                var key = group.Key;
-                var srcTable = source.Tables[$"{key.Schema}.{key.Table}"];
-                var fq = $"{source.DbType.FormatDbObj(key.Schema)}.{source.DbType.FormatDbObj(key.Table)}";
-
-                if (group.Any(d => d.Type == DiffType.CreateTable))
+                cancellationToken.ThrowIfCancellationRequested();
+                var reference = $"{foreignKey.RefSchema}.{foreignKey.RefTable}";
+                if (!ready.Contains(reference))
                 {
-                    if (options.UseIfExistsGuards)
-                        sb.AppendLine($"-- Guard may not be supported in this engine");
-                    sb.AppendLine($"CREATE TABLE {fq} (");
-                    var cols = srcTable.Columns.Values.Select(c =>
-                    {
-                        var line = $"  {source.DbType.FormatDbObj(c.Name)} {c.NormalizedType()}";
-                        if (!c.IsNullable) line += " NOT NULL";
-                        return line;
-                    }).ToList();
-                    if (srcTable.PrimaryKey.Count > 0)
-                    {
-                        cols.Add($"  PRIMARY KEY ({string.Join(", ", srcTable.PrimaryKey.Select(p => source.DbType.FormatDbObj(p)))})");
-                    }
-                    sb.AppendLine(string.Join(",\n", cols));
-                    sb.AppendLine(");");
-                    sb.AppendLine();
+                    Manual(new DiffItem { Type = DiffType.AddForeignKey, Schema = table.Schema, Table = table.Name },
+                        $"Verify the referenced table '{OneLine(reference)}' before adding this foreign key.");
                     continue;
                 }
 
-                foreach (var diff in group)
-                {
-                    switch (diff.Type)
-                    {
-                        case DiffType.AddColumn:
-                            if (options.UseIfExistsGuards)
-                                sb.AppendLine($"-- Guard may not be supported in this engine");
-                            sb.AppendLine($"ALTER TABLE {fq} ADD {source.DbType.FormatDbObj(diff.Column)} {diff.SourceColumn.NormalizedType()}{(diff.SourceColumn.IsNullable ? string.Empty : " NOT NULL")};");
-                            break;
-                        case DiffType.AlterColumnType:
-                            sb.AppendLine($"-- Type change might be engine-specific");
-                            sb.AppendLine($"ALTER TABLE {fq} ALTER COLUMN {source.DbType.FormatDbObj(diff.Column)} {diff.SourceColumn.NormalizedType()};");
-                            break;
-                        case DiffType.AlterColumnNullability:
-                            sb.AppendLine($"-- Nullability change might require defaults for existing data");
-                            sb.AppendLine($"ALTER TABLE {fq} ALTER COLUMN {source.DbType.FormatDbObj(diff.Column)} {(diff.SourceColumn.IsNullable ? "DROP" : "SET")} NOT NULL;");
-                            break;
-                        case DiffType.AddPrimaryKey:
-                            sb.AppendLine($"ALTER TABLE {fq} ADD PRIMARY KEY ({string.Join(", ", diff.PrimaryKey.Select(p => source.DbType.FormatDbObj(p)))});");
-                            break;
-                        case DiffType.AddIndex:
-                            {
-                                var cols = string.Join(", ", diff.Index.Columns.Select(c => source.DbType.FormatDbObj(c)));
-                                sb.AppendLine($"-- Index name omitted; engine may require explicit name");
-                                if (options.UseIfExistsGuards)
-                                    sb.AppendLine($"-- Guard may not be supported in this engine");
-                                sb.AppendLine($"CREATE {(diff.Index.IsUnique ? "UNIQUE " : string.Empty)}INDEX ON {fq} ({cols});");
-                            }
-                            break;
-                        case DiffType.AddForeignKey:
-                            {
-                                var cols = string.Join(", ", diff.ForeignKey.Columns.Select(c => source.DbType.FormatDbObj(c)));
-                                var refq = $"{source.DbType.FormatDbObj(diff.ForeignKey.RefSchema)}.{source.DbType.FormatDbObj(diff.ForeignKey.RefTable)}";
-                                var refcols = string.Join(", ", diff.ForeignKey.RefColumns.Select(c => source.DbType.FormatDbObj(c)));
-                                if (options.UseIfExistsGuards)
-                                    sb.AppendLine($"-- Guard may not be supported in this engine");
-                                sb.AppendLine($"ALTER TABLE {fq} ADD FOREIGN KEY ({cols}) REFERENCES {refq} ({refcols});");
-                            }
-                            break;
-                    }
-                }
-                sb.AppendLine();
+                var name = provider.Qualify(table.Schema, table.Name);
+                script.AppendLine($"ALTER TABLE {name} ADD {ForeignKeyClause(provider, foreignKey).Trim()};");
             }
-            return sb.ToString();
+
+            return new DdlScript(script.ToString(), manualSteps);
         }
+
+        private static string ForeignKeyClause(IBaseDdlProvider provider, SchemaForeignKey key) =>
+            provider.ForeignKeyInline(key.Name, key.Columns, key.RefSchema, key.RefTable, key.RefColumns);
+
+        private static bool NeedsExistingSequence(SchemaColumn column) =>
+            column.IsAutoIncrement && column.IdentityGeneration == null &&
+            column.DefaultExpression?.StartsWith("nextval(", StringComparison.Ordinal) == true;
+
+        private static string OneLine(string value) => value.Replace("\r", " ").Replace("\n", " ");
     }
 }

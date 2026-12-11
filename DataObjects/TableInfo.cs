@@ -54,6 +54,8 @@ namespace SimpleDatabaseReplicator
         [ReadOnly(true)]
         [DisplayName("Table schema")]
         public string TableSchema { get; set; }
+        internal bool IsPartition { get; set; }
+        internal bool IsPartitioned { get; set; }
 
         [Browsable(false)]
         public List<TableColumn> Columns { get; set; } = new List<TableColumn>();

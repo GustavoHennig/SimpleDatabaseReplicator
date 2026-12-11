@@ -6,7 +6,6 @@ using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
 using SimpleDatabaseReplicator.DB;
 using SimpleDatabaseReplicator.DB.SchemaCompare;
-using SimpleDatabaseReplicator.SQL.Databases;
 using SimpleDatabaseReplicator.Util;
 
 namespace SimpleDatabaseReplicator.UI
@@ -345,43 +344,17 @@ namespace SimpleDatabaseReplicator.UI
                 var ddl = await Task.Run(() =>
                 {
                     using var db = DbCon.Create(src.ConnectionString, src.DbProvider);
-                    var context = new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlContext(
-                        db.DbConnectionInfo.DbType, options.IncludeIndexes, options.IncludeForeignKeys, true, options.UseIfExistsGuards);
-
-                    if (db.DbConnectionInfo.DbType is PostgresDbType)
-                    {
-                        return SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlEmitter.EmitCreateTables(
-                            context,
-                            DatabaseSchema.Load(db, includePartitions: false),
-                            selected,
-                            new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.PostgresDdlProvider());
-                    }
-
-                    if (db.DbConnectionInfo.DbType is SqLiteDbType)
-                    {
-                        return SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.DdlEmitter.EmitCreateTables(
-                            context,
-                            DatabaseSchema.Load(db, includePartitions: false),
-                            selected,
-                            new SimpleDatabaseReplicator.DB.SchemaCompare.Ddl.SqliteDdlProvider());
-                    }
-
-                    var full = DatabaseSchema.Load(db, includePartitions: false);
-                    var subset = new DatabaseSchema(db.DbConnectionInfo.DbType);
-                    foreach (var kv in full.Tables)
-                        if (selected.Contains(kv.Key))
-                            subset.Tables[kv.Key] = kv.Value;
-
-                    var emptyTarget = new DatabaseSchema(db.DbConnectionInfo.DbType);
-                    var diffs = SchemaComparer.Compare(subset, emptyTarget, options);
-                    return DdlGenerator.Generate(subset, emptyTarget, diffs, options);
+                    var schema = DatabaseSchema.Load(db, includePartitions: true);
+                    return DdlGenerator.ForExport(schema, selected, options, default);
                 });
 
-                rtbResults.Text(ddl ?? "");
+                rtbResults.Text(ddl.Text);
                 emptyHint.IsVisible = false;
                 btnExport.Enable();
                 btnCopy.Enable();
-                SetBusy(false, $"{selected.Count} table(s) included.");
+                SetBusy(false, ddl.ManualSteps == 0
+                    ? $"{selected.Count} table(s) included."
+                    : $"{ddl.ManualSteps} item(s) require manual review.");
             }
             catch (Exception ex)
             {

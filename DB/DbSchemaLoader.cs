@@ -20,20 +20,39 @@ namespace SimpleDatabaseReplicator.DB
         /// Get list of all table without schema
         /// </summary>
         /// <returns></returns>
-        public static List<TableInfo> GetAllTables(DbCon dbCon, CancellationToken cancellationToken = default)
+        public static List<TableInfo> GetAllTables(DbCon dbCon, CancellationToken cancellationToken = default,
+            bool includePartitions = true)
         {
-
-            List<TableInfo> ret = new List<TableInfo>();
-            using (IDataReader dr = dbCon.ExecuteDataReader(dbCon.DbConnectionInfo.DbType.AllTablesCommand, cancellationToken))
+            var provider = dbCon.DbConnectionInfo.DbType;
+            bool hasPartitionCatalog = dbCon.DB is NpgsqlConnection postgres && postgres.PostgreSqlVersion.Major >= 10;
+            const string postgresTables = """
+                SELECT n.nspname AS schema_name, c.relname AS table_name,
+                       c.relispartition, c.relkind = 'p' AS is_partitioned
+                FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relkind IN ('r', 'p')
+                  AND n.nspname NOT IN ('information_schema', 'pg_catalog')
+                  AND n.nspname NOT LIKE 'pg_toast%'
+                  AND n.nspname NOT LIKE 'pg_temp_%'
+                """;
+            string sql = hasPartitionCatalog
+                ? postgresTables + (includePartitions ? "" : "\nAND NOT c.relispartition") + "\nORDER BY n.nspname, c.relname"
+                : provider.AllTablesCommand;
+            var tables = new List<TableInfo>();
+            using (IDataReader reader = dbCon.ExecuteCatalogReader(sql, cancellationToken))
             {
-                while (dr.Read())
+                while (reader.Read())
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    ret.Add(new TableInfo(dbCon.DbConnectionInfo.DbType, dr["schema_name"] as string, dr["table_name"] as string));
+                    tables.Add(new TableInfo(provider, reader["schema_name"] as string, reader["table_name"] as string)
+                    {
+                        IsPartition = hasPartitionCatalog && reader.GetBoolean(2),
+                        IsPartitioned = hasPartitionCatalog && reader.GetBoolean(3)
+                    });
                 }
-
             }
-            return ret;
+            cancellationToken.ThrowIfCancellationRequested();
+            return tables;
         }
 
 

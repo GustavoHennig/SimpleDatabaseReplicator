@@ -39,8 +39,8 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare.Ddl
         {
             var line = "  " + QuoteIdent(col.Name) + " " + NormalizeType(col);
             if (!col.IsNullable) line += " NOT NULL";
-            var def = (col.GetType().GetProperty("DefaultExpression")?.GetValue(col) as string);
-            if (includeDefault && !string.IsNullOrWhiteSpace(def)) line += " DEFAULT " + def;
+            if (includeDefault && !string.IsNullOrWhiteSpace(col.DefaultExpression))
+                line += " DEFAULT " + col.DefaultExpression;
             return line;
         }
 
