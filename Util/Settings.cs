@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Aprillz.MewUI;
@@ -62,45 +63,73 @@ namespace SimpleDatabaseReplicator.Util
         public static void Save()
         {
             lock (SaveLock)
-                File.WriteAllText(SettingsFile, SerializeForSave());
+                WriteSettings(Default);
         }
 
         internal static void SaveProtection(SettingsCryptoConfig crypto, byte[] key)
         {
             lock (SaveLock)
             {
-                var content = SerializeForSave(crypto, key);
-                var temporaryFile = SettingsFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    File.WriteAllText(temporaryFile, content);
-                    File.Move(temporaryFile, SettingsFile, overwrite: true);
-                }
-                catch
-                {
-                    try { File.Delete(temporaryFile); }
-                    catch (IOException) { }
-                    catch (UnauthorizedAccessException) { }
-                    throw;
-                }
-
+                WriteSettings(Default, crypto, key);
                 Default.Crypto = crypto;
                 SecretsCrypto.SetSessionKey(key);
             }
         }
 
-        private static string SerializeForSave(SettingsCryptoConfig crypto = null, byte[] key = null)
+        internal static SettingsImportResult SaveImport(Func<Settings, SettingsImportResult> merge)
         {
-            var dir = Path.GetDirectoryName(SettingsFile);
-            if (!string.IsNullOrWhiteSpace(dir))
-                Directory.CreateDirectory(dir);
+            lock (SaveLock)
+            {
+                // The import only appends new items. Keep the existing objects so open
+                // editors and running jobs still refer to the same objects after import.
+                var current = Default;
+                var draft = (Settings)current.MemberwiseClone();
+                draft.Connections = new(current.Connections);
+                draft.ConnectionPairs = new(current.ConnectionPairs);
+                draft.ReplicationTasks = new(current.ReplicationTasks);
+                draft.PgLogicalConfigurations = new(current.PgLogicalConfigurations);
 
+                var result = merge(draft);
+                WriteSettings(draft);
+                current.Connections = draft.Connections;
+                current.ConnectionPairs = draft.ConnectionPairs;
+                current.ReplicationTasks = draft.ReplicationTasks;
+                current.PgLogicalConfigurations = draft.PgLogicalConfigurations;
+                return result;
+            }
+        }
+
+        private static void WriteSettings(Settings settings, SettingsCryptoConfig crypto = null, byte[] key = null)
+        {
             // Encrypt the persisted copy while keeping in-memory connection strings usable.
-            var persisted = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(Default));
+            var persisted = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(settings));
             if (crypto is not null)
                 persisted.Crypto = crypto;
             persisted.EncryptSecrets(key);
-            return JsonSerializer.Serialize(persisted);
+            WriteFileAtomically(SettingsFile, JsonSerializer.Serialize(persisted));
+        }
+
+        internal static void WriteFileAtomically(string path, string content)
+        {
+            path = Path.GetFullPath(path);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var temporaryFile = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var stream = new FileStream(temporaryFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.Write(Encoding.UTF8.GetBytes(content));
+                    stream.Flush(flushToDisk: true);
+                }
+                File.Move(temporaryFile, path, overwrite: true);
+            }
+            catch
+            {
+                try { File.Delete(temporaryFile); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                throw;
+            }
         }
 
         public static void Load()

@@ -74,12 +74,7 @@ namespace SimpleDatabaseReplicator.Util
                 ? CreatePlainEnvelope(payload)
                 : CreateEncryptedEnvelope(payload, options.FilePassword);
 
-            var dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrWhiteSpace(dir))
-                Directory.CreateDirectory(dir);
-
-            var json = JsonSerializer.Serialize(envelope, JsonOptions);
-            File.WriteAllText(path, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            Settings.WriteFileAtomically(path, JsonSerializer.Serialize(envelope, JsonOptions));
         }
 
         public SettingsImportResult Import(string path, string filePassword)
@@ -98,8 +93,11 @@ namespace SimpleDatabaseReplicator.Util
                 ? DecryptPayload(envelope, filePassword)
                 : envelope.Payload ?? throw new InvalidOperationException("Export file has no data.");
 
-            var settings = Settings.Default;
+            return Settings.SaveImport(settings => Merge(settings, payload));
+        }
 
+        private static SettingsImportResult Merge(Settings settings, SettingsExportPayload payload)
+        {
             var connectionIdMap = new Dictionary<Guid, Guid>();
             var importedConnections = 0;
             foreach (var connection in payload.Connections ?? new List<StoredConnection>())
@@ -109,7 +107,8 @@ namespace SimpleDatabaseReplicator.Util
                 imported.Id = Guid.NewGuid();
                 imported.Name = MakeUniqueName(settings.Connections.Select(c => c.Name), imported.Name, "Connection imported");
                 settings.Connections.Add(imported);
-                connectionIdMap[oldId] = imported.Id;
+                if (!connectionIdMap.TryAdd(oldId, imported.Id))
+                    throw new InvalidOperationException("The export contains duplicate connection identifiers.");
                 importedConnections++;
             }
 
@@ -148,8 +147,6 @@ namespace SimpleDatabaseReplicator.Util
                 settings.PgLogicalConfigurations.Add(imported);
                 importedPgLogical++;
             }
-
-            Settings.Save();
 
             return new SettingsImportResult
             {
