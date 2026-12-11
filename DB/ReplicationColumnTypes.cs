@@ -23,6 +23,8 @@ namespace SimpleDatabaseReplicator.DB
         internal static string[] SelectedColumns(TableInfo table)
         {
             var selected = table.Columns.Where(column => column.Checked).Select(column => column.Name).ToArray();
+            if (selected.Length == 0)
+                throw new InvalidOperationException($"No columns selected for '{table.FormattedTableName}'. Review the Columns tab in the table editor.");
             var keys = GetEffectiveKeys(table);
             if (keys.Count == 0)
                 throw new InvalidOperationException($"Configure a matching key for '{table.FormattedTableName}'.");

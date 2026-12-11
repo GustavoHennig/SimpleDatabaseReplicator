@@ -36,6 +36,16 @@ public sealed class ReplicationTests
     }
 
     [TestMethod]
+    public void EmptyColumnSelectionStopsWithAnActionableError()
+    {
+        using var databases = new TestDatabases();
+        databases.Table.Columns.ForEach(column => column.Checked = false);
+        databases.Seed("INSERT INTO sample VALUES (1, 'source')", "");
+        StringAssert.Contains(databases.Run().Status, "Review the Columns tab");
+        Assert.IsEmpty(databases.TargetPayloads());
+    }
+
+    [TestMethod]
     public void UncheckedMatchingKeyPreventsWrites()
     {
         using var databases = new TestDatabases();

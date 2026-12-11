@@ -644,7 +644,7 @@ namespace SimpleDatabaseReplicator.UI
 
             var parts = new List<string> { Plural(jobRows.Count, "job") };
             if (checkedCount > 0) parts.Add(Plural(checkedCount, "checked job"));
-            if (failedCount > 0) parts.Add(Plural(failedCount, "job with errors"));
+            if (failedCount > 0) parts.Add(Plural(failedCount, "job") + " with errors");
             statusLabel.Text(string.Join("   ", parts));
             homePairsPanel?.ShowJobSummary(jobRows.Count, runningCount, failedCount);
             if (runningCount != lastRunningCount)

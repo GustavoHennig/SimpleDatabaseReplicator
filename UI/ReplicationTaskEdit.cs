@@ -253,8 +253,7 @@ namespace SimpleDatabaseReplicator.UI
                 .Spacing(8)
                     .Children(addButton, btnEditTable, btnCompareTable, btnRemoveTable,
                     new Separator(),
-                    btnMoveUp, btnMoveDown,
-                    tablesStatusLabel.TextWrapping(TextWrapping.Wrap));
+                    btnMoveUp, btnMoveDown);
 
             var toolbar = new Grid()
                 .Columns("*,Auto")
@@ -269,6 +268,7 @@ namespace SimpleDatabaseReplicator.UI
                 .Children(
                     toolbar.DockTop(),
                     Ui.SectionHeader("Tables", tablesCountLabel).DockTop(),
+                    tablesStatusLabel.Height(22).DockBottom(),
                     new Grid()
                         .Columns("*,Auto")
                         .Spacing(12)
@@ -550,7 +550,7 @@ namespace SimpleDatabaseReplicator.UI
             tablesGrid.ItemsSource = ItemsView.Create(visibleRows, r => TableText(r), r => tableRows.IndexOf(r));
 
             int selectedCount = tableRows.Count(r => r.Source.Checked);
-            string count = $"{visibleRows.Count} of {tableRows.Count} tables, {selectedCount} marked to replicate";
+            string count = $"{visibleRows.Count} of {tableRows.Count} table{(tableRows.Count == 1 ? "" : "s")}, {selectedCount} marked to replicate";
             tablesCountLabel.Text(count);
             tablesTabHeader.Text(tableRows.Count == 0 ? "Tables" : $"Tables ({tableRows.Count})");
             UpdateTableButtons();
@@ -708,7 +708,7 @@ namespace SimpleDatabaseReplicator.UI
             }, result =>
             {
                 MergeTables(result.Source, result.Destination);
-                tablesStatusLabel.Text($"Loaded {result.Source.Count} tables from '{source.Name}'.");
+                tablesStatusLabel.Text($"Loaded {result.Source.Count} table{(result.Source.Count == 1 ? "" : "s")} from '{source.Name}'.");
                 RefreshTables();
             }, ShowLoadError, () => SetBusy(false));
         }

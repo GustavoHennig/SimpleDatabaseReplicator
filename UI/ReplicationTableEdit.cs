@@ -176,7 +176,7 @@ namespace SimpleDatabaseReplicator.UI
             form.Vertical();
             form.Spacing(14);
             form.Padding(16, 14, 16, 12);
-            form.Children(location, modeRow, modeHint, options, batching, schemaStatus);
+            form.Children(location, modeRow, modeHint, options, batching, schemaStatus.Height(20));
 
             return form;
         }
@@ -272,12 +272,15 @@ namespace SimpleDatabaseReplicator.UI
             txtBatchSize.Text(table.SyncRangeSize.ToString());
             chkIdentitySync.IsEnabled(sourceProvider == DbTypeEnum.Postgres);
             chkIdentitySync.IsChecked(sourceProvider == DbTypeEnum.Postgres && table.EnableIdentitySync);
+            bool needsReview = table.IsSchemaLoaded && table.Columns.All(column => !column.Checked);
             foreach (var key in table.Columns.Where(column => column.IsKey))
                 key.Checked = true;
             execution.Load(table);
 
             RefreshColumns();
             UpdateSchemaStatus();
+            if (needsReview)
+                schemaStatus.Foreground(Ui.WarningColor).Text("No columns were selected. Review the selection before saving.");
         }
 
         private void RefreshColumns()
