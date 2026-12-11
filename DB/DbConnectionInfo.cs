@@ -13,37 +13,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
-using System.Collections;
-using System.Data;
-using System.Collections.Generic;
-using System;
-using SimpleDatabaseReplicator.SQL;
-using FirebirdSql.Data.FirebirdClient;
-using System.Threading;
 using SimpleDatabaseReplicator.SQL.Databases;
-using static SimpleDatabaseReplicator.SQL.Databases.BaseDbType;
 
 namespace SimpleDatabaseReplicator.DB
 {
-    public class DbConnectionInfo
+    public sealed class DbConnectionInfo(string connStr, DbTypeEnum type)
     {
-
-        public string ConnectionString { get; set; } = "";
-        public BaseDbType DbType { get; set; }
-
-        public DbConnectionInfo(string connStr, DbTypeEnum type)
-        {
-            this.ConnectionString = connStr;
-            this.DbType = BaseDbType.CreateInstance(type);
-        }
-
-
-        public void CheckTableSchema(TableInfo tableInfo)
-        {
-            //TODO:
-        }
-
-
+        public string ConnectionString { get; } = connStr;
+        public BaseDbType DbType { get; } = BaseDbType.CreateInstance(type);
     }
-
 }

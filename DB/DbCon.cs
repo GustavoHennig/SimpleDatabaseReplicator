@@ -29,14 +29,22 @@ namespace SimpleDatabaseReplicator.DB
     public class DbCon : IDisposable
     {
 
-        private DbConnection dbConnection;
+        private readonly DbConnection dbConnection;
         public DbConnectionInfo DbConnectionInfo;
 
         public DbCon(DbConnectionInfo dbConnectionInfo)
         {
             DbConnectionInfo = dbConnectionInfo;
             dbConnection = dbConnectionInfo.DbType.BuildConnection(dbConnectionInfo.ConnectionString);
-            CheckConnection();
+            try
+            {
+                CheckConnection();
+            }
+            catch
+            {
+                dbConnection.Dispose();
+                throw;
+            }
         }
 
         public static DbCon Create(DbConnectionInfo dbConnectionInfo)
@@ -125,14 +133,6 @@ namespace SimpleDatabaseReplicator.DB
             if (Transaction != null)
                 com.Transaction = Transaction;
             return com;
-        }
-
-        public object ExecuteScalar(string sql)
-        {
-            using (IDbCommand com = CreateCommand(sql))
-            {
-                return com.ExecuteScalar();
-            }
         }
 
         public int ExecuteSQL(string SQL)
@@ -235,80 +235,19 @@ namespace SimpleDatabaseReplicator.DB
         }
 
 
-        public long CountRegs(string tableSchema, string tableName, string RetrieveDataCondition, CancellationToken cancellationToken = default)
-        {
-            string sql = @$"
-select count(*) 
-from {DbConnectionInfo.DbType.FormatDbObj(tableSchema)}.{DbConnectionInfo.DbType.FormatDbObj(tableName)} {RetrieveDataCondition}";
-            using (IDataReader dr = this.ExecuteDataReader(sql, cancellationToken))
-                if (dr.Read())
-                {
-                    return Convert.ToInt64(dr.GetValue(0));
-                }
-                else
-                {
-                    return 0;
-                }
-        }
-
-        public bool TableExists(string tablename)
-        {
-            CheckConnection();
-            DataTable dt = dbConnection.GetSchema("Tables");
-
-            foreach (DataRow dr in dt.Rows)
-            {
-                if (tablename.Equals(dr[2].ToString(), StringComparison.CurrentCultureIgnoreCase))
-                {
-                    return true;
-                }
-
-            }
-            return false;
-        }
-
-
-
-        public long GetMax(string tableSchema, string tableName, string fiedName)
-        {
-
-            using (IDataReader dr = ExecuteDataReader(@$"
-select max({DbConnectionInfo.DbType.FormatDbObj(fiedName)}) mx 
-from {DbConnectionInfo.DbType.FormatDbObj(tableSchema)}.{DbConnectionInfo.DbType.FormatDbObj(tableName)}"))
-            {
-                if (dr.Read())
-                {
-                    object o = dr[0];
-                    if (o == null || o is DBNull)
-                        return 0;
-                    else
-                        return long.Parse(o.ToString());
-                }
-            }
-            return 0;
-        }
-
-
-        public void Close()
-        {
-            dbConnection.Close();
-        }
+        public void Close() => dbConnection.Close();
 
         public void Dispose()
         {
-            if (dbConnection != null)
+            try
             {
-                try
-                {
-                    dbConnection.Close();
-                }
-                catch (Exception)
-                {
-                }
+                RollbackTransaction();
+            }
+            finally
+            {
+                dbConnection.Dispose();
             }
         }
-
-
     }
 
     /// <summary>
@@ -381,9 +320,15 @@ from {DbConnectionInfo.DbType.FormatDbObj(tableSchema)}.{DbConnectionInfo.DbType
 
         public void Dispose()
         {
-            inner.Dispose();
             registration.Dispose();
-            command.Dispose();
+            try
+            {
+                inner.Dispose();
+            }
+            finally
+            {
+                command.Dispose();
+            }
         }
 
         public void Close() => inner.Close();
