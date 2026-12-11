@@ -8,147 +8,76 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
     {
         public static List<DiffItem> Compare(DatabaseSchema source, DatabaseSchema target, CompareOptions options)
         {
-            var diffs = new List<DiffItem>();
-
-            foreach (var (key, srcTable) in source.Tables)
+            var differences = new List<DiffItem>();
+            var names = source.Tables.Comparer;
+            foreach (var (key, table) in source.Tables)
             {
-                if (!target.Tables.TryGetValue(key, out var tgtTable))
+                void Add(DiffType type, SchemaColumn column = null, SchemaIndex index = null, SchemaForeignKey foreignKey = null)
                 {
-                    diffs.Add(new DiffItem
+                    differences.Add(new DiffItem
                     {
-                        Type = DiffType.CreateTable,
-                        Schema = srcTable.Schema,
-                        Table = srcTable.Name
+                        Type = type,
+                        Schema = table.Schema,
+                        Table = table.Name,
+                        Column = column?.Name,
+                        SourceColumn = column,
+                        PrimaryKey = type == DiffType.AddPrimaryKey ? table.PrimaryKey : null,
+                        Index = index,
+                        ForeignKey = foreignKey
                     });
-                    // When creating, no need to add column/PK diffs; generator will use source table
+                }
+
+                if (!target.Tables.TryGetValue(key, out var existing))
+                {
+                    Add(DiffType.CreateTable);
                     continue;
                 }
 
-                // Columns present in source but not in target -> ADD COLUMN
-                foreach (var (colName, srcCol) in srcTable.Columns)
+                foreach (var (name, column) in table.Columns)
                 {
-                    if (!tgtTable.Columns.TryGetValue(colName, out var tgtCol))
+                    if (!existing.Columns.TryGetValue(name, out var current))
                     {
-                        diffs.Add(new DiffItem
-                        {
-                            Type = DiffType.AddColumn,
-                            Schema = srcTable.Schema,
-                            Table = srcTable.Name,
-                            Column = colName,
-                            SourceColumn = srcCol
-                        });
+                        Add(DiffType.AddColumn, column);
                         continue;
                     }
-
-                    // Type difference
-                    if (!string.Equals(srcCol.NormalizedType(), tgtCol.NormalizedType(), StringComparison.OrdinalIgnoreCase))
-                    {
-                        diffs.Add(new DiffItem
-                        {
-                            Type = DiffType.AlterColumnType,
-                            Schema = srcTable.Schema,
-                            Table = srcTable.Name,
-                            Column = colName,
-                            SourceColumn = srcCol
-                        });
-                    }
-
-                    // Nullability difference
-                    if (srcCol.IsNullable != tgtCol.IsNullable)
-                    {
-                        diffs.Add(new DiffItem
-                        {
-                            Type = DiffType.AlterColumnNullability,
-                            Schema = srcTable.Schema,
-                            Table = srcTable.Name,
-                            Column = colName,
-                            SourceColumn = srcCol
-                        });
-                    }
+                    if (!string.Equals(column.NormalizedType(), current.NormalizedType(), StringComparison.OrdinalIgnoreCase))
+                        Add(DiffType.AlterColumnType, column);
+                    if (column.IsNullable != current.IsNullable)
+                        Add(DiffType.AlterColumnNullability, column);
+                    if (column.DefaultExpression != current.DefaultExpression)
+                        Add(DiffType.ChangeDefault, column);
+                    if (column.IsAutoIncrement != current.IsAutoIncrement ||
+                        column.IdentityGeneration != current.IdentityGeneration || column.IsGenerated != current.IsGenerated)
+                        Add(DiffType.ChangeIdentity, column);
                 }
 
-                // Primary key: if target has none and source has one, add it. If both have but differ, we deliberately skip changing for now.
-                if (srcTable.PrimaryKey.Count > 0 && tgtTable.PrimaryKey.Count == 0)
-                {
-                    diffs.Add(new DiffItem
-                    {
-                        Type = DiffType.AddPrimaryKey,
-                        Schema = srcTable.Schema,
-                        Table = srcTable.Name,
-                        PrimaryKey = srcTable.PrimaryKey.ToList()
-                    });
-                }
+                if (table.PrimaryKey.Count > 0 && !table.PrimaryKey.SequenceEqual(existing.PrimaryKey, names))
+                    Add(existing.PrimaryKey.Count == 0 ? DiffType.AddPrimaryKey : DiffType.ChangePrimaryKey);
 
-                // Indexes (by columns + uniqueness, ignore names)
                 if (options.IncludeIndexes)
                 {
-                    foreach (var sidx in srcTable.Indexes)
+                    foreach (var index in table.Indexes)
                     {
-                        bool exists = tgtTable.Indexes.Any(tidx =>
-                            tidx.IsUnique == sidx.IsUnique &&
-                            ColumnsEqual(tidx.Columns, sidx.Columns) &&
-                            string.Equals(tidx.Predicate ?? string.Empty, sidx.Predicate ?? string.Empty, StringComparison.OrdinalIgnoreCase));
-                        if (!exists)
-                        {
-                            diffs.Add(new DiffItem
-                            {
-                                Type = DiffType.AddIndex,
-                                Schema = srcTable.Schema,
-                                Table = srcTable.Name,
-                                Index = new SchemaIndex
-                                {
-                                    Name = sidx.Name,
-                                    IsUnique = sidx.IsUnique,
-                                    Columns = sidx.Columns.ToList(),
-                                    Predicate = sidx.Predicate
-                                }
-                            });
-                        }
+                        if (!existing.Indexes.Any(other =>
+                            other.IsUnique == index.IsUnique && other.CreateSql == index.CreateSql &&
+                            other.Columns.SequenceEqual(index.Columns, names) && other.Predicate == index.Predicate))
+                            Add(DiffType.AddIndex, index: index);
                     }
                 }
 
-                // Foreign keys (by columns and referenced table/columns, ignore names)
                 if (options.IncludeForeignKeys)
                 {
-                    foreach (var sfk in srcTable.ForeignKeys)
+                    foreach (var fk in table.ForeignKeys)
                     {
-                        bool exists = tgtTable.ForeignKeys.Any(tfk =>
-                            ColumnsEqual(tfk.Columns, sfk.Columns) &&
-                            string.Equals(tfk.RefSchema, sfk.RefSchema, StringComparison.OrdinalIgnoreCase) &&
-                            string.Equals(tfk.RefTable, sfk.RefTable, StringComparison.OrdinalIgnoreCase) &&
-                            ColumnsEqual(tfk.RefColumns, sfk.RefColumns));
-                        if (!exists)
-                        {
-                            diffs.Add(new DiffItem
-                            {
-                                Type = DiffType.AddForeignKey,
-                                Schema = srcTable.Schema,
-                                Table = srcTable.Name,
-                                ForeignKey = new SchemaForeignKey
-                                {
-                                    RefSchema = sfk.RefSchema,
-                                    RefTable = sfk.RefTable,
-                                    Columns = sfk.Columns.ToList(),
-                                    RefColumns = sfk.RefColumns.ToList()
-                                }
-                            });
-                        }
+                        if (!existing.ForeignKeys.Any(other =>
+                            other.Columns.SequenceEqual(fk.Columns, names) &&
+                            names.Equals(other.RefSchema, fk.RefSchema) && names.Equals(other.RefTable, fk.RefTable) &&
+                            other.RefColumns.SequenceEqual(fk.RefColumns, names)))
+                            Add(DiffType.AddForeignKey, foreignKey: fk);
                     }
                 }
             }
-
-            return diffs;
-        }
-
-        private static bool ColumnsEqual(IReadOnlyList<string> a, IReadOnlyList<string> b)
-        {
-            if (a == null || b == null) return false;
-            if (a.Count != b.Count) return false;
-            for (int i = 0; i < a.Count; i++)
-            {
-                if (!string.Equals(a[i], b[i], StringComparison.OrdinalIgnoreCase)) return false;
-            }
-            return true;
+            return differences;
         }
     }
 }

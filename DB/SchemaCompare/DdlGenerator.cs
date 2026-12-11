@@ -54,7 +54,9 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
             }
 
             void AddIndex(SchemaTable table, SchemaIndex index) =>
-                indexes.Add(provider.CreateIndex(index.Name, table.Schema, table.Name,
+                indexes.Add(index.CreateSql != null
+                    ? SqliteDdlProvider.CatalogStatement(index.CreateSql, guarded)
+                    : provider.CreateIndex(index.Name, table.Schema, table.Name,
                     index.Columns, index.IsUnique, guarded, index.Predicate));
 
             foreach (var diff in diffs)
@@ -75,6 +77,21 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
                         if (table.IsPartition || table.IsPartitioned || table.Columns.Count == 0)
                         {
                             Manual(diff, "The partition definition or complete column metadata is required.");
+                            break;
+                        }
+
+                        if (table.CreateSql != null)
+                        {
+                            if (!options.IncludeForeignKeys && table.ForeignKeys.Count > 0)
+                            {
+                                Manual(diff, "Removing inline SQLite foreign keys requires editing the table definition.");
+                                break;
+                            }
+                            script.AppendLine(SqliteDdlProvider.CatalogStatement(table.CreateSql, guarded));
+                            ready.Add(key);
+                            if (options.IncludeIndexes)
+                                foreach (var index in table.Indexes)
+                                    AddIndex(table, index);
                             break;
                         }
 
@@ -113,7 +130,7 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
                         script.AppendLine($"ALTER TABLE {name} ADD COLUMN {(guarded ? "IF NOT EXISTS " : "")}" +
                             $"{provider.ColumnLine(diff.SourceColumn, includeDefault: true).Trim()};");
                         break;
-                    case DiffType.AddColumn when diff.SourceColumn.IsNullable &&
+                    case DiffType.AddColumn when diff.SourceColumn.IsNullable && !diff.SourceColumn.IsGenerated &&
                         string.IsNullOrWhiteSpace(diff.SourceColumn.DefaultExpression):
                         script.AppendLine($"ALTER TABLE {name} ADD COLUMN {provider.ColumnLine(diff.SourceColumn, includeDefault: false).Trim()};");
                         break;

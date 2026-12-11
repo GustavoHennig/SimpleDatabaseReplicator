@@ -1,4 +1,4 @@
-﻿using SimpleDatabaseReplicator.SQL.Databases;
+using SimpleDatabaseReplicator.SQL.Databases;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -30,6 +30,9 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
             CancellationToken cancellationToken = default)
         {
             var tracker = new LoadTracker(progress);
+            if (db.DbConnectionInfo.DbType is SqLiteDbType)
+                return SqliteCatalogLoader.Load(db, tracker.Stage, cancellationToken);
+
             var tables = DbSchemaLoader.GetAllTables(db, cancellationToken, includePartitions);
             if (db.DbConnectionInfo.DbType is PostgresDbType)
             {
@@ -42,15 +45,14 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
 
         /// <summary>
         /// Reads each table with queries of its own: the columns on every engine, then the
-        /// defaults, the indexes and the foreign keys of PostgreSQL or the extras of SQLite.
+        /// defaults, the indexes and the foreign keys of PostgreSQL.
         /// </summary>
         private static DatabaseSchema LoadTableByTable(DbCon db, IReadOnlyList<TableInfo> tables,
             LoadTracker tracker, CancellationToken cancellationToken)
         {
             var schema = new DatabaseSchema(db.DbConnectionInfo.DbType);
             bool isPostgres = db.DbConnectionInfo.DbType is PostgresDbType;
-            bool isSqlite = db.DbConnectionInfo.DbType is SqLiteDbType;
-            tracker.UsePasses(tables.Count, isPostgres ? 4 : isSqlite ? 2 : 1, "columns");
+            tracker.UsePasses(tables.Count, isPostgres ? 4 : 1, "columns");
 
             foreach (var t in tables)
             {
@@ -84,11 +86,6 @@ namespace SimpleDatabaseReplicator.DB.SchemaCompare
                 LoadPgColumnDefaults(db, schema, tracker.NextPass("defaults"), cancellationToken);
                 LoadPgIndexes(db, schema, tracker.NextPass("indexes"), cancellationToken);
                 LoadPgForeignKeys(db, schema, tracker.NextPass("foreign keys"), cancellationToken);
-            }
-            else if (isSqlite)
-            {
-                // SQLite best-effort defaults and indexes
-                LoadSqliteExtras(db, schema, tracker.NextPass("indexes"), cancellationToken);
             }
             return schema;
         }
@@ -281,71 +278,6 @@ WHERE table_schema = '{qSchema}' AND table_name = '{qTable}'";
                 tracker.Advance();
             }
         }
-
-        private static void LoadSqliteExtras(DbCon db, DatabaseSchema schema, LoadTracker tracker, CancellationToken cancellationToken)
-        {
-            string sql = "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'";
-            using var dr = db.ExecuteDataReader(sql, cancellationToken);
-            while (dr.Read())
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                string tableName = Convert.ToString(dr["name"]);
-                string createSql = Convert.ToString(dr["sql"]) ?? string.Empty;
-                var key = $"main.{tableName}";
-                if (!schema.Tables.TryGetValue(key, out var st)) continue;
-
-                int open = createSql.IndexOf('(');
-                int close = createSql.LastIndexOf(')');
-                if (open < 0 || close < 0 || close <= open) continue;
-                var inner = createSql.Substring(open + 1, close - open - 1);
-                var parts = inner.Split(',');
-                foreach (var raw in parts)
-                {
-                    var line = raw.Trim();
-                    if (line.StartsWith("PRIMARY", StringComparison.OrdinalIgnoreCase) ||
-                        line.StartsWith("UNIQUE", StringComparison.OrdinalIgnoreCase) ||
-                        line.StartsWith("FOREIGN", StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    var tokens = line.Split(new[] { ' ', '\t', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (tokens.Length == 0) continue;
-                    var colName = tokens[0].Trim('"');
-                    if (st.Columns.TryGetValue(colName, out var col))
-                    {
-                        var idx = Array.FindIndex(tokens, t => string.Equals(t, "DEFAULT", StringComparison.OrdinalIgnoreCase));
-                        if (idx >= 0 && idx + 1 < tokens.Length)
-                        {
-                            var rest = string.Join(" ", tokens.Skip(idx + 1));
-                            var cutKeywords = new[] { "NOT", "NULL", "PRIMARY", "UNIQUE", "CHECK", "REFERENCES", ")" };
-                            foreach (var kw in cutKeywords)
-                            {
-                                var p = rest.IndexOf(" " + kw + " ", StringComparison.OrdinalIgnoreCase);
-                                if (p > 0) { rest = rest.Substring(0, p).Trim(); break; }
-                            }
-                            col.DefaultExpression = rest.Trim();
-                        }
-                    }
-                }
-                string sqlIdx = $"SELECT name, sql FROM sqlite_master WHERE type='index' AND tbl_name='{tableName.Replace("'","''")}'";
-                using var dr2 = db.ExecuteDataReader(sqlIdx);
-                while (dr2.Read())
-                {
-                    string idxName = Convert.ToString(dr2["name"]);
-                    string idxSql = Convert.ToString(dr2["sql"]) ?? string.Empty;
-                    bool isUnique = idxSql.IndexOf("UNIQUE", StringComparison.OrdinalIgnoreCase) >= 0;
-                    int pOpen = idxSql.IndexOf('(');
-                    int pClose = idxSql.LastIndexOf(')');
-                    if (pOpen > 0 && pClose > pOpen)
-                    {
-                        var cols = idxSql.Substring(pOpen + 1, pClose - pOpen - 1).Split(',').Select(s => s.Trim().Trim('"','`','[',']')).ToList();
-                        var idx = new SchemaIndex { Name = idxName, IsUnique = isUnique };
-                        foreach (var c in cols) idx.Columns.Add(c);
-                        st.Indexes.Add(idx);
-                    }
-                }
-                tracker.Advance();
-            }
-        }
     }
 
     /// <summary>Position of a <see cref="DatabaseSchema"/> load, reported while the tables are read.</summary>
@@ -373,6 +305,7 @@ WHERE table_schema = '{qSchema}' AND table_name = '{qTable}'";
     {
         public string Schema { get; }
         public string Name { get; }
+        public string CreateSql { get; init; }
         public bool IsPartition { get; init; }
         public bool IsPartitioned { get; init; }
         public Dictionary<string, SchemaColumn> Columns { get; }
@@ -399,6 +332,7 @@ WHERE table_schema = '{qSchema}' AND table_name = '{qTable}'";
         public bool IsAutoIncrement { get; set; }
         public string DefaultExpression { get; set; }
         public string SqlTypeDeclaration { get; set; }
+        public bool IsGenerated { get; init; }
         public string IdentityGeneration { get; set; }
 
         public string NormalizedType()
@@ -422,6 +356,7 @@ WHERE table_schema = '{qSchema}' AND table_name = '{qTable}'";
 
     internal class SchemaIndex
     {
+        public string CreateSql { get; init; }
         public bool IsUnique { get; set; }
         public List<string> Columns { get; set; } = new();
         public string Name { get; set; }
@@ -444,6 +379,9 @@ WHERE table_schema = '{qSchema}' AND table_name = '{qTable}'";
         AlterColumnType,
         AlterColumnNullability,
         AddPrimaryKey,
+        ChangePrimaryKey,
+        ChangeDefault,
+        ChangeIdentity,
         AddIndex,
         AddForeignKey
     }

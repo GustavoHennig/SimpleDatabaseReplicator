@@ -9,6 +9,52 @@ namespace SimpleDatabaseReplicator.Tests;
 public sealed class SchemaScriptTests
 {
     [TestMethod]
+    public void SqliteCatalogRoundTripsComplexDefaultsForeignKeysAndExpressionIndexes()
+    {
+        using var source = OpenSqlite();
+        using var target = OpenSqlite();
+        source.ExecuteSQL("""
+            CREATE TABLE parent (id INTEGER PRIMARY KEY AUTOINCREMENT);
+            CREATE TABLE child (
+                id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent(id) ON DELETE CASCADE,
+                "full name" TEXT DEFAULT 'last, first', price DECIMAL(12, 2) CHECK (price >= 0)
+            );
+            CREATE UNIQUE INDEX ix_child ON child (lower("full name"), price DESC) WHERE price > 0;
+            """);
+        var schema = DatabaseSchema.Load(source, false);
+        var child = schema.Tables["main.child"];
+        Assert.AreEqual("'last, first'", child.Columns["full name"].DefaultExpression);
+        Assert.AreEqual("DECIMAL(12, 2)", child.Columns["price"].SqlTypeDeclaration);
+        Assert.AreEqual("parent", child.ForeignKeys.Single().RefTable);
+        Assert.IsTrue(child.Indexes.Single().IsUnique);
+
+        var options = new CompareOptions();
+        var script = DdlGenerator.ForExport(schema, schema.Tables.Keys.ToList(), options, CancellationToken.None);
+        Assert.AreEqual(0, script.ManualSteps);
+        StringAssert.Contains(script.Text, "ON DELETE CASCADE");
+        StringAssert.Contains(script.Text, "AUTOINCREMENT");
+        target.ExecuteSQL(script.Text);
+        target.ExecuteSQL(script.Text);
+        Assert.IsEmpty(SchemaComparer.Compare(schema, DatabaseSchema.Load(target, false), options));
+    }
+
+    [TestMethod]
+    public void SchemaDiffFlagsReorderedKeysAndChangedDefaultsForReview()
+    {
+        using var source = OpenSqlite();
+        using var target = OpenSqlite();
+        source.ExecuteSQL("CREATE TABLE t (a INTEGER, b TEXT DEFAULT 'X', PRIMARY KEY (a,b))");
+        target.ExecuteSQL("CREATE TABLE t (a INTEGER, b TEXT DEFAULT 'x', PRIMARY KEY (b,a))");
+        var left = DatabaseSchema.Load(source, false);
+        var right = DatabaseSchema.Load(target, false);
+        var options = new CompareOptions();
+        var script = DdlGenerator.Generate(left, right, SchemaComparer.Compare(left, right, options), options);
+        Assert.AreEqual(2, script.ManualSteps);
+        StringAssert.Contains(script.Text, "ChangeDefault");
+        StringAssert.Contains(script.Text, "ChangePrimaryKey");
+    }
+
+    [TestMethod]
     public void SqliteDiffExportsSupportedChangesAndMarksTableRebuilds()
     {
         using var source = OpenSqlite();
