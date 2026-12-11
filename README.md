@@ -1,11 +1,52 @@
-﻿﻿# Simple Database Replicator
+# Simple Database Replicator
 
-This is a very simple database data synchronizer. It loads a bunch of rows from the source and destination, compares them, and inserts or updates the differences into the destination.
+Simple Database Replicator compares tables by key and copies selected data between databases. Use **Jobs** to run repeatable one-way replication or **Data compare** to review individual changes. **Schema compare** and **DDL export** produce scripts for manual review.
 
-This project was created in 2006 to resolve a database benchmarking problem, then it was abandoned. Now, I am resurrecting the project and fixing the old, ugly code.
+## Build and test
 
+Use the .NET 11 SDK. The desktop application uses [MewUI](https://github.com/aprillz/MewUI) with Win32, X11 and AppKit hosts. The automated suite runs on Windows and uses isolated SQLite databases and temporary settings. It requires no external database credentials.
 
-> Since this is a very old project, it was created by an inexperienced developer, so don't expect good code quality. I am trying to fix it, but it is a slow process.
+```sh
+dotnet test SimpleDatabaseReplicator.sln -c Release
+dotnet run --project SimpleDatabaseReplicator.csproj
+```
+
+## Before running a job
+
+1. Save source and destination connections. Select the tables and load their columns.
+2. Choose a unique, non-null matching key. A separate range column limits reads without replacing the composite key.
+3. Review the **Columns** tab, especially for jobs saved by earlier versions. Unchecked columns are excluded from comparison, inserts and updates. Existing rows retain local values. New rows use destination defaults for omitted fields. An empty selection or a missing matching key stops the job.
+4. Preview changes on a representative range. A preview without a range reads the entire filtered selection into memory, even for paged jobs.
+5. Review filters and SQL hooks as executable SQL. Only load configurations you trust. The legacy job-level ignored field list and post-update SQL remain reference notes. Per-table execution hooks run on the receiving database.
+
+Jobs insert and update rows. Interactive **Mirror** can delete target-only rows. **Bidirectional** can write to both databases. Review the direction and conflicts before applying. A matching row outside a filter on only one side stops a mirror or bidirectional comparison.
+
+### Transactions and recovery
+
+Read page size and commit size are independent. A commit size of zero keeps one write transaction per page and direction. Previously committed pages and batches survive a later error or cancellation. The application checks the sending rows before applying a preview and checks the receiving rows in their write transaction. The two databases do not share a transaction.
+
+Recompare after a conflict, an interrupted run or an uncertain commit. OFFSET pagination can skip rows when the source changes concurrently. Use a stable source or a maintenance window for reproducible results. Run optional PostgreSQL sequence synchronization only while other sequence users are idle.
+
+### Command line
+
+Pass the exact saved job name as the first argument.
+
+```powershell
+SimpleDatabaseReplicator.exe "Nightly inventory"
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Job completed |
+| 1 | Replication failed or reported row errors |
+| 2 | Job unavailable or credentials could not be unlocked |
+| 130 | Cancellation requested |
+
+Protected unattended jobs require Windows auto-unlock under the same account. Keep a recoverable master password when moving settings between machines. A device-only key cannot recover saved credentials on a different device.
+
+### Provider coverage
+
+The replication query layer includes PostgreSQL, SQLite, SQL Server and MySQL. Check provider-specific identity, generated column and type behavior on disposable data before deploying a job. Access, Oracle and Firebird remain legacy configuration identifiers with incomplete runtime support. See [Schema comparison and DDL](SCHEMA_COMPARE.md) for the script generation matrix.
 
 ## Download & Install
 
@@ -35,43 +76,6 @@ iscc /DAppVersion=0.3.1 "Install Script.iss"   ; requires Inno Setup 6
 
 The installer output lands in `Output\`.
 
-
-## Replication Purpose
- - It is a one-way data synchronizer.
- - Database agnostic: it should work with any database with some adjustments (well tested with SQL Server, Firebird, SQLite, MySQL, and Postgres).
- - Speed: it uses very little from the drivers; everything is done by simple queries.
-
-## Known Issues / TODO
-- [ ] Consider using an existing library for queries, like https://github.com/sqlkata/querybuilder.
-- [ ] Delete is not implemented.  
-- [ ] Use internal row identity to optimize synchronization (like Postgres xmin).  
-- [ ] Schema must be identical.  
-- [ ] Not tested with all database scenarios.  
-- [ ] Blob type not supported.  
-- [ ] Limited UI usability – implemented the minimum to work.  
-- [ ] The internationalization was abandoned.  
-- [ ] It's not using parameters for the queries, which causes problems according to the database collation and culture settings.  
-- [ ] Sequence updates are not working properly.  
-- [ ] Improve connection string configuration screen  
-- [ ] Remove hard-coded database settings  
-- [ ] Simulate synchronization (with changes preview)
-- [ ] Export SQL queries to synchronize manually
-
-
-
-Originally, this program had a simple schema migration function, but it was removed. For DDL and schema migration, there are many good programs available, such as this one: 
-  http://fishcodelib.com/DBMigration.htm
-
-Since this code is old, created in 2006 using .NET Framework 2.0 (now migrated to ~~.NET 4.5~~ .NET 8), some parts of the code could be simpler with some refactoring.
-
-## UI framework
-
-The UI is built with [MewUI](https://github.com/aprillz/MewUI) — a cross-platform, code-first .NET GUI framework (Windows, Linux/X11, macOS). The application no longer depends on Windows Forms or the `net11.0-windows` target: the project targets plain `net11.0` and registers the platform host + rendering backend at startup (Win32 + Direct2D on Windows, X11 + MewVG on Linux, AppKit + MewVG on macOS). See `docs/mewui-migration-study.md` for the migration rationale and control mapping.
-
-Please, feel free to contribute with Pull Requests ;)
-
-## New: Schema Compare & DDL Exporter (Work in Progress)
-- See `SCHEMA_COMPARE.md` for the plan, progress, and open questions.
 
 ## Screenshots
 

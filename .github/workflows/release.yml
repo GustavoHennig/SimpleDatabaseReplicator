@@ -24,6 +24,9 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
+      - name: Run regression tests before packaging
+        run: dotnet test SimpleDatabaseReplicator.sln -c Release
+
       - name: Determine version from tag
         id: version
         shell: bash

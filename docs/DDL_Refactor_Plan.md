@@ -1,4 +1,6 @@
-﻿# DDL Generation – Centralized, Multi‑DB, Reusable (Schema Compare + Exporter)
+# DDL Generation – Centralized, Multi‑DB, Reusable (Schema Compare + Exporter)
+
+> Historical proposal. See [current coverage](../SCHEMA_COMPARE.md) for implemented providers, manual steps and validation.
 
 This document is an execution plan to refactor and extend DDL generation so that:
 

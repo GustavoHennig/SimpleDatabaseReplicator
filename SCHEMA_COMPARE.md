@@ -1,46 +1,30 @@
-# Schema Compare & DDL Exporter
+# Schema comparison and DDL export
 
-## Overview
-- Purpose: Compare database schemas and export DDL to reconcile differences.
-- Scope: Start simple with core objects; provide a toggle to include/ignore partitions.
+Both MewUI windows use `DatabaseSchema.Load` and `DdlGenerator`. Schema compare calls `SchemaComparer.Compare` for two connections using the same engine. DDL export treats selected source tables as new tables. Both windows display scripts for review, copying or saving. Neither runs the generated SQL.
 
-## Comparison Rules (Initial)
-- Tables: Compare by name, columns, types, nullability, default values, primary keys.
-- Columns: Compare name, data type (incl. length/precision/scale), nullability, default.
-- Primary Keys: Compare involved column list and order. Do not compare constraint names.
-- Foreign Keys: Compare referenced table, column list and order. Do not compare constraint names.
-- Unique Constraints: Compare column list and order. Ignore constraint names.
-- Indexes: Compare column list and order (and uniqueness). Ignore index names.
-- Sequences/Identity: Do not compare names; compare presence/usage and numeric type.
-- Partitions: Option to include partitioned tables vs. compare only parent definitions.
+| Provider | Catalog and output |
+| --- | --- |
+| PostgreSQL | Reads formatted types, primary key order, identity, indexes and foreign keys. Emits table and column statements, then indexes and foreign keys. Partition definitions and sequence prerequisites require manual review. |
+| SQLite | Reads table metadata from pragmas and preserves native table and explicit index definitions. Adding a simple nullable column is supported. Changes requiring a rebuild are marked for review. Excluding inline foreign keys requires editing the definition manually. |
+| SQL Server and MySQL | Column and primary key discovery only. Differences produce manual review comments. |
+| Other providers | No executable DDL dialect. |
 
-## Options
-- Include partitions: When enabled, partition definitions are considered; when disabled, only parent table structure is compared.
+## How to interpret results
 
-## Deliverables (This Iteration)
-- New WinForms screen: “Schema Compare & DDL Exporter”.
-- Two connection setups (Source and Target) with provider selection.
-- Checkbox: “Include partitions in comparison”.
-- Buttons: Compare, Export DDL (disabled until a diff is available).
-- Result area: Text panel to show summary of differences (placeholder for now).
-- Documentation: This file with plan, progress, and open questions.
+- The comparison is directional. Extra target objects are retained. A matching result covers only the inspected attributes.
+- Primary keys are compared in key order. **Defaults** enables additional expression checks. PostgreSQL partition children are optional.
+- Catalog index definitions are compared as text. Name or formatting differences may require review. A different definition under an existing name is marked for manual handling.
+- Guards apply where the dialect supports them. Inspect dependencies, permissions and existing data before executing any statement. Triggers, views, custom types, collations, schema creation and complete constraint reconciliation are outside the comparison.
+- A manual step is a SQL comment. Review the entire script before use. Script generation does not provide transaction or rollback handling.
 
-## Plan & Progress
-- [x] Audit repository and identify UI patterns
-- [x] Create this plan and questions document
-- [x] Scaffold Schema Compare form (UI only)
-- [x] Add toolbar entry in Main to open the tool
-- [x] Wire options and stub Compare/Export actions
-- [x] Implement initial comparison engine (tables/columns/PK)
-- [x] Implement DDL generation (PostgreSQL + generic fallback)
-- [x] Extend loaders to include indexes/FKs (by columns only)
-- [x] Compare and generate DDL for indexes and FKs
-- [x] Add UI toggles: include indexes/FKs and use guards
-- [x] Apply IF NOT EXISTS guards where supported (PostgreSQL: CREATE TABLE/INDEX, ADD COLUMN)
-- [x] Add copy-to-clipboard for generated DDL
-- [x] Add simple progress indicator (status label + UI disable) during compare
+## Validation
 
-## Open Questions
+`tests/Replicator.Tests/SchemaScriptTests.cs` exercises SQLite script execution on isolated databases and verifies PostgreSQL output as text. A real PostgreSQL server is not part of this test suite.
+
+## Historical design decisions
+
+These answers record the original scope. The provider table above describes current behavior.
+
 1. Supported engines: Which databases must be compared initially (SQL Server, PostgreSQL, MySQL, Oracle, Firebird, SQLite)? PostgreSQL only
 2. Cross-engine comparisons: Should we allow comparing different engines (e.g., Postgres → SQL Server) or same-engine only for now? Not now
 3. Connection sources: Reuse saved connections from settings, or always ad‑hoc per compare session? Reuse, may be we could create a pool of connections, instead of replicating the connection string.
@@ -59,9 +43,3 @@
 16. Localization: UI language preferences (English/PT-BR)? Use existing resources or keep English-only initially? English only.
 17. Exclusions: Any object name patterns or schemas to always ignore (e.g., system schemas)? ignore system schemas
 18. Tests: Preferred engines and sample databases available for validation?  Tests will be run manually.
-
-## Notes & Next Steps
-- Implemented comparison using `DbCon` + `DbSchemaLoader` to normalize tables/columns/PK.
-- DDL generation supports PostgreSQL specifically, with a generic fallback for other engines.
-- Defaults applied from answers: same-engine only; tables-only; ignore defaults/collation; handle main table only for partitions.
-- Next: add loaders and compare logic for indexes/unique/FKs (column lists only), and add guarded DDL where possible.
