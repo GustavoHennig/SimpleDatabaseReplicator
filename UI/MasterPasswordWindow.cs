@@ -105,8 +105,11 @@ namespace SimpleDatabaseReplicator.UI
                     "on every startup, command line replication jobs are not able to unlock automatically.\n\n" +
                     "Defining a master password together with the remember option keeps the automatic unlock on this " +
                     "device and still allows the same password to recover the settings on another computer.";
+                if (!OperatingSystem.IsWindows())
+                    lblDescription.Text = "Set a master password to encrypt saved connection strings. " +
+                        "You will need it at every startup. Automatic unlock and unattended jobs require Windows.";
                 chkRememberPassword.Content("Do not ask again on this device (stores an OS-protected auto-unlock key)");
-                chkRememberPassword.IsVisible = true;
+                chkRememberPassword.IsVisible = OperatingSystem.IsWindows();
                 chkRememberPassword.IsChecked = false;
                 btnReset.IsVisible = false;
                 btnConfirm.Content(Ui.WithIcon(Icons.Check, "Save configuration"));
@@ -122,8 +125,8 @@ namespace SimpleDatabaseReplicator.UI
                     "master password, they cannot be decrypted here and the protection must be reset (stored " +
                     "connection strings will be erased).";
                 chkRememberPassword.Content("Unlock automatically on this device from now on");
-                chkRememberPassword.IsVisible = true;
-                chkRememberPassword.IsChecked = true;
+                chkRememberPassword.IsVisible = OperatingSystem.IsWindows();
+                chkRememberPassword.IsChecked = OperatingSystem.IsWindows();
                 btnReset.IsVisible = true;
                 btnConfirm.Content(Ui.WithIcon(Icons.Lock, "Unlock"));
             }
@@ -152,7 +155,7 @@ namespace SimpleDatabaseReplicator.UI
                 {
                     if (password.Length == 0 && !rememberPassword)
                     {
-                        lblError.Text("Enter a master password, or choose not to be asked again on this device.");
+                        lblError.Text("Enter a master password.");
                         return;
                     }
 

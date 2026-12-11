@@ -127,6 +127,9 @@ namespace SimpleDatabaseReplicator.Util
         /// </summary>
         public static string ProtectWithOsKey(string secret)
         {
+            if (!OperatingSystem.IsWindows())
+                throw new PlatformNotSupportedException("Automatic unlock is available only on Windows.");
+
             var nonce = RandomNumberGenerator.GetBytes(OsSecretNonceSize);
             var plainBytes = Encoding.UTF8.GetBytes(secret);
             var cipher = new byte[plainBytes.Length];
@@ -150,6 +153,9 @@ namespace SimpleDatabaseReplicator.Util
         /// </summary>
         public static string UnprotectWithOsKey(string protectedSecret)
         {
+            if (!OperatingSystem.IsWindows())
+                throw new PlatformNotSupportedException("Automatic unlock is available only on Windows.");
+
             var raw = ProtectedData.Unprotect(
                 Convert.FromBase64String(protectedSecret),
                 OsSecretEntropy,

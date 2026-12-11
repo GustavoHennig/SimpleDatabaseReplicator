@@ -59,49 +59,29 @@ namespace SimpleDatabaseReplicator.Util
 
         public static void ConfigureFirstUse(string masterPassword, bool rememberPassword)
         {
-            var settings = Settings.Default;
-            settings.Crypto ??= new SettingsCryptoConfig();
-            if (string.IsNullOrWhiteSpace(settings.Crypto.KdfSaltBase64))
-                settings.Crypto.KdfSaltBase64 = Convert.ToBase64String(SecretsCrypto.GenerateSalt());
+            if (Settings.Default.IsCryptoConfigured())
+                throw new InvalidOperationException("Startup protection is already configured.");
+            if (!rememberPassword && string.IsNullOrWhiteSpace(masterPassword))
+                throw new InvalidOperationException("Enter a master password.");
 
-            settings.Crypto.KdfIterations = Math.Max(settings.Crypto.KdfIterations, SecretsCrypto.DefaultKdfIterations);
-            var salt = Convert.FromBase64String(settings.Crypto.KdfSaltBase64);
-
-            string keyMaterial;
-            if (rememberPassword)
+            var material = string.IsNullOrWhiteSpace(masterPassword) ? Guid.NewGuid().ToString("N") : masterPassword;
+            var salt = SecretsCrypto.GenerateSalt();
+            var crypto = new SettingsCryptoConfig
             {
-                settings.Crypto.ProtectionMode = SettingsProtectionMode.SavedAutoUnlock;
-                if (string.IsNullOrWhiteSpace(masterPassword))
-                {
-                    // Convenience option without a password: a random secret derives the
-                    // key and is OS-protected, so the application unlocks itself. The
-                    // secret only opens on the device that created it.
-                    var autoUnlockSecret = Guid.NewGuid().ToString("N");
-                    settings.Crypto.ProtectedAutoUnlockSecret = SecretsCrypto.ProtectWithOsKey(autoUnlockSecret);
-                    keyMaterial = autoUnlockSecret;
-                }
-                else
-                {
-                    // The master password itself is stored OS-protected: the device still
-                    // unlocks automatically, and typing the same password recovers the
-                    // secrets when the OS key cannot be opened (another device or user).
-                    settings.Crypto.ProtectedAutoUnlockSecret = SecretsCrypto.ProtectWithOsKey(masterPassword);
-                    keyMaterial = masterPassword;
-                }
-            }
-            else
+                KdfSaltBase64 = Convert.ToBase64String(salt),
+                ProtectionMode = rememberPassword ? SettingsProtectionMode.SavedAutoUnlock : SettingsProtectionMode.UserPassword,
+                ProtectedAutoUnlockSecret = rememberPassword ? SecretsCrypto.ProtectWithOsKey(material) : null
+            };
+            var key = SecretsCrypto.DeriveEncryptionKey(material, salt, crypto.KdfIterations);
+            try
             {
-                if (string.IsNullOrWhiteSpace(masterPassword))
-                    throw new InvalidOperationException("Enter a master password or enable the option to remember it on this device.");
-
-                settings.Crypto.ProtectionMode = SettingsProtectionMode.UserPassword;
-                settings.Crypto.ProtectedAutoUnlockSecret = null;
-                keyMaterial = masterPassword;
+                Settings.SaveProtection(crypto, key);
             }
-
-            var key = SecretsCrypto.DeriveEncryptionKey(keyMaterial, salt, settings.Crypto.KdfIterations);
-            SecretsCrypto.SetSessionKey(key);
-            Settings.Save();
+            catch
+            {
+                CryptographicOperations.ZeroMemory(key);
+                throw;
+            }
         }
 
         public static void ChangeStartupProtection(string masterPassword, bool rememberPassword)
@@ -214,6 +194,12 @@ namespace SimpleDatabaseReplicator.Util
                     return false;
                 }
 
+                if (!OperatingSystem.IsWindows())
+                {
+                    error = "Automatic unlock requires Windows.";
+                    return false;
+                }
+
                 Unlock(crypto.ProtectedAutoUnlockSecret, crypto, viaOsKey: true);
                 return true;
             }
@@ -267,8 +253,7 @@ namespace SimpleDatabaseReplicator.Util
                 !string.Equals(crypto.ProtectionMode, SettingsProtectionMode.SavedAutoUnlock, StringComparison.Ordinal))
                 return;
 
-            crypto.ProtectedAutoUnlockSecret = SecretsCrypto.ProtectWithOsKey(masterPassword);
-            Settings.Save();
+            ChangeStartupProtection(masterPassword, rememberPassword: true);
         }
 
         /// <summary>
@@ -277,22 +262,7 @@ namespace SimpleDatabaseReplicator.Util
         /// key can no longer be opened and no password derives their key); protection is
         /// disabled until the next first-use configuration.
         /// </summary>
-        public static void ResetProtection()
-        {
-            SecretsCrypto.ClearSessionKey();
-
-            var settings = Settings.Default;
-            foreach (var connection in settings.Connections)
-                connection.ConnectionString = "";
-            foreach (var task in settings.ReplicationTasks)
-            {
-                task.ConnectionStringSource = "";
-                task.ConnectionStringDestination = "";
-            }
-
-            settings.Crypto = null;
-            Settings.Save();
-        }
+        public static void ResetProtection() => Settings.ResetProtection();
 
         private static void Unlock(string keyMaterial, SettingsCryptoConfig crypto, bool viaOsKey)
         {

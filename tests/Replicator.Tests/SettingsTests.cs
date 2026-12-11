@@ -48,6 +48,74 @@ public sealed class SettingsTests
         }
     }
 
+    [TestMethod]
+    public void EmptyProtectedSettingsStillRejectAWrongPassword()
+    {
+        using var files = new IsolatedSettings();
+        MasterPasswordBootstrapService.ConfigureFirstUse("correct", false);
+        SecretsCrypto.ClearSessionKey();
+        Settings.Load();
+
+        Assert.IsFalse(MasterPasswordBootstrapService.TryUnlockWithPassword("wrong", out _));
+        Assert.IsFalse(SecretsCrypto.IsUnlocked);
+        Assert.IsTrue(MasterPasswordBootstrapService.TryUnlockWithPassword("correct", out var error), error);
+    }
+
+    [TestMethod]
+    public void DamagedCredentialDoesNotLeaveEarlierConnectionsDecrypted()
+    {
+        using var files = new IsolatedSettings();
+        Settings.Default.Connections.Add(new StoredConnection { ConnectionString = "first secret" });
+        Settings.Default.Connections.Add(new StoredConnection { ConnectionString = "second secret" });
+        MasterPasswordBootstrapService.ConfigureFirstUse("correct", false);
+        SecretsCrypto.ClearSessionKey();
+        Settings.Load();
+        Settings.Default.Crypto.KeyCheck = null; // Existing files predate password verification.
+        var encrypted = Settings.Default.Connections[0].ConnectionString;
+        StringAssert.StartsWith(encrypted, SecretsCrypto.EncryptedPrefix);
+        var second = Settings.Default.Connections[1].ConnectionString;
+        Settings.Default.Connections[1].ConnectionString = SecretsCrypto.EncryptedPrefix + "invalid!";
+
+        Assert.IsFalse(MasterPasswordBootstrapService.TryUnlockWithPassword("correct", out _));
+        Assert.AreEqual(encrypted, Settings.Default.Connections[0].ConnectionString);
+        Assert.IsFalse(SecretsCrypto.IsUnlocked);
+        Settings.Default.Connections[1].ConnectionString = second;
+        Assert.IsTrue(MasterPasswordBootstrapService.TryUnlockWithPassword("correct", out var error), error);
+        Assert.AreEqual("first secret", Settings.Default.Connections[0].ConnectionString);
+    }
+
+    [TestMethod]
+    public void FailedProtectionChangesPreserveTheLiveSession()
+    {
+        using var files = new IsolatedSettings();
+        var connection = new StoredConnection { ConnectionString = "saved secret" };
+        Settings.Default.Connections.Add(connection);
+        var path = Settings.SettingsFile;
+        Settings.SettingsFile = files.Directory.FullName;
+
+        ExpectWriteFailure(() => MasterPasswordBootstrapService.ConfigureFirstUse("correct", false));
+        Assert.IsFalse(SecretsCrypto.IsUnlocked);
+        Assert.IsNull(Settings.Default.Crypto);
+
+        Settings.SettingsFile = path;
+        MasterPasswordBootstrapService.ConfigureFirstUse("correct", false);
+        Settings.SettingsFile = files.Directory.FullName;
+        ExpectWriteFailure(MasterPasswordBootstrapService.ResetProtection);
+        Assert.IsTrue(SecretsCrypto.IsUnlocked);
+        Assert.IsTrue(Settings.Default.IsCryptoConfigured());
+        Assert.AreEqual("saved secret", connection.ConnectionString);
+    }
+
+    private static void ExpectWriteFailure(Action action)
+    {
+        try
+        {
+            action();
+            Assert.Fail("Moving a settings file over a directory must fail.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
     private sealed class IsolatedSettings : IDisposable
     {
         private readonly Settings previous = Settings.Default;
@@ -63,6 +131,7 @@ public sealed class SettingsTests
 
         public void Dispose()
         {
+            SecretsCrypto.ClearSessionKey();
             Settings.Default = previous;
             Settings.SettingsFile = previousFile;
             Directory.Delete(recursive: true);

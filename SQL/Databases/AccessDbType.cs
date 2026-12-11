@@ -48,7 +48,10 @@ namespace SimpleDatabaseReplicator.SQL.Databases
 
         public override System.Data.Common.DbConnection BuildConnection(string connectionString)
         {
-           return new System.Data.OleDb.OleDbConnection(connectionString);
+            if (!OperatingSystem.IsWindows())
+                throw new PlatformNotSupportedException("Access connections require Windows.");
+
+            return new System.Data.OleDb.OleDbConnection(connectionString);
         }
     }
 }

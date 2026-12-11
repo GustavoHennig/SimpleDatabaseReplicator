@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -70,9 +70,34 @@ namespace SimpleDatabaseReplicator.Util
         {
             lock (SaveLock)
             {
+                crypto.KeyCheck = SecretsCrypto.EncryptSecret("v1", KeyCheckContext, key);
                 WriteSettings(Default, crypto, key);
                 Default.Crypto = crypto;
                 SecretsCrypto.SetSessionKey(key);
+            }
+        }
+
+        internal static void ResetProtection()
+        {
+            lock (SaveLock)
+            {
+                var draft = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(Default));
+                draft.ClearCredentials();
+                WriteSettings(draft);
+                Default.ClearCredentials();
+                SecretsCrypto.ClearSessionKey();
+            }
+        }
+
+        private void ClearCredentials()
+        {
+            Crypto = null;
+            foreach (var connection in Connections)
+                connection.ConnectionString = "";
+            foreach (var task in ReplicationTasks)
+            {
+                task.ConnectionStringSource = "";
+                task.ConnectionStringDestination = "";
             }
         }
 
@@ -303,18 +328,29 @@ namespace SimpleDatabaseReplicator.Util
             if (!IsCryptoConfigured())
                 return;
 
-            foreach (var connection in Connections)
-                connection.ConnectionString = SecretsCrypto.DecryptSecret(
-                    connection.ConnectionString, Aad($"Connection.{connection.Id}", "ConnectionString"));
+            if (Crypto.KeyCheck != null &&
+                (!Crypto.KeyCheck.StartsWith(SecretsCrypto.EncryptedPrefix, StringComparison.Ordinal) ||
+                 SecretsCrypto.DecryptSecret(Crypto.KeyCheck, KeyCheckContext) != "v1"))
+                throw new System.Security.Cryptography.CryptographicException("Invalid password verification data.");
 
-            foreach (var task in ReplicationTasks)
+            // Authenticate every field before exposing any plaintext to the running application.
+            var connections = Connections.Select(connection => (connection, value: SecretsCrypto.DecryptSecret(
+                connection.ConnectionString, Aad($"Connection.{connection.Id}", "ConnectionString")))).ToList();
+            var tasks = ReplicationTasks.Select(task => (task,
+                source: SecretsCrypto.DecryptSecret(task.ConnectionStringSource ?? "", Aad($"Task.{task.Uid}", "ConnectionStringSource")),
+                target: SecretsCrypto.DecryptSecret(task.ConnectionStringDestination ?? "", Aad($"Task.{task.Uid}", "ConnectionStringDestination"))))
+                .ToList();
+
+            foreach (var (connection, value) in connections)
+                connection.ConnectionString = value;
+            foreach (var (task, source, target) in tasks)
             {
-                task.ConnectionStringSource = SecretsCrypto.DecryptSecret(
-                    task.ConnectionStringSource ?? "", Aad($"Task.{task.Uid}", "ConnectionStringSource"));
-                task.ConnectionStringDestination = SecretsCrypto.DecryptSecret(
-                    task.ConnectionStringDestination ?? "", Aad($"Task.{task.Uid}", "ConnectionStringDestination"));
+                task.ConnectionStringSource = source;
+                task.ConnectionStringDestination = target;
             }
         }
+
+        private const string KeyCheckContext = "SimpleDatabaseReplicator.Settings.KeyCheck";
 
         private static string Aad(string scope, string field)
         {

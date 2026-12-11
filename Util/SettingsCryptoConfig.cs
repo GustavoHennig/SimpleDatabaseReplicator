@@ -18,6 +18,8 @@ namespace SimpleDatabaseReplicator.Util
     {
         public int Version { get; set; } = 1;
         public string ProtectionMode { get; set; } = SettingsProtectionMode.UserPassword;
+        // Authenticates the password even when no connection strings have been saved yet.
+        public string KeyCheck { get; set; }
         public string KdfSaltBase64 { get; set; } = "";
         public int KdfIterations { get; set; } = SecretsCrypto.DefaultKdfIterations;
 
