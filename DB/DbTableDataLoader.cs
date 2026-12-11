@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Copyright 2006-2018 Gustavo Augusto Hennig
  * 
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,155 +13,211 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
-using SimpleDatabaseReplicator.SQL;
 using SqlKata;
-using SqlKata.Execution;
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Data;
-using System.Diagnostics;
 using System.Linq;
-using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 
 namespace SimpleDatabaseReplicator.DB
 {
-    class DbTableDataLoader : DbTaskRunner
+    internal sealed class DbTableDataLoader(DbCon connection)
     {
-
-        public DbTableDataLoader(DbCon dbConnection, MessageHandler messageHandler) : base(dbConnection, messageHandler)
+        public Table Load(TableInfo table, TableReadWindow window, string filter, CancellationToken cancellationToken)
         {
+            var query = SelectTable(table, filter);
+            if (window.RangeColumn != null)
+            {
+                ReplicationColumnTypes.ValidateKeys(table, new[] { window.RangeColumn });
+                query.WhereBetween(window.RangeColumn, window.FirstKey, window.LastKey);
+            }
+
+            if (window.Limit > 0)
+            {
+                var order = ReplicationColumnTypes.GetEffectiveKeys(table)
+                    .Prepend(table.ColumnOrderByName)
+                    .Where(column => !string.IsNullOrWhiteSpace(column))
+                    .Distinct(StringComparer.Ordinal);
+                query.OrderBy(order.ToArray()).Limit(window.Limit).Offset(window.Offset);
+            }
+
+            var result = new Table(table);
+            ReadRows(query, result, cancellationToken);
+            LoadIdentity(result);
+            return result;
         }
 
-        public Table LoadTableData(TableInfo table,
-                                   TableInfo sourceTableForDDLComparison,
-                                   string columnKeyName,
-                                   string columnOrderByName,
-                                   long minValue,
-                                   long maxValue,
-                                   string retrieveDataCondition,
-                                   int limit,
-                                   long offset,
-                                   CancellationToken cancellationToken,
-                                   bool applyKeyRange = false)
+        public Table LoadMatching(TableInfo table, Table source, CancellationToken cancellationToken)
         {
+            var result = new Table(table);
+            if (source.Data.Count == 0)
+                return result;
 
-            //SqlConnection con = new SqlConnection(ConnectionString);
+            var keys = ReplicationColumnTypes.GetEffectiveKeys(table);
+            var rowsPerQuery = Math.Max(1, Math.Min(200, 900 / keys.Count));
+            foreach (var rows in source.Data.Values.Chunk(rowsPerQuery))
+            {
+                var query = SelectTable(table, null);
+                if (keys.Count == 1)
+                {
+                    var key = keys[0];
+                    query.WhereIn(key, rows.Select(row => row.Data[key].Value));
+                }
+                else
+                {
+                    foreach (var row in rows)
+                    {
+                        query.OrWhere(group =>
+                        {
+                            foreach (var key in keys)
+                                group.Where(key, row.Data[key].Value);
+                            return group;
+                        });
+                    }
+                }
+                ReadRows(query, result, cancellationToken);
+            }
 
+            if (result.Data.Keys.Any(key => !source.Data.ContainsKey(key)))
+                throw new InvalidOperationException(
+                    $"The destination uses different matching rules or key types for table '{table.FormattedTableName}'.");
 
-            //SqlCommand com;
+            LoadIdentity(result);
+            return result;
+        }
 
-            Table tb = new Table(table);
+        public void ValidateBatchKeys(TableInfo table, string rangeColumn, string filter, CancellationToken cancellationToken)
+        {
+            var keys = ReplicationColumnTypes.GetEffectiveKeys(table);
+            if (keys.Count == 0)
+                throw new InvalidOperationException($"Table '{table.FormattedTableName}' needs a replication key.");
 
+            var required = rangeColumn == null ? keys : keys.Append(rangeColumn).Distinct(StringComparer.Ordinal);
+            var nulls = SelectTable(table, filter).SelectRaw("1").Where(group =>
+            {
+                foreach (var key in required)
+                    group.OrWhereNull(key);
+                return group;
+            }).Limit(1);
+            if (HasRows(nulls, cancellationToken))
+                throw new InvalidOperationException($"Table '{table.FormattedTableName}' has a NULL matching key or range value.");
+
+            var duplicates = SelectTable(table, filter).Select(keys.ToArray()).GroupBy(keys.ToArray())
+                .HavingRaw("COUNT(*) > 1").Limit(1);
+            if (HasRows(duplicates, cancellationToken))
+                throw DuplicateKey(table, keys);
+        }
+
+        public long? FindNextRangeStart(TableInfo table, string column, string filter, long? after,
+            CancellationToken cancellationToken)
+        {
+            var query = SelectTable(table, filter).Select(column).WhereNotNull(column).OrderBy(column).Limit(1);
+            if (after.HasValue)
+                query.Where(column, ">", after.Value);
+
+            using var reader = Execute(query, cancellationToken);
+            if (!reader.Read())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return null;
+            }
+
+            var value = reader.GetValue(0);
+            if (value is sbyte or byte or short or ushort or int or uint or long)
+                return Convert.ToInt64(value);
+            if (value is decimal number && number == decimal.Truncate(number) &&
+                number >= long.MinValue && number <= long.MaxValue)
+                return (long)number;
+
+            throw new InvalidOperationException($"Range column '{column}' must contain signed 64-bit integers.");
+        }
+
+        private bool HasRows(Query query, CancellationToken cancellationToken)
+        {
+            using var reader = Execute(query, cancellationToken);
+            bool hasRows = reader.Read();
+            cancellationToken.ThrowIfCancellationRequested();
+            return hasRows;
+        }
+
+        private void ReadRows(Query query, Table result, CancellationToken cancellationToken)
+        {
             try
             {
-                if (sourceTableForDDLComparison != null)
+                using var reader = Execute(query, cancellationToken);
+                var table = result.TableInfo;
+                var keys = ReplicationColumnTypes.GetEffectiveKeys(table);
+                result.PostgresColumnTypes = ReplicationColumnTypes.ReadTypes(reader, table, keys);
+                var columnNames = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
+
+                while (reader.Read())
                 {
-                    //TODO:
-                    //if (!db.TableExists(table.TableName))
-                    //{
-                    //    db.Ddl.CreateTable(sourceTableForDDLComparison);
-                    //}
-                }
-
-
-                var db = new QueryFactory(dbConnection.DB, dbType.KataCompiler);
-                Query query = db.Query($"{table.TableSchema}.{table.TableName}");
-
-
-                //SqlQueryBuilder query = new SqlQueryBuilder(dbType).Select().From(table.TableName);
-
-                if (!string.IsNullOrWhiteSpace(retrieveDataCondition))
-                {
-                    query = query.Where(retrieveDataCondition);
-                }
-                // An explicit range may start below zero; the batching range keeps its
-                // positive-id convention when no explicit range was given.
-                bool hasKeyRange = applyKeyRange || (minValue > -1 && maxValue > 0);
-                if (!string.IsNullOrWhiteSpace(columnKeyName) && hasKeyRange && !columnKeyName.Contains(','))
-                {
-                    query = query.WhereBetween(columnKeyName, minValue, maxValue);
-                }
-                if (limit > 0 && offset > -1)
-                {
-                    query = query.Limit(limit).Offset(offset);
-                }
-
-                if (!string.IsNullOrWhiteSpace(columnOrderByName))
-                {
-                    query = query.OrderBy(columnOrderByName);
-                }
-
-                string sql1 = dbType.KataCompiler.Compile(query).ToString();
-
-                cancellationToken.ThrowIfCancellationRequested();
-                using (IDataReader dr = dbConnection.ExecuteDataReader(sql1, cancellationToken))
-                {
-                    tb.PostgresColumnTypes = ReplicationColumnTypes.ReadTypes(dr, table,
-                        ReplicationColumnTypes.GetEffectiveKeys(table).Append(columnKeyName));
-
-                    var columnNames = new string[dr.FieldCount];
-                    for (int i = 0; i < columnNames.Length; i++)
-                        columnNames[i] = dr.GetName(i);
-                    var keys = ReplicationColumnTypes.GetEffectiveKeys(table);
-
-                    while (dr.Read())
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-
-                        var row = new TableRow(columnNames.Length);
-
-                        for (int i = 0; i < columnNames.Length; i++)
-                        {
-                            object dbValue = dr.GetValue(i);
-                            if (dbValue == DBNull.Value)
-                            {
-                                dbValue = null;
-                            }
-                            row.Data.Add(columnNames[i], new DataObjects.TableCell(dbValue));
-                        }
-
-                        row.BuildCompositeKey(keys);
-                        if (!tb.Data.TryAdd(row.KeyValue, row))
-                        {
-                            throw new InvalidOperationException(
-                                $"Table '{table.FormattedTableName}' returned a duplicate key. " +
-                                $"Verify that the configured key ({string.Join(", ", keys)}) identifies a single row.");
-                        }
-
-                    }
-
-                    // Command.Cancel can end the result set without an exception; never
-                    // return a partially read table as if it were complete.
                     cancellationToken.ThrowIfCancellationRequested();
-
-                    if (table.EnableIdentitySync)
+                    var row = new TableRow(columnNames.Length);
+                    for (int index = 0; index < columnNames.Length; index++)
                     {
-                        foreach (TableColumn rf2 in table.Columns)
-                        {
-                            if (rf2.IsAutoIncrement)
-                            {
-
-
-                                table.IdentityName = Convert.ToString(dbConnection.ExecuteScalar(dbType.GetSequenceName(table.TableName, rf2.Name)));
-                                table.IdentityValue = Convert.ToInt64(dbConnection.ExecuteScalar(dbType.GetIdentityCommand(table.IdentityName)));
-
-                                break;
-                            }
-                        }
+                        object value = reader.GetValue(index);
+                        row.Data.Add(columnNames[index], new DataObjects.TableCell(value == DBNull.Value ? null : value));
                     }
+
+                    row.BuildCompositeKey(keys);
+                    if (!result.Data.TryAdd(row.KeyValue, row))
+                        throw DuplicateKey(table, keys);
                 }
+
+                // Some providers stop the reader without throwing after a cancellation.
+                cancellationToken.ThrowIfCancellationRequested();
             }
             catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
-                // A cancelled command surfaces as a provider error; report it as cancellation.
                 cancellationToken.ThrowIfCancellationRequested();
                 throw;
             }
-            return tb;
         }
 
+        private void LoadIdentity(Table result)
+        {
+            var table = result.TableInfo;
+            if (!table.EnableIdentitySync)
+                return;
+
+            var column = table.Columns.FirstOrDefault(column => column.IsAutoIncrement);
+            if (column == null)
+                return;
+
+            var dialect = connection.DbConnectionInfo.DbType;
+            result.IdentityName = Convert.ToString(connection.ExecuteScalar(dialect.GetSequenceName(table.TableName, column.Name)));
+            if (!string.IsNullOrWhiteSpace(result.IdentityName))
+                result.IdentityValue = Convert.ToInt64(connection.ExecuteScalar(dialect.GetIdentityCommand(result.IdentityName)));
+        }
+
+        private IDataReader Execute(Query query, CancellationToken cancellationToken) =>
+            connection.ExecuteDataReader(connection.DbConnectionInfo.DbType.KataCompiler.Compile(query), cancellationToken);
+
+        private static Query SelectTable(TableInfo table, string filter)
+        {
+            var name = string.IsNullOrEmpty(table.TableSchema) ? table.TableName : $"{table.TableSchema}.{table.TableName}";
+            var query = new Query(name);
+            if (string.IsNullOrWhiteSpace(filter))
+                return query;
+
+            var condition = filter.Trim();
+            if (condition.StartsWith("where", StringComparison.OrdinalIgnoreCase) &&
+                (condition.Length == 5 || char.IsWhiteSpace(condition[5])))
+                condition = condition[5..].Trim();
+            if (condition.Length == 0)
+                throw new InvalidOperationException("The row filter must contain a SQL predicate.");
+
+            // Job filters are user-authored SQL in the source provider's dialect.
+            return query.WhereRaw("(" + condition + ")");
+        }
+
+        private static InvalidOperationException DuplicateKey(TableInfo table, IReadOnlyList<string> keys) =>
+            new($"Table '{table.FormattedTableName}' returned a duplicate key. " +
+                $"Verify that ({string.Join(", ", keys)}) identifies a single row.");
     }
+
+    internal readonly record struct TableReadWindow(
+        string RangeColumn = null, long FirstKey = 0, long LastKey = 0, int Limit = 0, long Offset = 0);
 }

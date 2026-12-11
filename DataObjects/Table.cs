@@ -24,6 +24,8 @@ namespace SimpleDatabaseReplicator
     {
         public TableInfo TableInfo { get; set; }
         internal Dictionary<string, Npgsql.PostgresTypes.PostgresType> PostgresColumnTypes { get; set; } = new(StringComparer.Ordinal);
+        internal string IdentityName { get; set; }
+        internal long IdentityValue { get; set; }
         public Dictionary<string, TableRow> Data = new Dictionary<string, TableRow>();
         public Table(TableInfo tableInfo)
         {

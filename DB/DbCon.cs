@@ -166,6 +166,9 @@ namespace SimpleDatabaseReplicator.DB
             return ExecuteReader(sql, System.Data.CommandBehavior.KeyInfo | CommandBehavior.SequentialAccess, cancellationToken);
         }
 
+        internal IDataReader ExecuteDataReader(SqlKata.SqlResult query, CancellationToken cancellationToken) =>
+            ExecuteReader(query.Sql, CommandBehavior.SequentialAccess, cancellationToken, query.NamedBindings);
+
         /// <summary>
         /// Must be disposed. Same timeout and cancellation as <see cref="ExecuteDataReader"/>,
         /// for queries on the catalogs: without the key lookup of CommandBehavior.KeyInfo, which
@@ -177,9 +180,10 @@ namespace SimpleDatabaseReplicator.DB
             return ExecuteReader(sql, CommandBehavior.Default, cancellationToken);
         }
 
-        private IDataReader ExecuteReader(string sql, CommandBehavior behavior, CancellationToken cancellationToken)
+        private IDataReader ExecuteReader(string sql, CommandBehavior behavior, CancellationToken cancellationToken,
+            IReadOnlyDictionary<string, object> parameters = null)
         {
-
+            cancellationToken.ThrowIfCancellationRequested();
             CheckConnection();
             IDbCommand com = CreateCommand(sql);
             //SqlDataReader dr = com.ExecuteReader(System.Data.CommandBehavior.KeyInfo);
@@ -205,6 +209,16 @@ namespace SimpleDatabaseReplicator.DB
 
             try
             {
+                if (parameters != null)
+                {
+                    foreach (var (name, value) in parameters)
+                    {
+                        var parameter = com.CreateParameter();
+                        parameter.ParameterName = name;
+                        parameter.Value = value ?? DBNull.Value;
+                        com.Parameters.Add(parameter);
+                    }
+                }
                 return new CancellableDataReader(
                     com.ExecuteReader(behavior),
                     com, registration);

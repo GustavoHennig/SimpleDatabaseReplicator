@@ -1,11 +1,12 @@
 using SimpleDatabaseReplicator.DB;
+using SimpleDatabaseReplicator.SQL.Databases;
+using SimpleDatabaseReplicator.Util;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
-using System.Threading.Tasks;
-
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace SimpleDatabaseReplicator
 {
@@ -14,40 +15,36 @@ namespace SimpleDatabaseReplicator
         public delegate void TaskProgress(double value, double max);
         public delegate void TaskEvent(ReplicationTaskInfo source, string message);
 
-        private readonly MessageHandler _messageHandler;
+        private readonly MessageHandler messageHandler;
 
         public Replicator(MessageHandler messageHandler)
         {
-            _messageHandler = messageHandler;
+            this.messageHandler = messageHandler;
         }
 
         public void Replicate(ReplicationTaskInfo job, CancellationToken cancellationToken)
         {
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 job.IsRunning = true;
 
-                var sourceConnectionInfo = ResolveConnection(job.SourceConnectionId, job.ConnectionStringSource, job.DbProviderSource);
-                var destinationConnectionInfo = ResolveConnection(job.DestinationConnectionId, job.ConnectionStringDestination, job.DbProviderDestination);
+                using var source = DbCon.Create(ResolveConnection(job.SourceConnectionId, job.ConnectionStringSource, job.DbProviderSource));
+                using var destination = DbCon.Create(ResolveConnection(job.DestinationConnectionId, job.ConnectionStringDestination, job.DbProviderDestination));
+                var tables = job.SourceTables.Where(table => table.Checked).ToList();
+                for (int index = 0; index < tables.Count; index++)
+                    ExecuteTableReplication(job, tables[index], source, destination, index + 1, tables.Count, cancellationToken);
 
-                int totalTables = job.SourceTables.Count(w => w.Checked);
-                int curTable = 1;
-
-                using (var dbSource = DbCon.Create(sourceConnectionInfo))
-                using (var dbDest = DbCon.Create(destinationConnectionInfo))
-                {
-                    foreach (var table in job.SourceTables.Where(w => w.Checked))
-                    {
-                        curTable = ExecuteTableReplication(job, totalTables, curTable, dbSource, dbDest, table, cancellationToken);
-                    }
-                }
-
-                _messageHandler.SendStatus("Finished", job);
+                messageHandler.SendStatus("Finished", job);
             }
-            catch (Exception e)
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
-                _messageHandler.SendError(e.Message, job);
-                _messageHandler.SendStatus("Error " + e.Message, job);
+                messageHandler.SendStatus("Cancelled", job);
+            }
+            catch (Exception error)
+            {
+                messageHandler.SendError(error.Message, job);
+                messageHandler.SendStatus("Error " + error.Message, job);
             }
             finally
             {
@@ -56,109 +53,105 @@ namespace SimpleDatabaseReplicator
             }
         }
 
-        private int ExecuteTableReplication(ReplicationTaskInfo job, int totalTables, int curTable, DbCon dbSource, DbCon dbDest, TableInfo table, CancellationToken cancellationToken)
+        private void ExecuteTableReplication(ReplicationTaskInfo job, TableInfo table, DbCon source, DbCon destination,
+            int tableNumber, int totalTables, CancellationToken cancellationToken)
         {
-            if (table.SynchronizationMode == TableInfo.SyncMode.ByIdRange)
-                ValidateRangeKeys(table, table.ColumnKeyName, dbSource, dbDest, cancellationToken);
-            var syncParams = InitializeSyncParameters(table, dbSource);
-            bool workDoneForThisTable = table.SynchronizationMode == TableInfo.SyncMode.AllAtOnce;
+            var sourceLoader = new DbTableDataLoader(source);
+            var targetLoader = new DbTableDataLoader(destination);
+            string filter = job.RetrieveDataCondition;
 
-            do
+            foreach (var window in ReadWindows(table, sourceLoader, filter, cancellationToken))
             {
-                UpdateSyncRanges(table, ref syncParams);
+                string scope = window.RangeColumn != null
+                    ? $" [{window.FirstKey}–{window.LastKey}]"
+                    : window.Limit > 0 ? $" [offset {window.Offset}]" : "";
+                messageHandler.SendStatus($"Table {tableNumber} of {totalTables} - Loading {table.TableName}{scope}", job);
+                var watch = Stopwatch.StartNew();
 
-                LogSyncStatus(job, totalTables, curTable, table, syncParams);
-
-                var sw = Stopwatch.StartNew();
-                
-                // Load tables in parallel
-                var tableData = LoadSourceAndDestinationTables(job, table, dbSource, dbDest, syncParams, cancellationToken);
-                Table sourceTable = tableData.SourceTable;
-                Table destTable = tableData.DestinationTable;
-
-                if (!workDoneForThisTable && sourceTable.Data.Count == 0)
+                Table sourceRows;
+                Table targetRows;
+                if (table.SynchronizationMode == TableInfo.SyncMode.AllAtOnce && string.IsNullOrWhiteSpace(filter))
                 {
-                    workDoneForThisTable = CheckIfWorkDoneForTable(table, syncParams);
+                    (sourceRows, targetRows) = ReadPair(
+                        sourceLoader, targetLoader, table, window, null, cancellationToken);
+                }
+                else
+                {
+                    // A destination page can contain different keys even if it has the same offset.
+                    sourceRows = sourceLoader.Load(table, window, filter, cancellationToken);
+                    if (sourceRows.Data.Count == 0 && window.Limit > 0)
+                        break;
+                    targetRows = targetLoader.LoadMatching(table, sourceRows, cancellationToken);
                 }
 
-                LogSyncProgress(job, sw);
+                int rowCount = sourceRows.Data.Count;
+                messageHandler.SendStatus($"({watch.Elapsed.TotalSeconds:F1}s) Syncing…", job, true);
+                var writer = new DbSyncRunner(destination, messageHandler) { OnProgress = job.OnProgress };
+                writer.ExecuteInstructions(sourceRows, targetRows, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
 
-                // Execute Synchronization
-                SynchronizeTables(job, sourceTable, destTable, dbDest, syncParams, cancellationToken);
-                if(cancellationToken.IsCancellationRequested){
-                    throw new OperationCanceledException("Replication was cancelled.");
-                }
-            } while (!workDoneForThisTable);
+                if (window.Limit > 0 && rowCount < window.Limit)
+                    break;
+            }
 
-            return curTable + 1;
+            job.OnProgress(100, 100);
         }
 
-        public ReplicationPreviewResult Preview(ReplicationTaskInfo job, TableInfo selectedTable, SyncParameters syncParameters, CancellationToken cancellationToken)
+        public ReplicationPreviewResult Preview(ReplicationTaskInfo job, TableInfo selectedTable, SyncParameters parameters,
+            CancellationToken cancellationToken)
         {
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 job.IsRunning = true;
-
-                var sourceConnectionInfo = ResolveConnection(job.SourceConnectionId, job.ConnectionStringSource, job.DbProviderSource);
-                var destinationConnectionInfo = ResolveConnection(job.DestinationConnectionId, job.ConnectionStringDestination, job.DbProviderDestination);
-
-                TableLoadResult tableData;
-
-                using (var dbSource = DbCon.Create(sourceConnectionInfo))
-                using (var dbDest = DbCon.Create(destinationConnectionInfo))
+                Table sourceRows;
+                Table targetRows;
+                using (var source = DbCon.Create(ResolveConnection(job.SourceConnectionId, job.ConnectionStringSource, job.DbProviderSource)))
+                using (var target = DbCon.Create(ResolveConnection(job.DestinationConnectionId, job.ConnectionStringDestination, job.DbProviderDestination)))
                 {
-                    _messageHandler.SendStatus($"Loading table: {selectedTable.TableName} from source...", job);
+                    var sourceLoader = new DbTableDataLoader(source);
+                    var targetLoader = new DbTableDataLoader(target);
+                    var window = GetPreviewWindow(selectedTable, parameters);
+                    messageHandler.SendStatus($"Loading table: {selectedTable.TableName}…", job);
 
-                    if (selectedTable.SynchronizationMode == TableInfo.SyncMode.ByIdRange || syncParameters.HasKeyRange)
-                        ValidateRangeKeys(selectedTable, syncParameters.KeyField ?? selectedTable.ColumnKeyName,
-                            dbSource, dbDest, cancellationToken);
-                    // An explicit range replaces the job's batching window.
-                    var syncParams = syncParameters.HasKeyRange
-                        ? new SyncParameters
-                        {
-                            CurMinId = syncParameters.CurMinId,
-                            CurMaxId = syncParameters.CurMaxId,
-                            HasKeyRange = true,
-                            KeyField = syncParameters.KeyField,
-                            Offset = -1
-                        }
-                        : InitializeSyncParameters(selectedTable, dbSource);
-                    if (!syncParams.HasKeyRange)
-                        UpdateSyncRanges(selectedTable, ref syncParams);
-
-                    // Load tables using the same method as replication
-                    tableData = LoadSourceAndDestinationTables(job, selectedTable, dbSource, dbDest, syncParams, cancellationToken);
+                    if (selectedTable.ComparisonMode == TableComparisonMode.Update &&
+                        (window.RangeColumn != null || !string.IsNullOrWhiteSpace(job.RetrieveDataCondition)))
+                    {
+                        sourceRows = sourceLoader.Load(selectedTable, window, job.RetrieveDataCondition, cancellationToken);
+                        targetRows = targetLoader.LoadMatching(selectedTable, sourceRows, cancellationToken);
+                    }
+                    else
+                    {
+                        (sourceRows, targetRows) = ReadPair(sourceLoader, targetLoader, selectedTable, window,
+                            job.RetrieveDataCondition, cancellationToken);
+                    }
                 }
 
-                var modifiedRows = new TableComparator().SearchForObjectDifferences(
-                    tableData.SourceTable,
-                    tableData.DestinationTable,
-                    selectedTable.ComparisonMode,
-                    selectedTable.WinnerField,
-                    selectedTable.WinnerComparison,
-                    consumeRows: true,
-                    cancellationToken: cancellationToken);
+                var differences = new TableComparator().SearchForObjectDifferences(
+                    sourceRows, targetRows, selectedTable.ComparisonMode, selectedTable.WinnerField,
+                    selectedTable.WinnerComparison, consumeRows: true, cancellationToken: cancellationToken);
 
-                _messageHandler.SendStatus($"Preview complete. Found {modifiedRows.Count} differences.", job);
-
-                return new ReplicationPreviewResult { 
-                    ModifiedRows = modifiedRows,
-                    TableDestination = tableData.DestinationTable,
-                    TableSource = tableData.SourceTable
+                messageHandler.SendStatus($"Preview complete. Found {differences.Count} differences.", job);
+                return new ReplicationPreviewResult
+                {
+                    ModifiedRows = differences,
+                    TableDestination = targetRows,
+                    TableSource = sourceRows
                 };
             }
-            catch (OperationCanceledException)
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 throw;
             }
             catch (UnsupportedReplicationKeyException)
             {
                 throw;
             }
-            catch (Exception e)
+            catch (Exception error)
             {
-                _messageHandler.SendError(e.Message, job);
-                _messageHandler.SendStatus("Error " + e.Message, job);
+                messageHandler.SendError(error.Message, job);
+                messageHandler.SendStatus("Error " + error.Message, job);
                 return null;
             }
             finally
@@ -167,186 +160,78 @@ namespace SimpleDatabaseReplicator
             }
         }
 
-        #region Helper Methods
-
-        private DbConnectionInfo ResolveConnection(string connectionId, string fallbackConnStr, SQL.Databases.DbTypeEnum fallbackProvider)
-        {
-            if (!string.IsNullOrWhiteSpace(connectionId) && Guid.TryParse(connectionId, out var id))
-            {
-                var sc = Util.Settings.Default.Connections.FirstOrDefault(c => c.Id == id);
-                if (sc != null)
-                {
-                    return new DbConnectionInfo(sc.ConnectionString, sc.DbProvider);
-                }
-            }
-            return new DbConnectionInfo(fallbackConnStr, fallbackProvider);
-        }
-
-        private SyncParameters InitializeSyncParameters(TableInfo table, DbCon dbSource)
-        {
-            var result = new SyncParameters
-            {
-                CurMinId = 0,
-                CurMaxId = 0,
-                Offset = -1,
-                MaxId = 0
-            };
-
-            if (table.SynchronizationMode == TableInfo.SyncMode.ByIdRange)
-            {
-                // Disables limit/offset
-                result.Offset = -1;
-                
-                if (!string.IsNullOrWhiteSpace(table.ColumnKeyName))
-                    result.MaxId = dbSource.GetMax(table.TableSchema, table.TableName, table.ColumnKeyName);
-            }
-
-            return result;
-        }
-
-        private void UpdateSyncRanges(TableInfo table, ref SyncParameters syncParams)
-        {
-            if (table.SynchronizationMode == TableInfo.SyncMode.ByIdRange)
-            {
-                syncParams.CurMinId = syncParams.CurMaxId;
-                syncParams.CurMaxId = syncParams.CurMinId + table.SyncRangeSize;
-            }
-            else if (table.SynchronizationMode == TableInfo.SyncMode.ByLimitOffset)
-            {
-                // It will require multiple runs for a full sync
-                syncParams.Offset += table.SyncRangeSize;
-            }
-        }
-
-        private void LogSyncStatus(ReplicationTaskInfo job, int totalTables, int curTable, TableInfo table, SyncParameters syncParams)
-        {
-            if (syncParams.CurMaxId > 0)
-            {
-                _messageHandler.SendStatus($"Table {curTable} of {totalTables} - Loading {table.TableName} [{syncParams.CurMinId}-{syncParams.CurMaxId}]", job);
-            }
-            else
-            {
-                _messageHandler.SendStatus($"Table {curTable} of {totalTables} - Loading {table.TableName} [{syncParams.Offset}]", job);
-            }
-        }
-
-        private void LogSyncProgress(ReplicationTaskInfo job, Stopwatch sw)
-        {
-            _messageHandler.SendStatus($"({sw.ElapsedMilliseconds / 1000}s)", job, true);
-            _messageHandler.SendStatus($"Syncing...", job, true);
-            sw.Restart();
-        }
-
-        private bool CheckIfWorkDoneForTable(TableInfo table, SyncParameters syncParams)
-        {
-            if (table.SynchronizationMode == TableInfo.SyncMode.ByIdRange)
-            {
-                return syncParams.CurMaxId > syncParams.MaxId;
-            }
-            else if (table.SynchronizationMode == TableInfo.SyncMode.ByLimitOffset)
-            {
-                return true;
-            }
-            
-            return false;
-        }
-
-        private TableLoadResult LoadSourceAndDestinationTables(
-            ReplicationTaskInfo job, 
-            TableInfo table, 
-            DbCon dbSource, 
-            DbCon dbDest, 
-            SyncParameters syncParams,
+        private static IEnumerable<TableReadWindow> ReadWindows(TableInfo table, DbTableDataLoader source, string filter,
             CancellationToken cancellationToken)
         {
-            // Load Source Table (Async)
-            var dbSourceLoader = new DbTableDataLoader(dbSource, _messageHandler);
-            Task<Table> taskSourceTable = Task.Run(() =>
+            if (table.SynchronizationMode == TableInfo.SyncMode.AllAtOnce)
             {
-                return dbSourceLoader.LoadTableData(
-                    table, 
-                    null, 
-                    syncParams.KeyField ?? table.ColumnKeyName, 
-                    table.ColumnOrderByName, 
-                    syncParams.CurMinId, 
-                    syncParams.CurMaxId, 
-                    job.RetrieveDataCondition, 
-                    table.SyncRangeSize, 
-                    syncParams.Offset,
-                    cancellationToken,
-                    syncParams.HasKeyRange
-                );
-            }, cancellationToken);
-
-            var dbDestLoader = new DbTableDataLoader(dbDest, _messageHandler);
-            var taskDestTable = Task.Run(() => dbDestLoader.LoadTableData(
-                table, 
-                table, 
-                syncParams.KeyField ?? table.ColumnKeyName, 
-                table.ColumnOrderByName, 
-                syncParams.CurMinId, 
-                syncParams.CurMaxId, 
-                job.RetrieveDataCondition, 
-                table.SyncRangeSize, 
-                syncParams.Offset,
-                cancellationToken,
-                syncParams.HasKeyRange
-            ), cancellationToken);
-
-            // Keep both connections alive until both readers finish, including when one fails.
-            Task.WhenAll(taskSourceTable, taskDestTable).GetAwaiter().GetResult();
-
-            return new TableLoadResult
-            {
-                SourceTable = taskSourceTable.Result,
-                DestinationTable = taskDestTable.Result
-            };
-        }
-
-        private static void ValidateRangeKeys(TableInfo table, string rangeKey, DbCon source, DbCon destination,
-            CancellationToken cancellationToken)
-        {
-            // Check before MAX or WHERE can evaluate a range against an unsupported key type.
-            var keys = ReplicationColumnTypes.GetEffectiveKeys(table).Append(table.ColumnKeyName).Append(rangeKey).ToArray();
-            ReplicationColumnTypes.ValidateKeys(source, table, keys, cancellationToken);
-            ReplicationColumnTypes.ValidateKeys(destination, table, keys, cancellationToken);
-        }
-
-        private void SynchronizeTables(
-            ReplicationTaskInfo job, 
-            Table sourceTable, 
-            Table destTable, 
-            DbCon dbDest, 
-            SyncParameters syncParams,
-            CancellationToken cancellationToken)
-        {
-            var dbSyncRunner = new DbSyncRunner(dbDest, _messageHandler);
-            dbSyncRunner.OnProgress = (v, max) =>
-            {
-                job.OnProgress(CalcProgress(syncParams.CurMinId, syncParams.CurMaxId, syncParams.MaxId, v, max), 100);
-            };
-
-            dbSyncRunner.ExecuteInstructions(sourceTable, destTable, cancellationToken);
-            job.OnProgress(CalcProgress(syncParams.CurMinId, syncParams.CurMaxId, syncParams.MaxId, 100, 100), 100);
-        }
-
-        private double CalcProgress(double curMinId, double curMaxId, double maxId, double batchValue, double batchCount)
-        {
-            if (batchCount == 0)
-                batchCount = 1;
-                
-            double batchPercent = (batchValue * 100) / batchCount;
-
-            if (maxId > 0 && curMaxId > 0)
-            {
-                double partValue = curMinId;
-                batchPercent = (partValue * 100) / maxId;
+                yield return default;
+                yield break;
             }
 
-            return batchPercent;
+            int size = table.SyncRangeSize;
+            if (size <= 0)
+                throw new InvalidOperationException($"Table '{table.FormattedTableName}' needs a positive page size.");
+
+            if (table.SynchronizationMode == TableInfo.SyncMode.ByLimitOffset)
+            {
+                source.ValidateBatchKeys(table, null, filter, cancellationToken);
+                for (long offset = 0; ; offset = checked(offset + size))
+                    yield return new TableReadWindow(Limit: size, Offset: offset);
+            }
+
+            if (table.SynchronizationMode != TableInfo.SyncMode.ByIdRange || string.IsNullOrWhiteSpace(table.ColumnKeyName))
+                throw new InvalidOperationException($"Table '{table.FormattedTableName}' needs a supported read mode and range column.");
+
+            string column = table.ColumnKeyName;
+            source.ValidateBatchKeys(table, column, filter, cancellationToken);
+            long? previousEnd = null;
+            while (source.FindNextRangeStart(table, column, filter, previousEnd, cancellationToken) is long start)
+            {
+                long width = size - 1L;
+                long end = start > long.MaxValue - width ? long.MaxValue : start + width;
+                yield return new TableReadWindow(column, start, end);
+                if (end == long.MaxValue)
+                    yield break;
+                previousEnd = end;
+            }
         }
 
-        #endregion
+        private static TableReadWindow GetPreviewWindow(TableInfo table, SyncParameters parameters)
+        {
+            if (!parameters.HasKeyRange)
+                return default;
+
+            string column = parameters.KeyField ?? table.ColumnKeyName;
+            if (string.IsNullOrWhiteSpace(column) || parameters.CurMinId > parameters.CurMaxId)
+                throw new InvalidOperationException("Choose a range column and supply two ordered bounds.");
+
+            return new TableReadWindow(column, parameters.CurMinId, parameters.CurMaxId);
+        }
+
+        private static (Table Source, Table Target) ReadPair(
+            DbTableDataLoader source, DbTableDataLoader target, TableInfo table, TableReadWindow window,
+            string filter, CancellationToken cancellationToken)
+        {
+            var sourceTask = Task.Run(() => source.Load(table, window, filter, cancellationToken), cancellationToken);
+            var targetTask = Task.Run(() => target.Load(table, window, filter, cancellationToken), cancellationToken);
+
+            // Keep the connections alive until both readers finish, including when one fails.
+            Task.WhenAll(sourceTask, targetTask).GetAwaiter().GetResult();
+            return (sourceTask.Result, targetTask.Result);
+        }
+
+        private static DbConnectionInfo ResolveConnection(string connectionId, string fallback, DbTypeEnum provider)
+        {
+            if (Guid.TryParse(connectionId, out var id))
+            {
+                var stored = Settings.Default.Connections.FirstOrDefault(connection => connection.Id == id);
+                if (stored != null)
+                    return new DbConnectionInfo(stored.ConnectionString, stored.DbProvider);
+                throw new InvalidOperationException("A saved connection referenced by this job no longer exists.");
+            }
+            return new DbConnectionInfo(fallback, provider);
+        }
     }
 
     public class SyncParameters
@@ -354,16 +239,7 @@ namespace SimpleDatabaseReplicator
         public string KeyField { get; set; }
         public long CurMinId { get; set; }
         public long CurMaxId { get; set; }
-        public long Offset { get; set; }
-        public long MaxId { get; set; }
-        // True when the user supplied an explicit key range (which may be negative).
         public bool HasKeyRange { get; set; }
-    }
-
-    public class TableLoadResult
-    {
-        public Table SourceTable { get; set; }
-        public Table DestinationTable { get; set; }
     }
 
     public class ReplicationPreviewResult
@@ -371,6 +247,5 @@ namespace SimpleDatabaseReplicator
         public List<TableRow> ModifiedRows { get; set; }
         public Table TableDestination { get; set; }
         public Table TableSource { get; set; }
-        public string Message { get; set; }
     }
 }

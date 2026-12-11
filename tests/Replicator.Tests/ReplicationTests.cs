@@ -1,5 +1,6 @@
 using System.Data.SQLite;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using SimpleDatabaseReplicator.DataObjects;
 using SimpleDatabaseReplicator.SQL.Databases;
 
 [assembly: DoNotParallelize]
@@ -47,6 +48,105 @@ public sealed class ReplicationTests
         Assert.AreEqual("Finished", job.Status);
         Assert.HasCount(1, job.StatusLog.Where(message => message.StartsWith("Table ", StringComparison.Ordinal)).ToList());
         CollectionAssert.AreEqual(new[] { "target" }, databases.TargetPayloads());
+    }
+
+    [TestMethod]
+    public void OffsetPagesReadMatchingTargetKeysEvenWhenTheRowsShift()
+    {
+        using var databases = new TestDatabases();
+        databases.Table.SynchronizationMode = TableInfo.SyncMode.ByLimitOffset;
+        databases.Table.SyncRangeSize = 2;
+        databases.Table.ColumnOrderByName = "payload";
+        databases.Seed(
+            "INSERT INTO sample VALUES (1, 'changed'), (2, 'same'), (3, 'same'), (4, 'same'), (5, 'last')",
+            "INSERT INTO sample VALUES (-1, 'extra'), (1, 'old'), (3, 'same'), (4, 'same')");
+
+        Assert.AreEqual("Finished", databases.Run().Status);
+
+        CollectionAssert.AreEqual(
+            new[] { "extra", "changed", "same", "same", "same", "last" }, databases.TargetPayloads());
+    }
+
+    [TestMethod]
+    public void OffsetPagesRejectDuplicateKeysBeforeWritingAnyPage()
+    {
+        using var databases = new TestDatabases();
+        databases.Table.SynchronizationMode = TableInfo.SyncMode.ByLimitOffset;
+        databases.Table.SyncRangeSize = 1;
+        databases.Seed("INSERT INTO sample VALUES (1, 'one'), (2, 'two'), (2, 'duplicate')", "");
+
+        StringAssert.Contains(databases.Run().Status, "duplicate key");
+        Assert.IsEmpty(databases.TargetPayloads());
+    }
+
+    [TestMethod]
+    public void RangePagesVisitNegativeKeysAndBothIntegerExtremesOnce()
+    {
+        using var databases = new TestDatabases();
+        databases.Table.SynchronizationMode = TableInfo.SyncMode.ByIdRange;
+        databases.Table.SyncRangeSize = 2;
+        databases.Seed(
+            """
+            INSERT INTO sample VALUES
+                (-9223372036854775808, 'first'),
+                (-8, 'negative'),
+                (-7, 'boundary'),
+                (0, 'zero'),
+                (9223372036854775807, 'last')
+            """, "");
+
+        Assert.AreEqual("Finished", databases.Run().Status);
+
+        CollectionAssert.AreEqual(
+            new[] { "first", "negative", "boundary", "zero", "last" }, databases.TargetPayloads());
+    }
+
+    [TestMethod]
+    public void RowFilterUsesTheDocumentedSyntaxAndOnlyRestrictsTheSource()
+    {
+        using var databases = new TestDatabases();
+        databases.Seed(
+            "INSERT INTO sample VALUES (1, 'skip'), (2, 'in scope')",
+            "INSERT INTO sample VALUES (2, 'outside current scope')");
+
+        Assert.AreEqual("Finished", databases.Run("where (id > 1 AND payload = 'in scope')").Status);
+
+        CollectionAssert.AreEqual(new[] { "in scope" }, databases.TargetPayloads());
+    }
+
+    [TestMethod]
+    public void CompositeKeysDistinguishTypesAndUseExactNumericValues()
+    {
+        Assert.AreNotEqual(Key((object)new byte[] { 1 }), Key((object)new byte[] { 2 }));
+        Assert.AreNotEqual(Key(""), Key("0"));
+        Assert.AreNotEqual(Key("1"), Key(1));
+        Assert.AreNotEqual(Key(9007199254740992L), Key(9007199254740993L));
+        Assert.AreNotEqual(Key("left:", "right"), Key("left", ":right"));
+        Assert.AreEqual(Key(42L), Key(42.0m));
+    }
+
+    [TestMethod]
+    public void NullKeyStopsBeforeWriting()
+    {
+        using var databases = new TestDatabases();
+        databases.Seed("INSERT INTO sample VALUES (NULL, 'source')", "");
+
+        StringAssert.Contains(databases.Run().Status, "contains NULL");
+        Assert.IsEmpty(databases.TargetPayloads());
+    }
+
+    private static string Key(params object[] values)
+    {
+        var keys = new List<string>();
+        var row = new TableRow();
+        for (int index = 0; index < values.Length; index++)
+        {
+            string column = $"key{index}";
+            keys.Add(column);
+            row.Data.Add(column, new TableCell(values[index]));
+        }
+        row.BuildCompositeKey(keys, null);
+        return row.KeyValue;
     }
 
     private sealed class TestDatabases : IDisposable

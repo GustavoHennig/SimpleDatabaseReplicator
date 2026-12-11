@@ -16,10 +16,9 @@
 using SimpleDatabaseReplicator.DataObjects;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Text;
-using static Mysqlx.Expect.Open.Types.Condition.Types;
 
 namespace SimpleDatabaseReplicator
 {
@@ -89,21 +88,38 @@ namespace SimpleDatabaseReplicator
         internal void BuildCompositeKey(IReadOnlyList<string> effectiveKeys)
         {
             if (effectiveKeys.Count == 0)
-                throw new InvalidOperationException(
-                    "A tabela não possui chave primária ou chave manual configurada.");
+                throw new InvalidOperationException("The table has no primary key or configured matching key.");
 
             var key = new StringBuilder();
             foreach (var keyName in effectiveKeys)
             {
                 if (!Data.TryGetValue(keyName, out var cell))
-                    throw new InvalidOperationException(
-                        $"A coluna-chave '{keyName}' não foi encontrada no resultado da consulta.");
+                    throw new InvalidOperationException($"Key column '{keyName}' is missing from the result.");
 
-                var value = Convert.ToString(cell.Value) ?? "";
-                key.Append(value.Length).Append(':').Append(value).Append('|');
+                var (type, value) = EncodeKeyPart(keyName, cell.Value);
+                key.Append(type).Append(value.Length).Append(':').Append(value);
             }
 
             KeyValue = key.ToString();
         }
+
+        private static (char Type, string Value) EncodeKeyPart(string column, object value) => value switch
+        {
+            null or DBNull => throw new InvalidOperationException($"Key column '{column}' contains NULL."),
+            string text => ('s', text),
+            char character => ('s', character.ToString()),
+            byte[] bytes => ('x', Convert.ToHexString(bytes)),
+            sbyte or byte or short or ushort or int or uint or long or ulong or decimal =>
+                ('n', Convert.ToDecimal(value, CultureInfo.InvariantCulture).ToString("G29", CultureInfo.InvariantCulture)),
+            float or double => ('f', Convert.ToDouble(value, CultureInfo.InvariantCulture).ToString("R", CultureInfo.InvariantCulture)),
+            bool flag => ('b', flag ? "1" : "0"),
+            Guid guid => ('g', guid.ToString("N")),
+            DateTime time => ('t', time.Ticks.ToString(CultureInfo.InvariantCulture)),
+            DateTimeOffset timestamp => ('z', timestamp.UtcTicks.ToString(CultureInfo.InvariantCulture)),
+            DateOnly date => ('d', date.DayNumber.ToString(CultureInfo.InvariantCulture)),
+            TimeOnly time => ('c', time.Ticks.ToString(CultureInfo.InvariantCulture)),
+            TimeSpan duration => ('i', duration.Ticks.ToString(CultureInfo.InvariantCulture)),
+            _ => throw new InvalidOperationException($"Key column '{column}' has unsupported type '{value.GetType().Name}'.")
+        };
     }
 }

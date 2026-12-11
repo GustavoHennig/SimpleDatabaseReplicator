@@ -62,16 +62,16 @@ namespace SimpleDatabaseReplicator.DB
 
             if (source.TableInfo.EnableIdentitySync)
             {
-                SyncIndetidy(source.TableInfo, dest.TableInfo);
+                SyncIdentity(source, dest);
             }
         }
 
-        private void SyncIndetidy(TableInfo source, TableInfo dest)
+        private void SyncIdentity(Table source, Table dest)
         {
             if (source.IdentityValue > 0 && dest.IdentityName != null)
             {
 
-                long identity = Convert.ToInt64(dbConnection.ExecuteScalar(dbType.SetIdentityCommand(dest.IdentityName, source.IdentityValue)));
+                dbConnection.ExecuteScalar(dbType.SetIdentityCommand(dest.IdentityName, source.IdentityValue));
 
             }
         }
