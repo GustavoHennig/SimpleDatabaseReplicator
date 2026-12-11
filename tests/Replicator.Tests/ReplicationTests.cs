@@ -12,6 +12,38 @@ namespace SimpleDatabaseReplicator.Tests;
 public sealed class ReplicationTests
 {
     [TestMethod]
+    public void PostBatchFailureRollsBackAnExactlyFullFinalBatch()
+    {
+        using var databases = new TestDatabases();
+        databases.Table.ExecutionBatchSize = 1;
+        databases.Table.PostBatchSql = "INSERT INTO missing_table VALUES (1)";
+        databases.Seed("INSERT INTO sample VALUES (1, 'new')", "");
+        var job = databases.CreateJob();
+        var result = Apply(job, databases.Preview(job));
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(0L, result.AppliedRows);
+        Assert.IsEmpty(databases.TargetPayloads());
+    }
+
+    [TestMethod]
+    public void ContinueOnConflictKeepsValidInsertsInTheSameBatch()
+    {
+        using var databases = new TestDatabases();
+        databases.Table.IgnoreConflictErrors = true;
+        databases.Seed("INSERT INTO sample VALUES (1, 'taken'), (2, 'new')", """
+            CREATE UNIQUE INDEX unique_payload ON sample(payload);
+            INSERT INTO sample VALUES (3, 'taken');
+            """);
+        var job = databases.CreateJob();
+        var result = Apply(job, databases.Preview(job));
+
+        Assert.AreEqual(1L, result.RowErrors);
+        Assert.AreEqual(1L, result.AppliedRows);
+        CollectionAssert.AreEqual(new[] { "new", "taken" }, databases.TargetPayloads());
+    }
+
+    [TestMethod]
     public void UncheckedColumnsStayLocalDuringUpdatesAndUseDefaultsOnInsert()
     {
         using var databases = new TestDatabases();

@@ -45,6 +45,7 @@ namespace SimpleDatabaseReplicator.UI
         private Button homeButton;
         private Button jobsButton;
         private bool showingJobs;
+        private bool closingAfterJobs;
 
         /// <summary>Tool windows already open, so a launcher click reuses them instead of stacking new ones.</summary>
         private readonly Dictionary<Type, Window> openTools = new();
@@ -103,18 +104,35 @@ namespace SimpleDatabaseReplicator.UI
 
             this.OnClosing(e =>
             {
-                if (jobRows.Any(IsJobActive) &&
-                    !Dialogs.Confirm("Replication jobs are still running. Stop them and close anyway?", "Close"))
+                if (DataCompareHost.ActiveWrites > 0)
                 {
                     e.Cancel = true;
+                    Dialogs.ShowWarning("Data Compare is applying changes. Wait for it to finish or abort it before exiting.");
+                    return;
+                }
+                if (jobRows.Any(IsJobActive))
+                {
+                    e.Cancel = true;
+                    if (!closingAfterJobs && Dialogs.Confirm("Stop running jobs and exit after they finish closing their transactions?", "Close"))
+                    {
+                        closingAfterJobs = true;
+                        AbortAll();
+                        if (!jobRows.Any(IsJobActive))
+                            Application.Current.Dispatcher.BeginInvoke(() => Close());
+                    }
                     return;
                 }
 
-                foreach (var row in jobRows)
-                    row.RunCancellation?.Cancel();
-
-                SavePersistedLayout();
-                Settings.Save();
+                closingAfterJobs = false;
+                try
+                {
+                    SavePersistedLayout();
+                    Settings.Save();
+                }
+                catch (Exception error)
+                {
+                    e.Cancel = !Dialogs.Confirm($"Could not save settings. {error.Message}\n\nExit without saving?", "Close");
+                }
             });
 
             // F5 runs the checked tasks and Delete removes the selected one, the usual list shortcuts.
@@ -809,6 +827,8 @@ namespace SimpleDatabaseReplicator.UI
 
         private void RunChecked()
         {
+            if (closingAfterJobs)
+                return;
             var toRun = jobRows.Where(CanRunChecked).ToList();
             if (toRun.Count == 0)
             {
@@ -844,6 +864,8 @@ namespace SimpleDatabaseReplicator.UI
                         row.RunCancellation = null;
                         cancellation.Dispose();
                         RefreshControls();
+                        if (closingAfterJobs && !jobRows.Any(IsJobActive))
+                            Close();
                     });
                 }
             })

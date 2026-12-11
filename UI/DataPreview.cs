@@ -1554,6 +1554,7 @@ namespace SimpleDatabaseReplicator.UI
             var preview = previewResult;
             var options = GetSelectedTableInfo();
             var job = replicationTaskInfo;
+            DataCompareHost.ActiveWrites++;
             try
             {
                 SetBusy(true);
@@ -1563,6 +1564,7 @@ namespace SimpleDatabaseReplicator.UI
             }
             finally
             {
+                DataCompareHost.ActiveWrites--;
                 cancellationTokenSource = null;
                 if (!isClosed)
                     SetBusy(false);

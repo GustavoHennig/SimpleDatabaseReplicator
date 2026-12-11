@@ -54,6 +54,8 @@ namespace SimpleDatabaseReplicator
             }
             finally
             {
+                if (result.CommitOutcomeUnknown)
+                    messageHandler.SendError("A commit could not be confirmed. Compare both databases before retrying.", job);
                 job.LastReplicationTime = DateTime.Now;
                 job.IsRunning = false;
             }

@@ -18,6 +18,9 @@ namespace SimpleDatabaseReplicator.UI
 
         public static Func<string, bool> IsEditingJob;
 
+        // Accessed only on the UI dispatcher, including when an owned preview is closing.
+        internal static int ActiveWrites { get; set; }
+
         /// <summary>A connection pair was saved from a compare window.</summary>
         public static Action ConnectionPairsChanged;
     }

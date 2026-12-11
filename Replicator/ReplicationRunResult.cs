@@ -16,6 +16,7 @@ namespace SimpleDatabaseReplicator
         public long AffectedRows { get; private set; }
         public long FailedRows { get; private set; }
         public long ExplicitCommits { get; private set; }
+        public bool CommitOutcomeUnknown { get; private set; }
         public string ErrorMessage { get; internal set; }
 
         internal void Add(SyncExecutionResult batch)
@@ -26,6 +27,7 @@ namespace SimpleDatabaseReplicator
             AffectedRows += batch.AffectedRows;
             FailedRows += batch.ErrorCount;
             ExplicitCommits += batch.CommitCount;
+            CommitOutcomeUnknown |= batch.CommitOutcomeUnknown;
         }
     }
 }

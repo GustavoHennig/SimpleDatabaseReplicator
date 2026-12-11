@@ -184,7 +184,7 @@ namespace SimpleDatabaseReplicator.DB
                     // Closes the piece once it reached the batch size and opens the next one.
                     void CommitWhenFull()
                     {
-                        if (batchSize == 0 || rowsSinceCommit < batchSize)
+                        if (batchSize == 0 || rowsSinceCommit < batchSize || nroRegs == max)
                             return;
 
                         ThrowOnRowErrors();
@@ -232,7 +232,7 @@ namespace SimpleDatabaseReplicator.DB
                     // Row hooks run per row, so a command must not group several rows when they are set.
                     bool hasRowHooks = !string.IsNullOrWhiteSpace(options.PreRowSql) ||
                         !string.IsNullOrWhiteSpace(options.PostRowSql);
-                    var rowsPerCommand = hasRowHooks
+                    var rowsPerCommand = hasRowHooks || options.IgnoreConflictErrors
                         ? 1
                         : Math.Max(1, Math.Min(statementSize, safeParameterLimit / Math.Max(1, columns.Count)));
                     insertWatch.Start();
@@ -480,9 +480,11 @@ namespace SimpleDatabaseReplicator.DB
                     deleteWatch.Stop();
 
                     hooksWatch.Start();
+                    // The last rows and their hook belong to the same transaction. Never retry
+                    // a failed script outside that transaction.
+                    postBatchHookRan = true;
                     RunHook(options.PostBatchSql);
                     hooksWatch.Stop();
-                    postBatchHookRan = true;
 
                     ThrowOnRowErrors();
                     CommitPiece();
@@ -575,8 +577,15 @@ namespace SimpleDatabaseReplicator.DB
 
         private static bool CanReportRowError(Exception error, CancellationToken cancellationToken) =>
             !cancellationToken.IsCancellationRequested &&
-            error is not (OperationCanceledException or ReplicationConflictException or SqlHookException) &&
-            error is not PostgresException { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected };
+            error switch
+            {
+                PostgresException pg => pg.SqlState.StartsWith("23", StringComparison.Ordinal) ||
+                    pg.SqlState.StartsWith("22", StringComparison.Ordinal),
+                System.Data.SQLite.SQLiteException sqlite => ((int)sqlite.ResultCode & 0xff) == 19,
+                Microsoft.Data.SqlClient.SqlException sql => sql.Number is 2601 or 2627 or 547 or 515,
+                MySql.Data.MySqlClient.MySqlException mysql => mysql.Number is 1062 or 1048 or 1451 or 1452,
+                _ => false
+            };
 
         private sealed class SqlHookException(string message, Exception inner) : InvalidOperationException(message, inner);
 
@@ -1088,7 +1097,7 @@ namespace SimpleDatabaseReplicator.DB
         /// </summary>
         public bool RolledBack { get; set; }
 
-        /// <summary>Transactions the batch committed before the final one.</summary>
+        /// <summary>Transactions successfully committed by this batch.</summary>
         public int CommitCount { get; set; }
 
         /// <summary>Time spent in the SQL hooks around the batch.</summary>
