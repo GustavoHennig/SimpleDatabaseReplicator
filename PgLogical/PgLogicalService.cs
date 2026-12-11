@@ -16,7 +16,7 @@ namespace SimpleDatabaseReplicator.PgLogical
             var result = new PgLogicalNodeSnapshot { ConnectionName = connection?.Name };
             if (connection == null)
             {
-                result.Error = "Conexão não selecionada.";
+                result.Error = "No connection selected.";
                 return result;
             }
 
@@ -32,7 +32,7 @@ namespace SimpleDatabaseReplicator.PgLogical
 
                 if (string.IsNullOrWhiteSpace(result.ExtensionVersion))
                 {
-                    result.Error = "A extensão pglogical não está instalada neste banco.";
+                    result.Error = "The pglogical extension is not installed in this database.";
                     return result;
                 }
 
@@ -51,6 +51,7 @@ namespace SimpleDatabaseReplicator.PgLogical
             }
             catch (Exception ex)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 result.Error = ex.Message;
             }
 

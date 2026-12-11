@@ -5,7 +5,6 @@ using SimpleDatabaseReplicator.Util;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
@@ -24,7 +23,7 @@ namespace SimpleDatabaseReplicator.UI
         private List<PgLogicalTableRow> allRows = new List<PgLogicalTableRow>();
         private PgLogicalNodeSnapshot snapshotA;
         private PgLogicalNodeSnapshot snapshotB;
-        private CancellationTokenSource loadCancellation;
+        private readonly WindowOperation operation;
         private bool loadingConfiguration;
         private bool bindingReplicationSets;
 
@@ -74,6 +73,7 @@ namespace SimpleDatabaseReplicator.UI
             StoredConnection initialConnectionA = null,
             StoredConnection initialConnectionB = null)
         {
+            operation = new WindowOperation(this);
             this.initialConnectionA = initialConnectionA;
             this.initialConnectionB = initialConnectionB;
             btnNew.Content(Ui.WithIcon(Icons.Add, "New"));
@@ -570,19 +570,15 @@ namespace SimpleDatabaseReplicator.UI
                 return;
             }
 
-            loadCancellation?.Cancel();
-            loadCancellation?.Dispose();
-            loadCancellation = new CancellationTokenSource();
-            SetBusy(true, "Querying pglogical on both servers…");
-
-            try
+            await operation.RunAsync(token =>
             {
-                var taskA = service.LoadSnapshotAsync(connectionA, loadCancellation.Token);
-                var taskB = service.LoadSnapshotAsync(connectionB, loadCancellation.Token);
-                await Task.WhenAll(taskA, taskB);
-                snapshotA = taskA.Result;
-                snapshotB = taskB.Result;
-
+                SetBusy(true, "Querying pglogical on both servers…");
+                return Task.WhenAll(service.LoadSnapshotAsync(connectionA, token),
+                    service.LoadSnapshotAsync(connectionB, token));
+            }, snapshots =>
+            {
+                snapshotA = snapshots[0];
+                snapshotB = snapshots[1];
                 bindingReplicationSets = true;
                 try
                 {
@@ -595,15 +591,13 @@ namespace SimpleDatabaseReplicator.UI
                 }
                 UpdateStatusLabels();
                 RebuildRowsFromSnapshots();
-            }
-            catch (OperationCanceledException)
-            {
-                lblSummary.Text = "Refresh cancelled.";
-            }
-            finally
-            {
-                SetBusy(false);
-            }
+            }, LoadFailed, () => SetBusy(false));
+        }
+
+        private void LoadFailed(Exception error)
+        {
+            lblSummary.Text = "Refresh failed.";
+            Dialogs.ShowError(error.Message);
         }
 
         private async Task RefreshReplicationSetsAsync()
@@ -625,10 +619,12 @@ namespace SimpleDatabaseReplicator.UI
             }
 
             string preferredSet = (setCombo.SelectedItem as PgLogicalReplicationSet)?.Name;
-            SetBusy(true, $"Loading server {(isSideA ? "A" : "B")}…");
-            try
+            await operation.RunAsync(token =>
             {
-                var snapshot = await service.LoadSnapshotAsync(connection, CancellationToken.None);
+                SetBusy(true, $"Loading server {(isSideA ? "A" : "B")}…");
+                return service.LoadSnapshotAsync(connection, token);
+            }, snapshot =>
+            {
                 if (isSideA)
                     snapshotA = snapshot;
                 else
@@ -646,11 +642,7 @@ namespace SimpleDatabaseReplicator.UI
 
                 UpdateStatusLabels();
                 RebuildRowsFromSnapshots();
-            }
-            finally
-            {
-                SetBusy(false);
-            }
+            }, LoadFailed, () => SetBusy(false));
         }
 
         private void InvalidateSide(bool isSideA)
@@ -1004,6 +996,13 @@ namespace SimpleDatabaseReplicator.UI
 
         private void SetBusy(bool busy, string message = null)
         {
+            btnNew.IsEnabled(!busy);
+            btnConnections.IsEnabled(!busy);
+            cmbConfiguration.IsEnabled(!busy);
+            cmbConnectionA.IsEnabled(!busy);
+            cmbConnectionB.IsEnabled(!busy);
+            cmbSetA.IsEnabled(!busy && snapshotA?.IsAvailable == true && snapshotA.ReplicationSets.Count > 0);
+            cmbSetB.IsEnabled(!busy && snapshotB?.IsAvailable == true && snapshotB.ReplicationSets.Count > 0);
             btnRefresh.IsEnabled(!busy);
             btnRefreshSets.IsEnabled(!busy);
             btnLoadA.IsEnabled(!busy);

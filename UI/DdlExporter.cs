@@ -27,6 +27,7 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnExport = new();
         private readonly Button btnCopy = new();
         private readonly Button manage = new();
+        private readonly WindowOperation operation;
         private bool busy;
         private readonly Label lblObjects = new();
         private readonly Label lblScript = new();
@@ -44,6 +45,7 @@ namespace SimpleDatabaseReplicator.UI
 
         public DdlExporter(StoredConnection source = null)
         {
+            operation = new WindowOperation(this);
             lvObjects = BuildObjectsGrid();
 
             chkIncludeIndexes.Content("Indexes").Check();
@@ -278,56 +280,65 @@ namespace SimpleDatabaseReplicator.UI
             lblScript.Text(status);
         }
 
-        private async Task LoadObjectsAsync()
+        private Task LoadObjectsAsync()
         {
+            if (operation.IsRunning)
+                return Task.CompletedTask;
+
             var src = SelectedSource;
             if (src == null)
             {
                 Dialogs.Show("Select a source connection.");
-                return;
+                return Task.CompletedTask;
             }
 
             ResetSource();
-            SetBusy(true, $"Reading the tables of '{src.Name}'…");
-            try
-            {
-                var tables = await Task.Run(() =>
+            return operation.RunAsync(
+                token =>
                 {
-                    using var db = DbCon.Create(src.ConnectionString, src.DbProvider);
-                    return DbSchemaLoader.GetAllTables(db)
-                        .Select(t => t.FormattedTableName)
-                        .Where(n => !string.IsNullOrEmpty(n))
-                        .OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase)
-                        .ToList();
-                });
-
-                foreach (var name in tables)
-                    objectRows.Add(new ObjectRow { Name = name });
-                RebindObjects();
-
-                SetBusy(false, tables.Count == 0 ? "The source has no tables." : "");
-            }
-            catch (Exception ex)
-            {
-                SetBusy(false, "");
-                Dialogs.ShowError(ex.Message);
-            }
+                    SetBusy(true, $"Reading the tables of '{src.Name}'…");
+                    return Task.Run(() =>
+                    {
+                        using var db = DbCon.Create(src.ConnectionString, src.DbProvider);
+                        return DbSchemaLoader.GetAllTables(db, token)
+                            .Select(table => table.FormattedTableName)
+                            .Where(name => !string.IsNullOrEmpty(name))
+                            .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
+                            .ToList();
+                    }, token);
+                },
+                tables =>
+                {
+                    foreach (var name in tables)
+                        objectRows.Add(new ObjectRow { Name = name });
+                    RebindObjects();
+                    lblScript.Text(tables.Count == 0 ? "The source has no tables." : "");
+                },
+                error =>
+                {
+                    lblScript.Text("The tables could not be loaded.");
+                    Dialogs.ShowError(error.Message);
+                },
+                () => SetBusy(false, lblScript.Text));
         }
 
-        private async Task GenerateAsync()
+        private Task GenerateAsync()
         {
+            if (operation.IsRunning)
+                return Task.CompletedTask;
+
             var src = SelectedSource;
             if (src == null)
             {
                 Dialogs.Show("Select a source connection.");
-                return;
+                return Task.CompletedTask;
             }
 
             var selected = objectRows.Where(o => o.Checked).Select(o => o.Name).ToList();
             if (selected.Count == 0)
             {
                 Dialogs.Show("Select at least one table.");
-                return;
+                return Task.CompletedTask;
             }
 
             var options = new CompareOptions
@@ -338,29 +349,33 @@ namespace SimpleDatabaseReplicator.UI
             };
 
             InvalidateScript();
-            SetBusy(true, $"Generating the script for {selected.Count} table(s)…");
-            try
-            {
-                var ddl = await Task.Run(() =>
+            return operation.RunAsync(
+                token =>
                 {
-                    using var db = DbCon.Create(src.ConnectionString, src.DbProvider);
-                    var schema = DatabaseSchema.Load(db, includePartitions: true);
-                    return DdlGenerator.ForExport(schema, selected, options, default);
-                });
-
-                rtbResults.Text(ddl.Text);
-                emptyHint.IsVisible = false;
-                btnExport.Enable();
-                btnCopy.Enable();
-                SetBusy(false, ddl.ManualSteps == 0
-                    ? $"{selected.Count} table(s) included."
-                    : $"{ddl.ManualSteps} item(s) require manual review.");
-            }
-            catch (Exception ex)
-            {
-                SetBusy(false, "The script could not be generated.");
-                Dialogs.ShowError(ex.Message);
-            }
+                    SetBusy(true, $"Generating the script for {selected.Count} table(s)…");
+                    return Task.Run(() =>
+                    {
+                        using var db = DbCon.Create(src.ConnectionString, src.DbProvider);
+                        var schema = DatabaseSchema.Load(db, includePartitions: true, cancellationToken: token);
+                        return DdlGenerator.ForExport(schema, selected, options, token);
+                    }, token);
+                },
+                ddl =>
+                {
+                    rtbResults.Text(ddl.Text);
+                    emptyHint.IsVisible = false;
+                    btnExport.Enable();
+                    btnCopy.Enable();
+                    lblScript.Text(ddl.ManualSteps == 0
+                        ? $"{selected.Count} table(s) included."
+                        : $"{ddl.ManualSteps} item(s) require manual review.");
+                },
+                error =>
+                {
+                    lblScript.Text("The script could not be generated.");
+                    Dialogs.ShowError(error.Message);
+                },
+                () => SetBusy(false, lblScript.Text));
         }
 
         private void ExportScript()

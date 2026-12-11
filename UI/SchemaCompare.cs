@@ -32,7 +32,7 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnExport = new();
         private readonly Button btnCopy = new();
         private readonly Button btnCompareRows = new();
-        private CancellationTokenSource compareCancellation;
+        private readonly WindowOperation operation;
         private bool isCancelling;
         private StoredConnection comparedSource;
         private StoredConnection comparedTarget;
@@ -43,6 +43,7 @@ namespace SimpleDatabaseReplicator.UI
             Action<StoredConnection, StoredConnection, Window> compareRows = null,
             Action pairSaved = null)
         {
+            operation = new WindowOperation(this);
             chkIncludePartitions.Content("Table partitions");
             chkIncludeIndexes.Content("Indexes").Check();
             chkIncludeFks.Content("Foreign keys").Check();
@@ -112,7 +113,6 @@ namespace SimpleDatabaseReplicator.UI
             picker.SelectionChanged += InvalidateResult;
             picker.PairSaved += pairSaved;
             // Closing the window while a comparison runs must not leave it reading the databases.
-            this.OnClosing(_ => compareCancellation?.Cancel());
             if (source != null || target != null)
             {
                 picker.SetConnections(source, target ?? (Settings.Default.SchemaCompareTargetConnectionId != source?.Id.ToString()
@@ -205,28 +205,29 @@ namespace SimpleDatabaseReplicator.UI
                 UseIfExistsGuards = chkUseGuards.IsChecked == true
             };
 
+            if (operation.IsRunning)
+                return;
+
             InvalidateResult();
             ToggleUi(false);
-            var run = compareCancellation = new CancellationTokenSource();
-            var cancellationToken = run.Token;
             isCancelling = false;
             lblSummary.Text($"Comparing '{src.Name}' with '{tgt.Name}'…");
             ShowConnecting();
 
-            try
+            await operation.RunAsync(cancellationToken =>
             {
                 // Reports keep arriving until the loader notices a cancellation, so only the
                 // current run, while not cancelling, may move the indicator.
                 void Follow(int connection, string connectionName, SchemaLoadProgress progress)
                 {
-                    if (compareCancellation == run && !isCancelling)
+                    if (operation.IsCurrent(cancellationToken))
                         ShowProgress(connection, connectionName, progress);
                 }
 
                 var sourceProgress = new UiProgress<SchemaLoadProgress>(p => Follow(0, src.Name, p));
                 var targetProgress = new UiProgress<SchemaLoadProgress>(p => Follow(1, tgt.Name, p));
 
-                var result = await Task.Run(() =>
+                return Task.Run(() =>
                 {
                     using var srcDb = DbCon.Create(src.ConnectionString, src.DbProvider);
                     using var tgtDb = DbCon.Create(tgt.ConnectionString, tgt.DbProvider);
@@ -237,8 +238,9 @@ namespace SimpleDatabaseReplicator.UI
 
                     var ddl = DdlGenerator.Generate(srcSchema, tgtSchema, diffs, options, cancellationToken);
                     return (diffs, ddl);
-                });
-                cancellationToken.ThrowIfCancellationRequested();
+                }, cancellationToken);
+            }, result =>
+            {
 
                 Settings.Default.SchemaCompareSourceConnectionId = src.Id.ToString();
                 Settings.Default.SchemaCompareTargetConnectionId = tgt.Id.ToString();
@@ -265,25 +267,14 @@ namespace SimpleDatabaseReplicator.UI
                 emptyHint.IsVisible = false;
                 comparedSource = src;
                 comparedTarget = tgt;
-            }
-            catch (OperationCanceledException)
-            {
-                lblSummary.Text("Comparison cancelled.");
-            }
-            catch (Exception) when (cancellationToken.IsCancellationRequested)
-            {
-                // A cancelled database call surfaces as a provider error.
-                lblSummary.Text("Comparison cancelled.");
-            }
-            catch (Exception ex)
+            }, error =>
             {
                 lblSummary.Text("Comparison failed.");
-                Dialogs.ShowError(ex.Message);
-            }
-            finally
+                Dialogs.ShowError(error.Message);
+            }, () =>
             {
-                compareCancellation = null;
-                run.Dispose();
+                if (isCancelling)
+                    lblSummary.Text("Comparison cancelled.");
                 progressBar.IsVisible = false;
                 // Without a result, the hint explains again how to start a comparison.
                 if (!resultsTabs.IsVisible)
@@ -292,7 +283,7 @@ namespace SimpleDatabaseReplicator.UI
                     emptyHint.IsVisible = true;
                 }
                 ToggleUi(true);
-            }
+            });
         }
 
         /// <summary>The table count is unknown until the databases answer, so the bar only moves.</summary>
@@ -318,7 +309,7 @@ namespace SimpleDatabaseReplicator.UI
 
         private void CancelCompare()
         {
-            if (compareCancellation == null)
+            if (!operation.IsRunning)
                 return;
 
             // Feedback so the request is seen; the load stops as soon as the running database
@@ -326,7 +317,7 @@ namespace SimpleDatabaseReplicator.UI
             isCancelling = true;
             emptyHint.Text("Cancelling…");
             btnCancel.Disable();
-            compareCancellation.Cancel();
+            operation.Cancel();
         }
 
         private static string DescribeDifference(DiffItem diff)
