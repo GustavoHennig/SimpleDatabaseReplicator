@@ -25,19 +25,39 @@ namespace SimpleDatabaseReplicator
 
                 var reverse = selected.Where(row => row.Direction == RowDirection.ToSource).Select(Reverse).ToList();
                 var forward = reverse.Count == 0 ? selected : selected.Where(row => row.Direction == RowDirection.ToTarget).ToList();
+                // Check both senders before committing either direction. Receivers are checked
+                // separately in each write transaction.
+                VerifySender(source, preview.TableSource, forward);
+                VerifySender(target, preview.TableDestination, reverse);
                 Write(target, preview.TableDestination, forward);
-                if (result.RowErrors == 0)
+                if (result.Succeeded)
                     Write(source, preview.TableSource, reverse);
             }
             catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
                 result.Cancelled = true;
             }
+            catch (ReplicationConflictException error)
+            {
+                if (result.Conflicts == 0)
+                    result.SenderConflict = true;
+                result.ErrorMessage = error.Message;
+            }
             catch (Exception error)
             {
                 result.ErrorMessage = error.Message;
             }
             return result;
+
+            void VerifySender(DbConnectionInfo endpoint, Table table, List<TableRow> changes)
+            {
+                if (changes.Count == 0)
+                    return;
+
+                using var connection = DbCon.Create(endpoint);
+                foreach (var chunk in changes.Chunk(200))
+                    ReplicationSnapshot.VerifySource(connection, table, chunk, cancellationToken);
+            }
 
             void Write(DbConnectionInfo endpoint, Table table, List<TableRow> changes)
             {
@@ -85,7 +105,8 @@ namespace SimpleDatabaseReplicator
         public string ErrorMessage { get; set; }
         public long AppliedRows => Batches.Sum(batch => (long)batch.AffectedRows);
         public long RowErrors => Batches.Sum(batch => (long)batch.ErrorCount);
-        public long Conflicts => Batches.Sum(batch => (long)batch.ConflictCount);
+        internal bool SenderConflict { get; set; }
+        public long Conflicts => Batches.Sum(batch => (long)batch.ConflictCount) + (SenderConflict ? 1 : 0);
         public bool CommitOutcomeUnknown => Batches.Any(batch => batch.CommitOutcomeUnknown);
         public bool Succeeded => !Cancelled && ErrorMessage == null && RowErrors == 0 && Conflicts == 0 && !CommitOutcomeUnknown;
     }

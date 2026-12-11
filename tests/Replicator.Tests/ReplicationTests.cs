@@ -1,6 +1,7 @@
 using System.Data.SQLite;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using SimpleDatabaseReplicator.DataObjects;
+using SimpleDatabaseReplicator.DB;
 using SimpleDatabaseReplicator.SQL.Databases;
 
 [assembly: DoNotParallelize]
@@ -171,6 +172,37 @@ public sealed class ReplicationTests
         Assert.AreEqual(1L, result.Conflicts);
         Assert.AreEqual(1L, result.AppliedRows);
         CollectionAssert.AreEqual(new[] { "new" }, databases.TargetPayloads());
+    }
+
+    [TestMethod]
+    [DataRow(TableComparisonMode.Mirror, "hidden", "visible")]
+    [DataRow(TableComparisonMode.Bidirectional, "visible", "hidden")]
+    public void FilterCannotTurnAMatchingRowIntoAMissingRow(TableComparisonMode mode, string source, string target)
+    {
+        using var databases = new TestDatabases();
+        databases.Table.ComparisonMode = mode;
+        databases.Seed($"INSERT INTO sample VALUES (1, '{source}')", $"INSERT INTO sample VALUES (1, '{target}')");
+        var job = databases.CreateJob("payload = 'visible'");
+
+        Assert.ThrowsExactly<ReplicationConflictException>(() => databases.Preview(job));
+        CollectionAssert.AreEqual(new[] { target }, databases.TargetPayloads());
+    }
+
+    [TestMethod]
+    public void MirrorCannotDeleteARowThatAppearedOnTheSourceAfterPreview()
+    {
+        using var databases = new TestDatabases();
+        databases.Table.ComparisonMode = TableComparisonMode.Mirror;
+        databases.Seed("", "INSERT INTO sample VALUES (1, 'target only')");
+        var job = databases.CreateJob("id = 1");
+        var preview = databases.Preview(job);
+        databases.Seed("INSERT INTO sample VALUES (1, 'source now exists')", "");
+
+        var result = Apply(job, preview);
+
+        Assert.AreEqual(1L, result.Conflicts);
+        Assert.AreEqual(0L, result.AppliedRows);
+        CollectionAssert.AreEqual(new[] { "target only" }, databases.TargetPayloads());
     }
 
     [TestMethod]

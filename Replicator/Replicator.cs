@@ -130,8 +130,8 @@ namespace SimpleDatabaseReplicator
                     var window = GetPreviewWindow(selectedTable, parameters);
                     messageHandler.SendStatus($"Loading table: {selectedTable.TableName}…", job);
 
-                    if (selectedTable.ComparisonMode == TableComparisonMode.Update &&
-                        (window.RangeColumn != null || !string.IsNullOrWhiteSpace(job.RetrieveDataCondition)))
+                    bool restricted = window.RangeColumn != null || !string.IsNullOrWhiteSpace(job.RetrieveDataCondition);
+                    if (selectedTable.ComparisonMode == TableComparisonMode.Update && restricted)
                     {
                         sourceRows = sourceLoader.Load(selectedTable, window, job.RetrieveDataCondition, cancellationToken);
                         targetRows = targetLoader.LoadMatching(selectedTable, sourceRows, cancellationToken);
@@ -140,6 +140,11 @@ namespace SimpleDatabaseReplicator
                     {
                         (sourceRows, targetRows) = ReadPair(sourceLoader, targetLoader, selectedTable, window,
                             job.RetrieveDataCondition, cancellationToken);
+                        if (restricted)
+                        {
+                            CheckScope(sourceRows, targetRows, targetLoader, cancellationToken);
+                            CheckScope(targetRows, sourceRows, sourceLoader, cancellationToken);
+                        }
                     }
                 }
 
@@ -162,6 +167,10 @@ namespace SimpleDatabaseReplicator
                 cancellationToken.ThrowIfCancellationRequested();
                 throw;
             }
+            catch (ReplicationConflictException)
+            {
+                throw;
+            }
             catch (UnsupportedReplicationKeyException)
             {
                 throw;
@@ -175,6 +184,20 @@ namespace SimpleDatabaseReplicator
             finally
             {
                 job.IsRunning = false;
+            }
+        }
+
+        // A row outside a filter must never be treated as missing for a delete or reverse insert.
+        private static void CheckScope(Table rows, Table other, DbTableDataLoader otherLoader,
+            CancellationToken cancellationToken)
+        {
+            foreach (var candidates in rows.Data.Where(pair => !other.Data.ContainsKey(pair.Key)).Chunk(200))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var keys = candidates.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+                if (otherLoader.LoadMatching(other.TableInfo, keys, cancellationToken).Data.Count != 0)
+                    throw new ReplicationConflictException(
+                        "A matching row is outside the filter on one side. Compare without the filter or filter by matching keys.");
             }
         }
 
