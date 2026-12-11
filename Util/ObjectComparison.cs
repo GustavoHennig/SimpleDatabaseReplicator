@@ -14,82 +14,35 @@
  * limitations under the License.
  **/
 using System;
-using System.Collections.Generic;
-using System.Text;
-using SimpleDatabaseReplicator.UI;
-using System.Resources;
-using System.Globalization;
-using System.Threading;
-using SimpleDatabaseReplicator.Util;
 using System.Collections;
 
 namespace SimpleDatabaseReplicator
 {
-    public class ObjectComparison
+    public static class ObjectComparison
     {
- 
-
-        public static bool EquivalentValue(object obj1, object obj2)
+        public static bool EquivalentValue(object left, object right)
         {
+            if (ReferenceEquals(left, right))
+                return true;
+            if (left is null or DBNull || right is null or DBNull)
+                return left is null or DBNull && right is null or DBNull;
+            if (left is Array || right is Array)
+                return left is Array a && right is Array b && EquivalentArray(a, b);
+            if (left is IEnumerable first && right is IEnumerable second && left is not string && right is not string)
+                return EquivalentEnumerable(first, second);
 
-            bool ret;
+            if (left.GetType() == right.GetType())
+                return left.Equals(right);
+            if (IsExactNumber(left) && IsExactNumber(right))
+                return Convert.ToDecimal(left) == Convert.ToDecimal(right);
+            if (left is float or double && right is float or double)
+                return Convert.ToDouble(left).Equals(Convert.ToDouble(right));
 
-            //const int Fator = 10000;
-            if (obj1 is null || obj2 is null) { 
-            return (obj1 == obj2);
-            }
-
-            if (obj1 is DBNull || obj2 is DBNull)
-            {
-                return (obj1 == obj2);
-            }
-
-            if (obj1 is Array array1 || obj2 is Array)
-            {
-                return obj1 is Array leftArray &&
-                       obj2 is Array rightArray &&
-                       EquivalentArray(leftArray, rightArray);
-            }
-
-            if (obj1 is IEnumerable enumerable1 && obj1 is not string &&
-                obj2 is IEnumerable enumerable2 && obj2 is not string)
-            {
-                return EquivalentEnumerable(enumerable1, enumerable2);
-            }
-
-            switch (obj1.GetType().Name)
-            {
-                case "Int32":
-                case "Int16":
-                case "Int64":
-                case "Byte":
-                case "Decimal":
-                case "Float":
-                case "Double":
-                    ret = (Math.Round(Convert.ToDouble(obj1), 8) == Math.Round(Convert.ToDouble(obj2), 8));
-                    break;
-                case "DateTime":
-                    //Truncate in seconds
-                    DateTime dt1 = (DateTime)obj1;
-                    DateTime dt2 = (DateTime)obj2;
-                    if (dt1 <= Settings.Default.MinDateTime && dt2 <= Settings.Default.MinDateTime)
-                        ret = true;
-                    else
-                        ret = Math.Floor((double)dt1.Ticks / 10000000) == Math.Floor((double)dt2.Ticks / 10000000);
-                    break;
-                default:
-                    ret = true;
-                    if (!obj1.Equals(obj2))
-                    {
-                        if (obj1 != obj2)
-                        {
-                            ret = false;
-                        }
-                    }
-                    break;
-            }
-            return ret;
+            return false;
         }
+
+        private static bool IsExactNumber(object value) =>
+            value is byte or sbyte or short or ushort or int or uint or long or ulong or decimal;
 
         private static bool EquivalentArray(Array left, Array right)
         {

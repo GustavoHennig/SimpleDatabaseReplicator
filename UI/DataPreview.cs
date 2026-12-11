@@ -1297,6 +1297,7 @@ namespace SimpleDatabaseReplicator.UI
         private List<string> GetComparableColumns(TableInfo table)
         {
             var columns = table?.Columns
+                .Where(column => column.Checked)
                 .Select(column => column.Name)
                 .Where(name => !string.IsNullOrWhiteSpace(name))
                 .Distinct(StringComparer.OrdinalIgnoreCase)

@@ -20,6 +20,20 @@ namespace SimpleDatabaseReplicator.DB
             return keys;
         }
 
+        internal static string[] SelectedColumns(TableInfo table)
+        {
+            var selected = table.Columns.Where(column => column.Checked).Select(column => column.Name).ToArray();
+            var keys = GetEffectiveKeys(table);
+            if (keys.Count == 0)
+                throw new InvalidOperationException($"Configure a matching key for '{table.FormattedTableName}'.");
+            foreach (var key in keys)
+            {
+                if (!selected.Contains(key, StringComparer.Ordinal))
+                    throw new InvalidOperationException($"Select matching key '{key}' for '{table.FormattedTableName}'.");
+            }
+            return selected;
+        }
+
         internal static PostgresType GetBaseType(PostgresType type)
         {
             while (type is PostgresDomainType domain)

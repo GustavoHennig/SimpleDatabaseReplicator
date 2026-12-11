@@ -12,6 +12,50 @@ namespace SimpleDatabaseReplicator.Tests;
 public sealed class ReplicationTests
 {
     [TestMethod]
+    public void UncheckedColumnsStayLocalDuringUpdatesAndUseDefaultsOnInsert()
+    {
+        using var databases = new TestDatabases();
+        databases.Table.Columns.Add(new TableColumn { Name = "local", Checked = false });
+        databases.Seed("""
+            ALTER TABLE sample ADD COLUMN local TEXT;
+            INSERT INTO sample VALUES (1, 'new', 'source'), (2, 'same', 'source'), (3, 'added', 'source');
+            """, """
+            ALTER TABLE sample ADD COLUMN local TEXT DEFAULT 'default';
+            INSERT INTO sample VALUES (1, 'old', 'private'), (2, 'same', 'private');
+            CREATE TRIGGER protect_key BEFORE UPDATE OF id ON sample
+            BEGIN SELECT RAISE(ABORT, 'Keys must not be updated'); END;
+            """);
+
+        var preview = databases.Preview(databases.CreateJob());
+        Assert.HasCount(2, preview.ModifiedRows);
+        Assert.IsTrue(preview.ModifiedRows.All(row => !row.Data.ContainsKey("local")));
+        Assert.AreEqual("Finished", databases.Run().Status);
+        CollectionAssert.AreEqual(new[] { "new", "same", "added" }, databases.TargetPayloads());
+        databases.Seed("", "UPDATE sample SET payload = local");
+        CollectionAssert.AreEqual(new[] { "private", "private", "default" }, databases.TargetPayloads());
+    }
+
+    [TestMethod]
+    public void UncheckedMatchingKeyPreventsWrites()
+    {
+        using var databases = new TestDatabases();
+        databases.Table.Columns[0].Checked = false;
+        databases.Seed("INSERT INTO sample VALUES (1, 'source')", "");
+        StringAssert.Contains(databases.Run().Status, "Select matching key");
+        Assert.IsEmpty(databases.TargetPayloads());
+    }
+
+    [TestMethod]
+    public void ComparisonKeepsIntegerDecimalAndTimestampPrecision()
+    {
+        Assert.IsFalse(ObjectComparison.EquivalentValue(9007199254740992L, 9007199254740993L));
+        Assert.IsFalse(ObjectComparison.EquivalentValue(1m, 1.0000000001m));
+        Assert.IsFalse(ObjectComparison.EquivalentValue(DateTime.UnixEpoch, DateTime.UnixEpoch.AddTicks(1)));
+        Assert.IsTrue(ObjectComparison.EquivalentValue(42L, 42m));
+        Assert.IsTrue(ObjectComparison.EquivalentValue(new byte[] { 1, 2 }, new byte[] { 1, 2 }));
+    }
+
+    [TestMethod]
     public void DuplicateTargetKeyStopsBeforeAnyWrite()
     {
         using var databases = new TestDatabases();

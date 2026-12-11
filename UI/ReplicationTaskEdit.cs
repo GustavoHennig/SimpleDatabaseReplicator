@@ -45,6 +45,9 @@ namespace SimpleDatabaseReplicator.UI
         }
 
         private readonly ReplicationTaskInfo task;
+        private readonly WindowOperation operation;
+        private readonly Button saveButton;
+        private readonly TabControl tabs;
         private readonly List<DataPreview> tableComparisons = new();
         private readonly List<TableRow> tableRows = new();
         private List<TableRow> visibleRows = new();
@@ -79,6 +82,7 @@ namespace SimpleDatabaseReplicator.UI
         public ReplicationTaskEdit(ReplicationTaskInfo taskToEdit)
         {
             task = taskToEdit;
+            operation = new WindowOperation(this);
             Closed += () =>
             {
                 foreach (var preview in tableComparisons.ToArray())
@@ -99,7 +103,8 @@ namespace SimpleDatabaseReplicator.UI
             }
 
             var cancelButton = Ui.DialogButton("Cancel", () => Close(), null);
-            var saveButton = Ui.DialogButton("Save", Save, Icons.Save).Primary();
+            saveButton = Ui.DialogButton("Save", () => _ = SaveAsync(), Icons.Save).Primary();
+            tabs = BuildTabs();
 
             this.Title(task.JobName)
                 .Resizable(920, 660, 760, 540)
@@ -109,7 +114,7 @@ namespace SimpleDatabaseReplicator.UI
                         .Children(
                             BuildNameRow().DockTop(),
                             Ui.DialogFooter(cancelButton, saveButton).DockBottom(),
-                            BuildTabs()));
+                            tabs));
 
             Ui.UseDialogKeys(this, null);
             LoadData();
@@ -296,7 +301,7 @@ namespace SimpleDatabaseReplicator.UI
                 .Spacing(6)
                 .Children(
                     new Label().Text("Row filter").SemiBold(),
-                    Ui.Hint("Appended after the source table name when the task counts and reads rows, e.g.  where updated_at > '2024-01-01'."),
+                    Ui.Hint("SQL condition for source rows, e.g. updated_at > '2024-01-01'. Mirror and bidirectional comparisons filter both sides."),
                     txtRowFilter.StretchHorizontal().Height(84));
 
             var postUpdateSection = new StackPanel()
@@ -637,13 +642,14 @@ namespace SimpleDatabaseReplicator.UI
                 ConnectionStringDestination = destination.ConnectionString,
                 DbProviderSource = source.DbProvider,
                 DbProviderDestination = destination.DbProvider,
+                RetrieveDataCondition = txtRowFilter.Text,
                 SourceTables = tableRows.Select(r => r.Source).ToList()
             };
 
             var preview = new DataPreview
             {
                 CanSaveDraftTable = table =>
-                    IsEnabled && tableRows.Any(r => ReferenceEquals(r.Source, table)) &&
+                    !operation.IsRunning && tableRows.Any(r => ReferenceEquals(r.Source, table)) &&
                     ReferenceEquals(cmbSource.SelectedItem, source) &&
                     ReferenceEquals(cmbDestination.SelectedItem, destination),
                 DraftTableSaved = RefreshTables
@@ -688,37 +694,36 @@ namespace SimpleDatabaseReplicator.UI
                 return;
             }
 
-            tablesStatusLabel.Text($"Reading the tables of '{source.Name}' and '{destination.Name}'…");
-            tablesGrid.Disable();
-
-            try
+            await operation.RunAsync(token =>
             {
-                var result = await Task.Run(() =>
+                SetBusy(true);
+                tablesStatusLabel.Text($"Reading the tables of '{source.Name}' and '{destination.Name}'…");
+                return Task.Run(() =>
                 {
-                    List<TableInfo> sourceTables;
-                    using (var db = DbCon.Create(source.ConnectionString, source.DbProvider))
-                        sourceTables = DbSchemaLoader.GetAllTables(db);
-
-                    List<TableInfo> destinationTables;
-                    using (var db = DbCon.Create(destination.ConnectionString, destination.DbProvider))
-                        destinationTables = DbSchemaLoader.GetAllTables(db);
-
-                    return (sourceTables, destinationTables);
-                });
-
-                MergeTables(result.sourceTables, result.destinationTables);
-                tablesStatusLabel.Text($"Loaded {result.sourceTables.Count} tables from '{source.Name}'.");
-            }
-            catch (Exception ex)
+                    using var left = DbCon.Create(source.ConnectionString, source.DbProvider);
+                    using var right = DbCon.Create(destination.ConnectionString, destination.DbProvider);
+                    return (Source: DbSchemaLoader.GetAllTables(left, token),
+                        Destination: DbSchemaLoader.GetAllTables(right, token));
+                }, token);
+            }, result =>
             {
-                tablesStatusLabel.Text("");
-                Dialogs.ShowError(ex.Message);
-            }
-            finally
-            {
-                tablesGrid.Enable();
+                MergeTables(result.Source, result.Destination);
+                tablesStatusLabel.Text($"Loaded {result.Source.Count} tables from '{source.Name}'.");
                 RefreshTables();
-            }
+            }, ShowLoadError, () => SetBusy(false));
+        }
+
+        private void SetBusy(bool busy)
+        {
+            tabs.IsEnabled(!busy);
+            txtName.IsEnabled(!busy);
+            saveButton.IsEnabled(!busy);
+        }
+
+        private void ShowLoadError(Exception error)
+        {
+            tablesStatusLabel.Text("");
+            Dialogs.ShowError(error.Message);
         }
 
         /// <summary>
@@ -730,6 +735,9 @@ namespace SimpleDatabaseReplicator.UI
             var destinationNames = new HashSet<string>(
                 destinationTables.Select(t => t.FormattedTableName),
                 StringComparer.Ordinal);
+
+            foreach (var row in tableRows)
+                row.DestinationText = "";
 
             foreach (var table in sourceTables)
             {
@@ -816,7 +824,7 @@ namespace SimpleDatabaseReplicator.UI
         /// Validates the form, reads the column definitions of the replicated tables from the
         /// source database (the engine builds its statements from them) and closes the window.
         /// </summary>
-        private async void Save()
+        private async Task SaveAsync()
         {
             string name = (txtName.Text ?? "").Trim();
             if (name.Length == 0)
@@ -847,52 +855,35 @@ namespace SimpleDatabaseReplicator.UI
             task.RetrieveDataCondition = txtRowFilter.Text;
             task.PostUpdateSQL = txtPostUpdate.Text;
 
-            var pendingSchema = task.SourceTables.Where(t => t.Checked && !t.IsSchemaLoaded).ToList();
-            if (pendingSchema.Count > 0)
+            var selected = task.SourceTables.Where(table => table.Checked).ToList();
+            var pending = selected.Where(table => !table.IsSchemaLoaded).ToList();
+            await operation.RunAsync(token =>
             {
-                // An unreachable database must not look like a hung dialog.
-                IsEnabled = false;
-                tablesStatusLabel.Text($"Reading the columns of {pendingSchema.Count} table(s)…");
-                bool schemaLoaded = await Task.Run(() =>
+                SetBusy(true);
+                if (pending.Count > 0)
+                    tablesStatusLabel.Text($"Reading the columns of {pending.Count} table(s)…");
+
+                return Task.Run(() =>
                 {
-                    try
+                    if (pending.Count > 0)
                     {
                         using var db = DbCon.Create(task.ConnectionStringSource, task.DbProviderSource);
-                        DbSchemaLoader.LoadTableInfoSchema(db, pendingSchema);
-                        return true;
+                        DbSchemaLoader.LoadTableInfoSchema(db, pending, token);
                     }
-                    catch (Exception)
+                    foreach (var table in selected)
                     {
-                        return false;
+                        token.ThrowIfCancellationRequested();
+                        ReplicationColumnTypes.SelectedColumns(table);
+                        ReplicationColumnTypes.ValidateKeys(table, ReplicationColumnTypes.GetEffectiveKeys(table)
+                            .Append(table.ColumnKeyName).Append(table.CompareKeyColumn));
                     }
-                });
-                IsEnabled = true;
-
-                if (!schemaLoaded)
-                {
-                    tablesStatusLabel.Text("");
-                    Dialogs.ShowWarning(
-                        "The column definitions could not be read from the source database.\n\n" +
-                        "Open each table with Edit… and use “Reload columns” before running the task.");
-                }
-            }
-
-            try
+                    return true;
+                }, token);
+            }, _ =>
             {
-                foreach (var table in task.SourceTables.Where(table => table.Checked))
-                {
-                    ReplicationColumnTypes.ValidateKeys(table, ReplicationColumnTypes.GetEffectiveKeys(table)
-                        .Append(table.ColumnKeyName).Append(table.CompareKeyColumn));
-                }
-            }
-            catch (UnsupportedReplicationKeyException ex)
-            {
-                Dialogs.ShowError(ex.Message);
-                return;
-            }
-
-            Confirmed = true;
-            Close();
+                Confirmed = true;
+                Close();
+            }, ShowLoadError, () => SetBusy(false));
         }
 
         #endregion

@@ -153,11 +153,15 @@ namespace SimpleDatabaseReplicator.DB
         {
             try
             {
-                using var reader = Execute(query, cancellationToken);
                 var table = result.TableInfo;
+                var selected = ReplicationColumnTypes.SelectedColumns(table);
+                using var reader = Execute(query.Select(selected), cancellationToken);
                 var keys = ReplicationColumnTypes.GetEffectiveKeys(table);
                 result.PostgresColumnTypes = ReplicationColumnTypes.ReadTypes(reader, table, keys);
                 var columnNames = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
+
+                if (!columnNames.SequenceEqual(selected, StringComparer.Ordinal))
+                    throw new InvalidOperationException($"The columns of '{table.FormattedTableName}' changed. Reload the table schema.");
 
                 while (reader.Read())
                 {

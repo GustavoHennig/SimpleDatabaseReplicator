@@ -27,7 +27,7 @@ namespace SimpleDatabaseReplicator
         public int Decimals{ get; set; }
         public bool IsAutoIncrement{ get; set; }
         public string AutoIncrementName{ get; set; }
-        public bool Checked{ get; set; }
+        public bool Checked { get; set; } = true;
         public string DbTypeName { get;  set; }
 
         public override string ToString()

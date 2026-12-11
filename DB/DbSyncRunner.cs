@@ -221,15 +221,7 @@ namespace SimpleDatabaseReplicator.DB
 
                     // Keep every value explicitly aligned with the INSERT column list.
                     var inserts = l.Where(ri => ri.NotExistsInDestination && ri.DifferentFromDestination);
-                    var columns = dest.TableInfo.Columns
-                        .Select(c => c.Name)
-                        .Where(name => !string.IsNullOrWhiteSpace(name))
-                        .Distinct(StringComparer.Ordinal)
-                        .ToList();
-
-                    if (columns.Count == 0 && inserts.Any())
-                        throw new InvalidOperationException(
-                            $"Could not determine the columns of table {dest.TableInfo.FormattedTableName}.");
+                    var columns = SelectedColumns(dest.TableInfo).ToList();
 
                     int safeParameterLimit = dbType switch
                     {
@@ -660,10 +652,8 @@ namespace SimpleDatabaseReplicator.DB
             IDbTransaction transaction = null)
         {
             var table = destination.TableInfo;
-            var columns = row.Data.Keys
-                .Where(column => !string.IsNullOrWhiteSpace(column))
-                .ToList();
             var keys = GetEffectiveKeys(table);
+            var columns = row.Data.Keys.Except(keys, StringComparer.Ordinal).ToList();
             if (keys.Count == 0)
                 throw new InvalidOperationException(
                     $"A tabela {table.FormattedTableName} não possui chave configurada para UPDATE.");
@@ -801,10 +791,8 @@ namespace SimpleDatabaseReplicator.DB
         private static string BuildPostgresUpdateBatch(Table destination, List<TableRow> rows, List<NpgsqlParameter> parameters)
         {
             var table = destination.TableInfo;
-            var columns = rows[0].Data.Keys
-                .Where(column => !string.IsNullOrWhiteSpace(column))
-                .ToList();
             var keys = GetEffectiveKeys(table);
+            var columns = rows[0].Data.Keys.Except(keys, StringComparer.Ordinal).ToList();
             if (keys.Count == 0)
                 throw new InvalidOperationException(
                     $"A tabela {table.FormattedTableName} não possui chave configurada para UPDATE.");

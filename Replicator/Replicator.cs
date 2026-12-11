@@ -118,6 +118,11 @@ namespace SimpleDatabaseReplicator
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 job.IsRunning = true;
+                var selected = ReplicationColumnTypes.SelectedColumns(selectedTable);
+                if (!string.IsNullOrWhiteSpace(selectedTable.WinnerField) &&
+                    !selected.Contains(selectedTable.WinnerField, StringComparer.Ordinal))
+                    throw new InvalidOperationException($"Select the winner column '{selectedTable.WinnerField}' before comparing.");
+
                 Table sourceRows;
                 Table targetRows;
                 var sourceConnection = ResolveConnection(job.SourceConnectionId, job.ConnectionStringSource, job.DbProviderSource);

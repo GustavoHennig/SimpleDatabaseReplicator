@@ -53,6 +53,10 @@ namespace SimpleDatabaseReplicator.UI
         private readonly ExecutionOptionsPanel execution;
 
         private GridView columnsGrid;
+        private readonly WindowOperation operation;
+        private readonly Button saveButton;
+        private readonly StackPanel header;
+        private readonly TabControl tabs;
 
         private static readonly string[] SyncModeNames =
         {
@@ -75,6 +79,7 @@ namespace SimpleDatabaseReplicator.UI
         public ReplicationTableEdit(TableInfo table, string sourceConnectionString, DbTypeEnum sourceProvider,
             BaseDbType destinationProvider = null)
         {
+            operation = new WindowOperation(this);
             this.target = table ?? throw new ArgumentNullException(nameof(table));
             this.table = table.DeepClone();
             this.sourceConnectionString = sourceConnectionString;
@@ -92,7 +97,9 @@ namespace SimpleDatabaseReplicator.UI
             btnReload.OnClick(() => _ = ReloadColumnsAsync());
 
             var cancelButton = Ui.DialogButton("Cancel", () => Close(), null);
-            var saveButton = Ui.DialogButton("Save", Save, Icons.Save).Primary();
+            saveButton = Ui.DialogButton("Save", () => _ = SaveAsync(), Icons.Save).Primary();
+            header = BuildHeader();
+            tabs = BuildTabs();
 
             this.Title("Table replication settings")
                 .Resizable(760, 680, 640, 520)
@@ -100,9 +107,9 @@ namespace SimpleDatabaseReplicator.UI
                     new DockPanel()
                         .LastChildFill()
                         .Children(
-                            BuildHeader().DockTop(),
+                            header.DockTop(),
                             Ui.DialogFooter(cancelButton, saveButton).DockBottom(),
-                            BuildTabs()));
+                            tabs));
 
             Ui.UseDialogKeys(this, null);
             LoadData();
@@ -111,7 +118,7 @@ namespace SimpleDatabaseReplicator.UI
         #region Layout
 
         /// <summary>The columns of the table, and the execution settings its batches share.</summary>
-        private Element BuildTabs()
+        private TabControl BuildTabs()
         {
             var executionTab = new StackPanel()
                 .Vertical()
@@ -135,7 +142,7 @@ namespace SimpleDatabaseReplicator.UI
             return tabs;
         }
 
-        private Element BuildHeader()
+        private StackPanel BuildHeader()
         {
             var location = new Grid()
                 .Columns("*,*,Auto")
@@ -188,7 +195,7 @@ namespace SimpleDatabaseReplicator.UI
             var header = Ui.SectionHeader(
                 "Columns",
                 Ui.Link("All", () => SetAllColumns(true)),
-                Ui.Link("None", () => SetAllColumns(false)),
+                Ui.Link("Keys only", () => SetAllColumns(false)),
                 columnsCount);
 
             return new DockPanel()
@@ -206,6 +213,7 @@ namespace SimpleDatabaseReplicator.UI
                     (ctx) => new CheckBox(),
                     (CheckBox cb, TableColumn column, int idx, TemplateContext tctx) =>
                     {
+                        cb.IsEnabled(!column.IsKey);
                         cb.IsChecked(column.Checked);
                         Action<bool?> handler = v =>
                         {
@@ -262,7 +270,10 @@ namespace SimpleDatabaseReplicator.UI
             txtKeyColumn.Text(table.ColumnKeyName ?? "");
             txtOrderByColumn.Text(table.ColumnOrderByName ?? "");
             txtBatchSize.Text(table.SyncRangeSize.ToString());
-            chkIdentitySync.IsChecked(table.EnableIdentitySync);
+            chkIdentitySync.IsEnabled(sourceProvider == DbTypeEnum.Postgres);
+            chkIdentitySync.IsChecked(sourceProvider == DbTypeEnum.Postgres && table.EnableIdentitySync);
+            foreach (var key in table.Columns.Where(column => column.IsKey))
+                key.Checked = true;
             execution.Load(table);
 
             RefreshColumns();
@@ -307,7 +318,7 @@ namespace SimpleDatabaseReplicator.UI
         private void SetAllColumns(bool isChecked)
         {
             foreach (var column in table.Columns)
-                column.Checked = isChecked;
+                column.Checked = column.IsKey || isChecked;
             RefreshColumns();
         }
 
@@ -315,71 +326,65 @@ namespace SimpleDatabaseReplicator.UI
 
         #region Schema loading
 
+        private void SetBusy(bool busy)
+        {
+            header.IsEnabled(!busy);
+            tabs.IsEnabled(!busy);
+            saveButton.IsEnabled(!busy);
+        }
+
         private async Task ReloadColumnsAsync()
         {
-            table.TableSchema = (txtSchema.Text ?? "").Trim();
-            table.TableName = (txtTableName.Text ?? "").Trim();
-            table.FormattedTableName = string.IsNullOrEmpty(table.TableSchema)
-                ? table.TableName
-                : $"{table.TableSchema}.{table.TableName}";
-
-            if (string.IsNullOrWhiteSpace(table.TableName))
+            string name = (txtTableName.Text ?? "").Trim();
+            string schema = (txtSchema.Text ?? "").Trim();
+            if (name.Length == 0)
             {
                 schemaStatus.Foreground(Ui.ErrorColor).Text("Enter the table name first.");
                 return;
             }
 
-            schemaStatus.Foreground(Ui.DimColor).Text("Reading the columns from the source database…");
-            btnReload.IsEnabled(false);
-
-            var result = await Task.Run(() =>
+            var draft = table.DeepClone();
+            bool sameTable = name == table.TableName && schema == table.TableSchema;
+            draft.TableSchema = schema;
+            draft.TableName = name;
+            draft.FormattedTableName = schema.Length == 0 ? name : $"{schema}.{name}";
+            draft.ColumnKeyName = sameTable ? txtKeyColumn.Text : null;
+            await operation.RunAsync(token =>
             {
-                try
+                SetBusy(true);
+                schemaStatus.Foreground(Ui.DimColor).Text("Reading the columns from the source database…");
+                return Task.Run(() =>
                 {
-                    // The loader appends to the key list, so start from a clean list.
-                    table.Keys.Clear();
                     using var db = DbCon.Create(sourceConnectionString, sourceProvider);
-                    DbSchemaLoader.LoadTableInfoSchema(db, table);
-                    return (ok: true, error: (string)null);
-                }
-                catch (Exception ex)
-                {
-                    return (ok: false, error: ex.Message);
-                }
-            });
-
-            btnReload.IsEnabled(true);
-
-            if (!result.ok)
+                    DbSchemaLoader.LoadTableInfoSchema(db, draft, token);
+                    return draft;
+                }, token);
+            }, loaded =>
             {
-                schemaStatus.Foreground(Ui.ErrorColor).Text("Could not read the columns: " + result.error);
-                return;
-            }
-
-            if (table.Keys.Count == 1)
-                txtKeyColumn.Text(table.Keys[0]);
-
-            RefreshColumns();
-            UpdateSchemaStatus();
-            schemaStatus.Foreground(Ui.SuccessColor).Text($"Loaded {table.Columns.Count} columns from {table.FormattedTableName}.");
+                if (sameTable)
+                {
+                    var excluded = table.Columns.Where(c => !c.Checked).Select(c => c.Name).ToHashSet();
+                    foreach (var column in loaded.Columns)
+                        column.Checked = column.IsKey || !excluded.Contains(column.Name);
+                }
+                loaded.CopyTo(table);
+                txtKeyColumn.Text(table.ColumnKeyName ?? "");
+                RefreshColumns();
+                schemaStatus.Foreground(Ui.SuccessColor).Text($"Loaded {table.Columns.Count} columns from {table.FormattedTableName}.");
+            }, error => schemaStatus.Foreground(Ui.ErrorColor).Text("Could not read the columns: " + error.Message),
+                () => SetBusy(false));
         }
 
         #endregion
 
         #region Save
 
-        private async void Save()
+        private async Task SaveAsync()
         {
-            table.TableSchema = (txtSchema.Text ?? "").Trim();
-            table.TableName = (txtTableName.Text ?? "").Trim();
-            table.FormattedTableName = string.IsNullOrEmpty(table.TableSchema)
-                ? table.TableName
-                : $"{table.TableSchema}.{table.TableName}";
-
-            if (string.IsNullOrWhiteSpace(table.TableName))
+            if ((txtTableName.Text ?? "").Trim() != table.TableName ||
+                (txtSchema.Text ?? "").Trim() != (table.TableSchema ?? "") || !table.IsSchemaLoaded)
             {
-                Dialogs.Show("Enter the table name.");
-                txtTableName.Focus();
+                Dialogs.Show("Reload columns for this table before saving.");
                 return;
             }
 
@@ -419,33 +424,25 @@ namespace SimpleDatabaseReplicator.UI
             }
 
             var keys = ReplicationColumnTypes.GetEffectiveKeys(table).Append(table.ColumnKeyName).ToArray();
-            try
+            await operation.RunAsync(token =>
             {
+                SetBusy(true);
+                ReplicationColumnTypes.SelectedColumns(table);
                 ReplicationColumnTypes.ValidateKeys(table, keys);
-                if (sourceProvider == DbTypeEnum.Postgres && keys.Any(key => !string.IsNullOrWhiteSpace(key)))
+                return Task.Run(() =>
                 {
-                    IsEnabled = false;
-                    try
+                    if (sourceProvider == DbTypeEnum.Postgres)
                     {
-                        await Task.Run(() =>
-                        {
-                            using var db = DbCon.Create(sourceConnectionString, sourceProvider);
-                            ReplicationColumnTypes.ValidateKeys(db, table, keys);
-                        });
+                        using var db = DbCon.Create(sourceConnectionString, sourceProvider);
+                        ReplicationColumnTypes.ValidateKeys(db, table, keys, token);
                     }
-                    finally
-                    {
-                        IsEnabled = true;
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                Dialogs.ShowError(ex.Message);
-                txtKeyColumn.Focus();
-                return;
-            }
+                    return mode;
+                }, token);
+            }, Confirm, error => Dialogs.ShowError(error.Message), () => SetBusy(false));
+        }
 
+        private void Confirm(TableInfo.SyncMode mode)
+        {
             table.SynchronizationMode = mode;
             table.EnableIdentitySync = chkIdentitySync.IsChecked == true;
             execution.ApplyTo(table);

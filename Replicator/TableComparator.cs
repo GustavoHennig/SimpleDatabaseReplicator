@@ -125,7 +125,7 @@ namespace SimpleDatabaseReplicator
 
             if (!sourceRow.Data.TryGetValue(winnerField, out var sourceCell) ||
                 !destRow.Data.TryGetValue(winnerField, out var destCell))
-                return RowDirection.ToTarget;
+                throw new InvalidOperationException($"Winner column '{winnerField}' is missing from the comparison.");
 
             object sourceValue = sourceCell.Value;
             object destValue = destCell.Value;

@@ -1,65 +1,29 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-using static System.Runtime.InteropServices.JavaScript.JSType;
+using System;
 
 namespace SimpleDatabaseReplicator.DataObjects
 {
-    public class TableRowComparator
+    public static class TableRowComparator
     {
-
-        public static bool Compare(TableRow tableRow1, TableRow tableRow2, bool markDifferentCells)
+        public static bool Compare(TableRow left, TableRow right, bool markDifferentCells)
         {
-            if (tableRow1 == null && tableRow2 == null)
+            if (left == null || right == null)
+                return left == right;
+            if (left.Data.Count != right.Data.Count)
+                throw new InvalidOperationException("The two rows have different sets of columns.");
+
+            bool same = true;
+            foreach (var (name, cell) in left.Data)
             {
-                return true;
+                if (!right.Data.TryGetValue(name, out var other))
+                    throw new InvalidOperationException($"Column '{name}' is missing from the destination.");
+                bool different = !ObjectComparison.EquivalentValue(cell.Value, other.Value);
+                if (markDifferentCells)
+                    cell.IsDifferent = other.IsDifferent = different;
+                else if (different)
+                    return false;
+                same &= !different;
             }
-            else if (tableRow1 == null || tableRow2 == null)
-            {
-                return false;
-            }
-
-
-            try
-            {
-                bool same = true;
-
-
-                foreach (string k in tableRow1.Data.Keys)
-                {
-                    if (tableRow2.Data.ContainsKey(k))
-                    {
-                        if (!ObjectComparison.EquivalentValue(tableRow1.Data[k].Value, tableRow2.Data[k].Value))
-                        {
-                            if (markDifferentCells)
-                            {
-                                tableRow1.Data[k].IsDifferent = true;
-                                tableRow2.Data[k].IsDifferent = true;
-                                same = false;
-                                // dot not stop when comparing, all cell must be checked
-                            }
-                            else
-                            {
-                                return false;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        return false;//TODO: Schema is different
-                    }
-                }
-                return same;
-            }
-            catch (Exception e)
-            {
-                Debug.Print(e.Message);
-                return false;
-            }
-
+            return same;
         }
     }
 }
