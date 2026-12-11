@@ -25,7 +25,7 @@ namespace SimpleDatabaseReplicator
 {
     class Program
     {
-        static void Main(string[] args)
+        static int Main(string[] args)
         {
             // Force the time zone rules to load eagerly (kept from the legacy bootstrap).
             try
@@ -41,26 +41,7 @@ namespace SimpleDatabaseReplicator
             Settings.Load();
 
             if (args.Length > 0)
-            {
-                //Command line example: SimpleDatabaseReplicator.exe "sqlserver to postgres"
-                if (!UnlockSecretsForCommandLine())
-                    return;
-                var job = Settings.Default.ReplicationTasks.FirstOrDefault(w => w.JobName == args[0]);
-                if (job != null)
-                {
-                    Replicator r = new Replicator(new MessageHandler(
-                        action => action(),
-                        msg => Console.WriteLine(msg), msg => Console.WriteLine(msg)
-                    ));
-                    r.Replicate(job, CancellationToken.None);
-                    return;
-                }
-                else
-                {
-                    Console.WriteLine("Replication task not found");
-                    return;
-                }
-            }
+                return RunJobFromCommandLine(args[0]);
 
             // Cross-platform MewUI host: register the platform and rendering backend for the
             // current operating system. The application code itself is host-agnostic.
@@ -99,6 +80,45 @@ namespace SimpleDatabaseReplicator
                 Settings.ApplyAppearance();
 
             });
+            return 0;
+        }
+
+        private static int RunJobFromCommandLine(string name)
+        {
+            if (!UnlockSecretsForCommandLine())
+                return 2;
+
+            var job = Settings.Default.ReplicationTasks.FirstOrDefault(task => task.JobName == name);
+            if (job == null)
+            {
+                Console.Error.WriteLine($"Replication task '{name}' was not found.");
+                return 2;
+            }
+
+            using var cancellation = new CancellationTokenSource();
+            void Cancel(object sender, ConsoleCancelEventArgs args)
+            {
+                args.Cancel = true;
+                cancellation.Cancel();
+            }
+
+            Console.CancelKeyPress += Cancel;
+            try
+            {
+                var engine = new Replicator(new MessageHandler(action => action(), Console.WriteLine, Console.Error.WriteLine));
+                var result = engine.Replicate(job, cancellation.Token);
+                Console.WriteLine($"Rows affected: {result.AffectedRows}. Row errors: {result.FailedRows}.");
+                return result.Status switch
+                {
+                    ReplicationRunStatus.Completed => 0,
+                    ReplicationRunStatus.Cancelled => 130,
+                    _ => 1
+                };
+            }
+            finally
+            {
+                Console.CancelKeyPress -= Cancel;
+            }
         }
 
         /// <summary>

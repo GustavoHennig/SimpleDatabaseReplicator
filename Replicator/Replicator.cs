@@ -22,8 +22,9 @@ namespace SimpleDatabaseReplicator
             this.messageHandler = messageHandler;
         }
 
-        public void Replicate(ReplicationTaskInfo job, CancellationToken cancellationToken)
+        public ReplicationRunResult Replicate(ReplicationTaskInfo job, CancellationToken cancellationToken)
         {
+            var result = new ReplicationRunResult();
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -33,16 +34,21 @@ namespace SimpleDatabaseReplicator
                 using var destination = DbCon.Create(ResolveConnection(job.DestinationConnectionId, job.ConnectionStringDestination, job.DbProviderDestination));
                 var tables = job.SourceTables.Where(table => table.Checked).ToList();
                 for (int index = 0; index < tables.Count; index++)
-                    ExecuteTableReplication(job, tables[index], source, destination, index + 1, tables.Count, cancellationToken);
+                    ExecuteTableReplication(job, tables[index], source, destination, index + 1, tables.Count, result, cancellationToken);
 
-                messageHandler.SendStatus("Finished", job);
+                cancellationToken.ThrowIfCancellationRequested();
+                result.Status = result.FailedRows == 0 ? ReplicationRunStatus.Completed : ReplicationRunStatus.CompletedWithErrors;
+                messageHandler.SendStatus(result.Status == ReplicationRunStatus.Completed ? "Finished" : "Finished with errors", job);
             }
             catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
+                result.Status = ReplicationRunStatus.Cancelled;
                 messageHandler.SendStatus("Cancelled", job);
             }
             catch (Exception error)
             {
+                result.Status = ReplicationRunStatus.Failed;
+                result.ErrorMessage = error.Message;
                 messageHandler.SendError(error.Message, job);
                 messageHandler.SendStatus("Error " + error.Message, job);
             }
@@ -51,10 +57,11 @@ namespace SimpleDatabaseReplicator
                 job.LastReplicationTime = DateTime.Now;
                 job.IsRunning = false;
             }
+            return result;
         }
 
         private void ExecuteTableReplication(ReplicationTaskInfo job, TableInfo table, DbCon source, DbCon destination,
-            int tableNumber, int totalTables, CancellationToken cancellationToken)
+            int tableNumber, int totalTables, ReplicationRunResult result, CancellationToken cancellationToken)
         {
             var sourceLoader = new DbTableDataLoader(source);
             var targetLoader = new DbTableDataLoader(destination);
@@ -87,7 +94,14 @@ namespace SimpleDatabaseReplicator
                 int rowCount = sourceRows.Data.Count;
                 messageHandler.SendStatus($"({watch.Elapsed.TotalSeconds:F1}s) Syncing…", job, true);
                 var writer = new DbSyncRunner(destination, messageHandler) { OnProgress = job.OnProgress };
-                writer.ExecuteInstructions(sourceRows, targetRows, cancellationToken);
+                try
+                {
+                    writer.ExecuteInstructions(sourceRows, targetRows, cancellationToken);
+                }
+                finally
+                {
+                    result.Add(writer.LastExecutionResult);
+                }
                 cancellationToken.ThrowIfCancellationRequested();
 
                 if (window.Limit > 0 && rowCount < window.Limit)
