@@ -33,5 +33,6 @@
 		<!-- Syncthing conflict copies must never take part in the build. -->
 		<Compile Remove="**/*.sync-conflict*" />
 		<EmbeddedResource Remove="**/*.sync-conflict*" />
+		<Compile Remove="tests/**/*.cs" />
 	</ItemGroup>
 </Project>

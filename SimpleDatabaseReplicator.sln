@@ -5,6 +5,10 @@ VisualStudioVersion = 15.0.27428.2027
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SimpleDatabaseReplicator", "SimpleDatabaseReplicator.csproj", "{250966D3-D6CF-41A0-B84F-CA85C639A653}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Replicator.Tests", "tests\Replicator.Tests\Replicator.Tests.csproj", "{840037F9-4F41-4C95-86F9-F42920BF5470}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -15,9 +19,16 @@ Global
 		{250966D3-D6CF-41A0-B84F-CA85C639A653}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{250966D3-D6CF-41A0-B84F-CA85C639A653}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{250966D3-D6CF-41A0-B84F-CA85C639A653}.Release|Any CPU.Build.0 = Release|Any CPU
+		{840037F9-4F41-4C95-86F9-F42920BF5470}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{840037F9-4F41-4C95-86F9-F42920BF5470}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{840037F9-4F41-4C95-86F9-F42920BF5470}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{840037F9-4F41-4C95-86F9-F42920BF5470}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{840037F9-4F41-4C95-86F9-F42920BF5470} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {76DB6CED-FF6D-41F0-A3A7-6B6A9BCED4C5}

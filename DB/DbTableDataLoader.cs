@@ -45,7 +45,6 @@ namespace SimpleDatabaseReplicator.DB
                                    int limit,
                                    long offset,
                                    CancellationToken cancellationToken,
-                                   bool throwOnReadError = false,
                                    bool applyKeyRange = false)
         {
 
@@ -128,8 +127,8 @@ namespace SimpleDatabaseReplicator.DB
                         if (!tb.Data.TryAdd(row.KeyValue, row))
                         {
                             throw new InvalidOperationException(
-                                $"A tabela {table.FormattedTableName} retornou uma chave duplicada. " +
-                                $"Verifique se a chave configurada ({string.Join(", ", table.Keys)}) é realmente única.");
+                                $"Table '{table.FormattedTableName}' returned a duplicate key. " +
+                                $"Verify that the configured key ({string.Join(", ", keys)}) identifies a single row.");
                         }
 
                     }
@@ -155,20 +154,11 @@ namespace SimpleDatabaseReplicator.DB
                     }
                 }
             }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception e)
+            catch (Exception) when (cancellationToken.IsCancellationRequested)
             {
                 // A cancelled command surfaces as a provider error; report it as cancellation.
                 cancellationToken.ThrowIfCancellationRequested();
-
-                if (throwOnReadError || e is UnsupportedReplicationKeyException)
-                    throw;
-
-                messageHandler.SendError(e.Message, null);
-                Debug.WriteLine(e.Message);
+                throw;
             }
             return tb;
         }

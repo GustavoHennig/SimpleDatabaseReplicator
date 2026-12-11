@@ -56,7 +56,8 @@ namespace SimpleDatabaseReplicator.DB
             } 
             */
 
-            List<TableRow> modifiedRows = tc.SearchForObjectDifferences(source, dest);
+            List<TableRow> modifiedRows = tc.SearchForObjectDifferences(
+                source, dest, consumeRows: true, cancellationToken: cancellationToken);
             ExecuteSyncIntoTable(modifiedRows, dest, cancellationToken);
 
             if (source.TableInfo.EnableIdentitySync)

@@ -1,6 +1,6 @@
 name: Build
 
-# Keeps master compiling: runs a plain Release build on every push and PR.
+# Builds and tests every push and PR.
 on:
   push:
     branches:
@@ -19,5 +19,5 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
-      - name: Build
-        run: dotnet build SimpleDatabaseReplicator.csproj -c Release
+      - name: Build and test
+        run: dotnet test SimpleDatabaseReplicator.sln -c Release

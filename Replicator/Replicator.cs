@@ -76,7 +76,7 @@ namespace SimpleDatabaseReplicator
                 Table sourceTable = tableData.SourceTable;
                 Table destTable = tableData.DestinationTable;
 
-                if (sourceTable.Data.Count == 0)
+                if (!workDoneForThisTable && sourceTable.Data.Count == 0)
                 {
                     workDoneForThisTable = CheckIfWorkDoneForTable(table, syncParams);
                 }
@@ -127,7 +127,7 @@ namespace SimpleDatabaseReplicator
                         UpdateSyncRanges(selectedTable, ref syncParams);
 
                     // Load tables using the same method as replication
-                    tableData = LoadSourceAndDestinationTables(job, selectedTable, dbSource, dbDest, syncParams, cancellationToken, throwOnReadError: true);
+                    tableData = LoadSourceAndDestinationTables(job, selectedTable, dbSource, dbDest, syncParams, cancellationToken);
                 }
 
                 var modifiedRows = new TableComparator().SearchForObjectDifferences(
@@ -257,12 +257,8 @@ namespace SimpleDatabaseReplicator
             DbCon dbSource, 
             DbCon dbDest, 
             SyncParameters syncParams,
-            CancellationToken cancellationToken,
-            bool throwOnReadError = false)
+            CancellationToken cancellationToken)
         {
-            // PostgreSQL writes depend on the metadata returned by the destination reader.
-            throwOnReadError |= dbSource.DB is Npgsql.NpgsqlConnection || dbDest.DB is Npgsql.NpgsqlConnection;
-
             // Load Source Table (Async)
             var dbSourceLoader = new DbTableDataLoader(dbSource, _messageHandler);
             Task<Table> taskSourceTable = Task.Run(() =>
@@ -278,7 +274,6 @@ namespace SimpleDatabaseReplicator
                     table.SyncRangeSize, 
                     syncParams.Offset,
                     cancellationToken,
-                    throwOnReadError,
                     syncParams.HasKeyRange
                 );
             }, cancellationToken);
@@ -295,7 +290,6 @@ namespace SimpleDatabaseReplicator
                 table.SyncRangeSize, 
                 syncParams.Offset,
                 cancellationToken,
-                throwOnReadError,
                 syncParams.HasKeyRange
             ), cancellationToken);
 
