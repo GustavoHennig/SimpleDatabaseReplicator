@@ -14,6 +14,7 @@
  * limitations under the License.
  **/
 using SimpleDatabaseReplicator.SQL;
+using SimpleDatabaseReplicator.SQL.Databases;
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -48,32 +49,22 @@ namespace SimpleDatabaseReplicator.DB
 
         public void ExecuteInstructions(Table source, Table dest, CancellationToken cancellationToken)
         {
-            TableComparator tc = new TableComparator();
-
-            /*
-            if(Preferences.JobAtual.DDLEnabled){
-                VerifyTable(dest.TableName, source);
-            } 
-            */
-
-            List<TableRow> modifiedRows = tc.SearchForObjectDifferences(
+            var changes = new TableComparator().SearchForObjectDifferences(
                 source, dest, consumeRows: true, cancellationToken: cancellationToken);
-            ExecuteSyncIntoTable(modifiedRows, dest, cancellationToken);
+            ExecuteSyncIntoTable(changes, dest, cancellationToken);
 
-            if (source.TableInfo.EnableIdentitySync)
-            {
-                SyncIdentity(source, dest);
-            }
-        }
+            if (!source.TableInfo.EnableIdentitySync || dest.IdentityName == null ||
+                source.IdentityValue <= dest.IdentityValue)
+                return;
 
-        private void SyncIdentity(Table source, Table dest)
-        {
-            if (source.IdentityValue > 0 && dest.IdentityName != null)
-            {
-
-                dbConnection.ExecuteScalar(dbType.SetIdentityCommand(dest.IdentityName, source.IdentityValue));
-
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            const string advanceSequence = """
+                SELECT setval(CAST(@sequence AS regclass), @value)
+                WHERE COALESCE(pg_sequence_last_value(CAST(@sequence AS regclass)), 0) < @value
+                """;
+            using var reader = dbConnection.ExecuteCatalogReader(advanceSequence, cancellationToken,
+                new Dictionary<string, object> { ["@sequence"] = dest.IdentityName, ["@value"] = source.IdentityValue });
+            reader.Read();
         }
 
         /// <summary>
@@ -233,14 +224,19 @@ namespace SimpleDatabaseReplicator.DB
                     var columns = dest.TableInfo.Columns
                         .Select(c => c.Name)
                         .Where(name => !string.IsNullOrWhiteSpace(name))
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Distinct(StringComparer.Ordinal)
                         .ToList();
 
                     if (columns.Count == 0 && inserts.Any())
                         throw new InvalidOperationException(
-                            $"Não foi possível determinar as colunas da tabela {dest.TableInfo.FormattedTableName}.");
+                            $"Could not determine the columns of table {dest.TableInfo.FormattedTableName}.");
 
-                    const int safeParameterLimit = 30000;
+                    int safeParameterLimit = dbType switch
+                    {
+                        SqlServerDbType => 2000,
+                        SqLiteDbType => 900,
+                        _ => 30000
+                    };
                     // Row hooks run per row, so a command must not group several rows when they are set.
                     bool hasRowHooks = !string.IsNullOrWhiteSpace(options.PreRowSql) ||
                         !string.IsNullOrWhiteSpace(options.PostRowSql);
@@ -260,7 +256,7 @@ namespace SimpleDatabaseReplicator.DB
                                     if (!row.Data.TryGetValue(column, out var cell))
                                     {
                                         throw new InvalidOperationException(
-                                            $"A coluna '{column}' não foi encontrada nos dados de origem da tabela " +
+                                            $"Column '{column}' is missing from the source data for table " +
                                             $"{dest.TableInfo.FormattedTableName}.");
                                     }
 
@@ -321,12 +317,11 @@ namespace SimpleDatabaseReplicator.DB
                             else
                             {
                                 var query = NewQueryFactory().Query(dest.TableInfo.FormattedTableName);
-                                foreach (var key in GetEffectiveKeys(dest.TableInfo))
-                                {
+                                var keys = GetEffectiveKeys(dest.TableInfo);
+                                foreach (var key in keys)
                                     query = query.Where(key, ri.Data[key].Value);
-                                }
 
-                                affected = query.Update(ri.GetValues());
+                                affected = query.Update(ri.GetValues().Where(pair => !keys.Contains(pair.Key)));
                             }
 
                             RecordWrite(affected, 1);

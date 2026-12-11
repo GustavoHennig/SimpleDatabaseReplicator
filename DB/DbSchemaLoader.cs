@@ -1,25 +1,15 @@
-﻿using Dapper;
 using Npgsql;
 using SimpleDatabaseReplicator.SQL.Databases;
 using System;
 using System.Collections.Generic;
 using System.Data;
-using System.Data.Common;
 using System.Linq;
-using System.Text;
 using System.Threading;
-using System.Threading.Tasks;
 
 namespace SimpleDatabaseReplicator.DB
 {
-    internal class DbSchemaLoader
+    internal static class DbSchemaLoader
     {
-
-
-        /// <summary>
-        /// Get list of all table without schema
-        /// </summary>
-        /// <returns></returns>
         public static List<TableInfo> GetAllTables(DbCon dbCon, CancellationToken cancellationToken = default,
             bool includePartitions = true)
         {
@@ -68,95 +58,85 @@ namespace SimpleDatabaseReplicator.DB
 
         public static void LoadTableInfoSchema(DbCon db, TableInfo table, CancellationToken cancellationToken = default)
         {
-
-            var dbType = db.DbConnectionInfo.DbType;
-            string sql = @$"
-select * 
-from {dbType.FormatDbObj(table.TableSchema)}.{dbType.FormatDbObj(table.TableName)} WHERE 1 = 0";
-
-
-            if(db.DbConnectionInfo.DbType is PostgresDbType)
+            var dialect = db.DbConnectionInfo.DbType;
+            var name = dialect.Qualify(table.TableSchema, table.TableName);
+            var keys = ReadPrimaryKey(db, table, cancellationToken);
+            using var reader = db.ExecuteDataReader($"SELECT * FROM {name} WHERE 1 = 0", cancellationToken);
+            var schema = reader.GetSchemaTable() ?? throw new InvalidOperationException($"No column metadata for {name}.");
+            var columns = new List<TableColumn>(schema.Rows.Count);
+            foreach (DataRow row in schema.Rows)
             {
-                var pKeys = db.DB.Query<string>(@$"SELECT a.attname AS column_name
-FROM   pg_index i
-JOIN   pg_attribute a ON a.attrelid = i.indrelid
-                     AND a.attnum = ANY(i.indkey)
-WHERE  i.indrelid = '{table.TableSchema}.{table.TableName}'::regclass
-AND    i.indisprimary;");
+                cancellationToken.ThrowIfCancellationRequested();
+                if (schema.Columns.Contains("IsHidden") && row["IsHidden"] is true)
+                    continue;
 
-
-                foreach (var pk in pKeys)
+                string column = row.Field<string>("ColumnName");
+                columns.Add(new TableColumn
                 {
-                    table.Keys.Add(pk);
-                }
+                    Name = column,
+                    Checked = true,
+                    IsKey = keys.Contains(column, StringComparer.Ordinal),
+                    DefinedSize = Number(row, "ColumnSize"),
+                    AllowNull = row["AllowDBNull"] is DBNull || Convert.ToBoolean(row["AllowDBNull"]),
+                    TypeName = (row["DataType"] as Type)?.Name,
+                    DbTypeName = schema.Columns.Contains("DataTypeName") ? row["DataTypeName"] as string : null,
+                    Precision = Number(row, "NumericPrecision"),
+                    Decimals = Number(row, "NumericScale"),
+                    IsAutoIncrement = row["IsAutoIncrement"] is true
+                });
             }
 
-            using (IDataReader dr = db.ExecuteDataReader(sql, cancellationToken))
-            {
+            cancellationToken.ThrowIfCancellationRequested();
+            table.Columns = columns;
+            table.Keys = keys;
+            if (keys.Count == 1 && string.IsNullOrWhiteSpace(table.ColumnKeyName))
+                table.ColumnKeyName = keys[0];
 
-                //Monta o Header
-                DataTable dt = dr.GetSchemaTable(); // db
-
-                if (dr is NpgsqlDataReader drNpg) { 
-                    
-                }
-
-                TableColumn rf;
-
-                foreach (DataRow drr in dt.Rows)
-                {
-                    rf = table.Columns.FirstOrDefault(o => o.Name == drr["ColumnName"].ToString());
-
-                    if (rf == null)
-                    {
-                        rf = new TableColumn();
-                        table.Columns.Add(rf);
-                    }
-                    rf.Checked = true;
-                    //rf.Value = dr.GetValue(Convert.ToInt32(drr["ColumnOrdinal"]));
-                    rf.Name = drr["ColumnName"].ToString();
-                    rf.IsKey = Convert.ToBoolean((drr["IsKey"] is DBNull ? false : drr["IsKey"])) || table.Keys.Contains(rf.Name);
-
-                    rf.DefinedSize = drr["ColumnSize"] is DBNull ? 0 : Convert.ToInt32(drr["ColumnSize"]);
-                    if (drr["AllowDBNull"] is DBNull)
-                    {
-                        rf.AllowNull = true;
-                    }
-                    else
-                    {
-                        rf.AllowNull = Convert.ToBoolean(drr["AllowDBNull"]);
-                    }
-                    var dataTypeObj = drr["DataType"];
-                    rf.TypeName = (dataTypeObj == null || dataTypeObj is DBNull) ? null : ((Type)dataTypeObj).Name;
-                    rf.DbTypeName = drr["DataTypeName"] as string;
-
-                    if (!(drr["NumericPrecision"] is DBNull))
-                    {
-                        rf.Precision = Convert.ToInt32(drr["NumericPrecision"]);
-                    }
-                    if (!(drr["NumericScale"] is DBNull))
-                    {
-                        rf.Decimals = Convert.ToInt32(drr["NumericScale"]);
-                    }
-
-                    rf.IsAutoIncrement = !(drr["IsAutoIncrement"] is DBNull) && Convert.ToBoolean(drr["IsAutoIncrement"]);
-
-                    if (rf.IsKey)
-                    {
-                        if (!table.Keys.Exists(o => o.Equals(rf.Name, StringComparison.CurrentCultureIgnoreCase)))
-                            table.Keys.Add(rf.Name);
-                    }
-                }
-
-                if (table.Keys.Count == 1)
-                {
-                    table.ColumnKeyName = table.Keys[0];
-                }
-            }
-
-             
-
+            static int Number(DataRow row, string field) => row.IsNull(field) ? 0 : Convert.ToInt32(row[field]);
         }
 
+        private static List<string> ReadPrimaryKey(DbCon db, TableInfo table, CancellationToken cancellationToken)
+        {
+            // Driver key metadata may include unique indexes and follows column rather than key order.
+            var dialect = db.DbConnectionInfo.DbType;
+            var sql = dialect switch
+            {
+                PostgresDbType => """
+                    SELECT a.attname FROM pg_catalog.pg_constraint c
+                    JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
+                    JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+                    CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS k(attnum, position)
+                    JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+                    WHERE c.contype = 'p' AND n.nspname = @schema AND t.relname = @table
+                    ORDER BY k.position
+                    """,
+                SqLiteDbType => "SELECT name FROM pragma_table_info(@table) WHERE pk > 0 ORDER BY pk",
+                SqlServerDbType => """
+                    SELECT k.COLUMN_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE k
+                    JOIN INFORMATION_SCHEMA.TABLE_CONSTRAINTS c
+                      ON c.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+                     AND c.TABLE_SCHEMA = k.TABLE_SCHEMA AND c.TABLE_NAME = k.TABLE_NAME
+                    WHERE c.CONSTRAINT_TYPE = 'PRIMARY KEY' AND k.TABLE_SCHEMA = @schema AND k.TABLE_NAME = @table
+                    ORDER BY k.ORDINAL_POSITION
+                    """,
+                MysqlDbType => """
+                    SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+                    WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table AND CONSTRAINT_NAME = 'PRIMARY'
+                    ORDER BY ORDINAL_POSITION
+                    """,
+                _ => throw new NotSupportedException($"Cannot load keys for {dialect.GetType().Name}.")
+            };
+            var parameters = new Dictionary<string, object> { ["@table"] = table.TableName };
+            if (dialect is not SqLiteDbType)
+                parameters.Add("@schema", table.TableSchema);
+            using var reader = db.ExecuteCatalogReader(sql, cancellationToken, parameters);
+            var keys = new List<string>();
+            while (reader.Read())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                keys.Add(reader.GetString(0));
+            }
+            return keys;
+        }
     }
 }

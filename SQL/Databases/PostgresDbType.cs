@@ -39,32 +39,6 @@ SELECT pg_replication_origin_session_setup('{RepairOrigin}');",
             AfterBatch = "SELECT pg_replication_origin_session_reset();"
         };
 
-
-        public override string GetIdentityCommand(string name)
-        {
-
-            string sql = " select last_value from  " + name;
-
-            return sql;
-        }
-
-        public override string SetIdentityCommand(string name, object value)
-        {
-
-            string sql = " select setval('" + name + "', " + value + ") ";
-
-            return sql;
-
-        }
-
-        public override string GetSequenceName(string table, string field)
-        {
-
-            string sql = " select * from pg_get_serial_sequence('" + table + "','" + field + "');";
-            return sql;
-
-        }
-
         public override string AllTablesCommand
         {
             get
@@ -88,11 +62,6 @@ SELECT pg_replication_origin_session_setup('{RepairOrigin}');",
                 ArrayNullabilityMode = Npgsql.ArrayNullabilityMode.PerInstance
             };
             return new Npgsql.NpgsqlConnection(settings.ConnectionString);
-        }
-
-        public override string LimitOffset(int limit, int offset)
-        {
-            return $" limit {limit} offset {offset}";
         }
     }
 }

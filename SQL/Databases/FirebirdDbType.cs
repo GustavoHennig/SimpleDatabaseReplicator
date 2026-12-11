@@ -24,27 +24,8 @@ namespace SimpleDatabaseReplicator.SQL.Databases
     public class FirebirdDbType : BaseDbType
     {
 
-        public override string GetIdentityCommand(string name)
-        {
-            throw new NotImplementedException();
-        }
-
-        public override string SetIdentityCommand(string name, object value)
-        {
-            throw new NotImplementedException();
-        }
-
-
-        public override string GetSequenceName(string table, string field)
-        {
-            throw new NotImplementedException();
-        }
-
-
-        public override string AllTablesCommand
-        {
-            get { throw new NotImplementedException(); }
-        }
+        public override string AllTablesCommand =>
+            throw new NotSupportedException("Table discovery is unavailable for Firebird.");
 
         public override System.Data.Common.DbConnection BuildConnection(string connectionString)
         {

@@ -44,7 +44,7 @@ namespace SimpleDatabaseReplicator.DB
 
             var result = new Table(table);
             ReadRows(query, result, cancellationToken);
-            LoadIdentity(result);
+            LoadIdentity(result, cancellationToken);
             return result;
         }
 
@@ -52,7 +52,7 @@ namespace SimpleDatabaseReplicator.DB
         {
             var result = LoadMatching(table, source.Data, cancellationToken);
             if (source.Data.Count > 0)
-                LoadIdentity(result);
+                LoadIdentity(result, cancellationToken);
             return result;
         }
 
@@ -184,7 +184,7 @@ namespace SimpleDatabaseReplicator.DB
             }
         }
 
-        private void LoadIdentity(Table result)
+        private void LoadIdentity(Table result, CancellationToken cancellationToken)
         {
             var table = result.TableInfo;
             if (!table.EnableIdentitySync)
@@ -195,9 +195,27 @@ namespace SimpleDatabaseReplicator.DB
                 return;
 
             var dialect = connection.DbConnectionInfo.DbType;
-            result.IdentityName = Convert.ToString(connection.ExecuteScalar(dialect.GetSequenceName(table.TableName, column.Name)));
-            if (!string.IsNullOrWhiteSpace(result.IdentityName))
-                result.IdentityValue = Convert.ToInt64(connection.ExecuteScalar(dialect.GetIdentityCommand(result.IdentityName)));
+            if (dialect is not SQL.Databases.PostgresDbType)
+                throw new NotSupportedException("Sequence synchronization requires PostgreSQL.");
+
+            var parameters = new Dictionary<string, object>
+            {
+                ["@table"] = dialect.Qualify(table.TableSchema, table.TableName),
+                ["@column"] = column.Name
+            };
+            using (var reader = connection.ExecuteCatalogReader(
+                "SELECT pg_get_serial_sequence(@table, @column)", cancellationToken, parameters))
+            {
+                if (!reader.Read() || reader.IsDBNull(0))
+                    throw new InvalidOperationException($"No sequence found for {table.FormattedTableName}.{column.Name}.");
+                result.IdentityName = reader.GetString(0);
+            }
+
+            using var sequence = connection.ExecuteCatalogReader(
+                "SELECT pg_sequence_last_value(CAST(@sequence AS regclass))", cancellationToken,
+                new Dictionary<string, object> { ["@sequence"] = result.IdentityName });
+            if (sequence.Read() && !sequence.IsDBNull(0))
+                result.IdentityValue = sequence.GetInt64(0);
         }
 
         private IDataReader Execute(Query query, CancellationToken cancellationToken) =>

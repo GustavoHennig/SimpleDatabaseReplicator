@@ -44,9 +44,7 @@ namespace SimpleDatabaseReplicator.DB
         internal static void ValidateKeys(DbCon db, TableInfo table, IEnumerable<string> keys, CancellationToken cancellationToken = default)
         {
             var provider = db.DbConnectionInfo.DbType;
-            var tableName = provider.FormatDbObj(table.TableName);
-            if (!string.IsNullOrEmpty(table.TableSchema))
-                tableName = provider.FormatDbObj(table.TableSchema) + "." + tableName;
+            var tableName = provider.Qualify(table.TableSchema, table.TableName);
             using var reader = db.ExecuteCatalogReader($"SELECT * FROM {tableName} WHERE 1 = 0", cancellationToken);
             ReadTypes(reader, table, keys);
         }

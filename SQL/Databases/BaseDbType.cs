@@ -18,34 +18,15 @@
 using SimpleDatabaseReplicator.Util;
 using SqlKata.Compilers;
 using System;
-using System.Collections.Generic;
 using System.Data.Common;
-using System.Text;
 
 namespace SimpleDatabaseReplicator.SQL.Databases
 {
 
-    /// <summary>
-    /// REFACT: This class should not be abstract, or should be simpler
-    /// Consider using some existing library like SqlKata
-    /// </summary>
     public abstract class BaseDbType
     {
-        public virtual string LimitOffset(int limit, int offset)
-        {
-            return "";
-        }
-
-        public abstract string GetIdentityCommand(string name);
-        public abstract string SetIdentityCommand(string name, object value);
-        public abstract string GetSequenceName(string table, string field);
         public abstract string AllTablesCommand { get; }
-        
-
-        /// <summary>
-        /// TODO: Initialize this value in a factory
-        /// </summary>
-        public virtual string Delimiter { get { return "\""; } }
+        public virtual string Delimiter => "\"";
 
         /// <summary>
         /// Session SQL that makes this provider's replication ignore the writes of a batch,
@@ -54,36 +35,21 @@ namespace SimpleDatabaseReplicator.SQL.Databases
         /// </summary>
         public virtual ReplicationSuppressionSql ReplicationSuppression => null;
 
-        public Compiler KataCompiler { get; protected set; }
+        private Compiler compiler;
+        public Compiler KataCompiler
+        {
+            get => compiler ?? throw new NotSupportedException($"Replication is unavailable for {GetType().Name}.");
+            protected set => compiler = value;
+        }
 
-      
         public abstract DbConnection BuildConnection(string connectionString);
 
+        public virtual string FormatDbObj(string name) =>
+            Delimiter + name.Replace(Delimiter, Delimiter + Delimiter) + Delimiter;
 
-        public string FormatDbObj(string dbObjName)
-        {
-            return Delimiter + dbObjName + Delimiter;
-        }
+        public string Qualify(string schema, string name) =>
+            string.IsNullOrEmpty(schema) ? FormatDbObj(name) : FormatDbObj(schema) + "." + FormatDbObj(name);
 
-        public static BaseDbType CreateInstance(DbTypeEnum type)
-        {
-
-            return type.DbTypeFactory.Invoke();
-
-
-        }
-
-        //public enum DbTypeSupported
-        //{
-        //    SqlServer = 0,
-        //    Access = 1,
-        //    Firebird = 2,
-        //    SqlLite = 3,
-        //    Postgres = 4,
-        //    Oracle = 5,
-        //    MySql = 6,
-        //    Odbc = 7
-
-        //}
+        public static BaseDbType CreateInstance(DbTypeEnum type) => type.DbTypeFactory();
     }
 }

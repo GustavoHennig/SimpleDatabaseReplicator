@@ -28,34 +28,14 @@ namespace SimpleDatabaseReplicator.SQL.Databases
             AfterBatch = "SET sql_log_bin = 1;"
         };
 
-        public override string GetIdentityCommand(string name)
-        {
-            throw new NotImplementedException();
-        }
+        public MysqlDbType() => KataCompiler = new SqlKata.Compilers.MySqlCompiler();
 
-        public override string SetIdentityCommand(string name, object value)
-        {
-            throw new NotImplementedException();
-        }
-
-
-        public override string GetSequenceName(string table, string field)
-        {
-            string sql = "SELECT `AUTO_INCREMENT` ";
-            sql += " FROM  INFORMATION_SCHEMA.TABLES ";
-            sql += " WHERE TABLE_NAME   = '" + table + "' ";
-            //sql += " AND   TABLE_SCHEMA = 'plagius_1' ";
-            //throw new NotImplementedException();
-
-            return sql;
-        }
-
-
-
-        public override string AllTablesCommand
-        {
-            get { return "SHOW TABLES"; }
-        }
+        public override string AllTablesCommand => """
+            SELECT TABLE_SCHEMA AS schema_name, TABLE_NAME AS table_name
+            FROM INFORMATION_SCHEMA.TABLES
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'
+            ORDER BY TABLE_NAME
+            """;
 
         public override System.Data.Common.DbConnection BuildConnection(string connectionString)
         {

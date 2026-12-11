@@ -22,34 +22,17 @@ namespace SimpleDatabaseReplicator.SQL.Databases
 {
     public class SqlServerDbType : BaseDbType
     {
-   
 
-          public override string GetIdentityCommand(string name)
-        {
-            throw new NotImplementedException();
-        }
+        public SqlServerDbType() => KataCompiler = new SqlKata.Compilers.SqlServerCompiler();
 
-        public override string SetIdentityCommand(string name, object value)
-        {
-            throw new NotImplementedException();
-        }
+        public override string FormatDbObj(string name) => "[" + name.Replace("]", "]]") + "]";
 
-
-
-        public override string GetSequenceName(string table, string field)
-        {
-            throw new NotImplementedException();
-        }
-
-
-
-        public override string AllTablesCommand
-        {
-            get
-            {
-                return "SELECT table_name FROM information_schema.tables";
-            }
-        }
+        public override string AllTablesCommand => """
+            SELECT TABLE_SCHEMA AS schema_name, TABLE_NAME AS table_name
+            FROM INFORMATION_SCHEMA.TABLES
+            WHERE TABLE_TYPE = 'BASE TABLE'
+            ORDER BY TABLE_SCHEMA, TABLE_NAME
+            """;
 
         public override System.Data.Common.DbConnection BuildConnection(string ConnectionString)
         {

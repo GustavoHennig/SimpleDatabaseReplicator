@@ -26,21 +26,6 @@ namespace SimpleDatabaseReplicator.SQL.Databases
             KataCompiler = new SqlKata.Compilers.SqliteCompiler();
         }
 
-        public override string GetIdentityCommand(string name)
-        {
-            throw new NotImplementedException();
-        }
-
-        public override string SetIdentityCommand(string name, object value)
-        {
-            throw new NotImplementedException();
-        }
-
-        public override string GetSequenceName(string table, string field)
-        {
-            throw new NotImplementedException();
-        }
-
         public override string AllTablesCommand
         {
             get
