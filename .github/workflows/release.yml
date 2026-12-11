@@ -53,6 +53,9 @@ jobs:
           -p:AssemblyVersion=${{ steps.version.outputs.asmver }}
           -p:FileVersion=${{ steps.version.outputs.version }}
 
+      - name: Verify the self-contained CLI on temporary SQLite databases
+        run: python tests/published_cli.py publish
+
       - name: Install Inno Setup
         uses: jrsoftware/setup-iscc@v1
 

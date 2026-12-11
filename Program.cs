@@ -15,6 +15,7 @@
  **/
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
@@ -27,44 +28,47 @@ namespace SimpleDatabaseReplicator
     {
         static int Main(string[] args)
         {
-            // Force the time zone rules to load eagerly (kept from the legacy bootstrap).
-            try
-            {
-                TimeZoneInfo tzi = TimeZoneInfo.FindSystemTimeZoneById("E. South America Standard Time");
-                tzi.GetAdjustmentRules();
-            }
-            catch (TimeZoneNotFoundException)
-            {
-                // Non-Windows systems may not have this Windows time zone id; harmless.
-            }
-
             Settings.Load();
 
             if (args.Length > 0)
                 return RunJobFromCommandLine(args[0]);
 
-            // Cross-platform MewUI host: register the platform and rendering backend for the
-            // current operating system. The application code itself is host-agnostic.
+            return RunDesktop();
+        }
+
+        // RID-specific publishing removes the other hosts. Keep their assembly references
+        // outside the methods the JIT compiles on every platform.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RegisterWindows()
+        {
+            Win32Platform.Register();
+            Direct2DBackend.Register();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RegisterLinux()
+        {
+            X11Platform.Register();
+            MewVGX11Backend.Register();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RegisterMacOS()
+        {
+            MacOSPlatform.Register();
+            MewVGMacOSBackend.Register();
+        }
+
+        private static int RunDesktop()
+        {
             if (OperatingSystem.IsWindows())
-            {
-                Win32Platform.Register();
-                Direct2DBackend.Register();
-            }
+                RegisterWindows();
             else if (OperatingSystem.IsLinux())
-            {
-                X11Platform.Register();
-                MewVGX11Backend.Register();
-            }
+                RegisterLinux();
             else if (OperatingSystem.IsMacOS())
-            {
-                MacOSPlatform.Register();
-                MewVGMacOSBackend.Register();
-            }
+                RegisterMacOS();
             else
-            {
-                throw new PlatformNotSupportedException(
-                    "No MewUI platform host is available for this operating system.");
-            }
+                throw new PlatformNotSupportedException("No MewUI host is available for this operating system.");
 
             var mainWindow = new Main();
 
@@ -88,7 +92,13 @@ namespace SimpleDatabaseReplicator
             if (!UnlockSecretsForCommandLine())
                 return 2;
 
-            var job = Settings.Default.ReplicationTasks.FirstOrDefault(task => task.JobName == name);
+            var matches = Settings.Default.ReplicationTasks.Where(task => task.JobName == name).Take(2).ToList();
+            if (matches.Count > 1)
+            {
+                Console.Error.WriteLine($"More than one replication task is named '{name}'. Rename the duplicate before running it.");
+                return 2;
+            }
+            var job = matches.SingleOrDefault();
             if (job == null)
             {
                 Console.Error.WriteLine($"Replication task '{name}' was not found.");

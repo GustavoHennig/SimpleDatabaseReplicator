@@ -29,7 +29,7 @@ Recompare after a conflict, an interrupted run or an uncertain commit. OFFSET pa
 
 ### Command line
 
-Pass the exact saved job name as the first argument.
+Pass the exact, unique saved job name as the first argument.
 
 ```powershell
 SimpleDatabaseReplicator.exe "Nightly inventory"
@@ -65,12 +65,13 @@ git tag v0.3.1
 git push origin v0.3.1
 ```
 
-That single push triggers the pipeline: publish (self-contained win-x64), Inno Setup installer build, and a GitHub Release with the setup attached and auto-generated release notes.
+The pipeline runs the test suite, publishes a self-contained win-x64 package and checks the executable with temporary SQLite databases before building the Inno Setup installer and attaching it to the GitHub release.
 
 To build the installer locally:
 
 ```bash
 dotnet publish SimpleDatabaseReplicator.csproj -c Release -r win-x64 --self-contained true -o publish
+python tests/published_cli.py publish
 iscc /DAppVersion=0.3.1 "Install Script.iss"   ; requires Inno Setup 6
 ```
 
