@@ -135,6 +135,102 @@ public sealed class ReplicationTests
         Assert.IsEmpty(databases.TargetPayloads());
     }
 
+    [TestMethod]
+    public void ApplyRejectsAChangedTargetRowAndRollsBackTheCurrentPiece()
+    {
+        using var databases = new TestDatabases();
+        databases.Table.ExecutionBatchSize = 0;
+        databases.Seed("INSERT INTO sample VALUES (1, 'new'), (2, 'source')",
+            "INSERT INTO sample VALUES (2, 'target')");
+        var job = databases.CreateJob();
+        var preview = databases.Preview(job);
+        databases.Seed("", "UPDATE sample SET payload = 'edited after comparison' WHERE id = 2");
+
+        var result = Apply(job, preview);
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(1L, result.Conflicts);
+        Assert.AreEqual(0L, result.AppliedRows);
+        CollectionAssert.AreEqual(new[] { "edited after comparison" }, databases.TargetPayloads());
+    }
+
+    [TestMethod]
+    public void ApplyReportsEarlierCommitsWhenALaterPieceFindsAConflict()
+    {
+        using var databases = new TestDatabases();
+        databases.Table.ExecutionBatchSize = 1;
+        databases.Seed("INSERT INTO sample VALUES (1, 'new'), (2, 'source')",
+            "INSERT INTO sample VALUES (2, 'target')");
+        var job = databases.CreateJob();
+        var preview = databases.Preview(job);
+        databases.Seed("", "DELETE FROM sample WHERE id = 2");
+
+        var result = Apply(job, preview);
+
+        Assert.IsFalse(result.Succeeded);
+        Assert.AreEqual(1L, result.Conflicts);
+        Assert.AreEqual(1L, result.AppliedRows);
+        CollectionAssert.AreEqual(new[] { "new" }, databases.TargetPayloads());
+    }
+
+    [TestMethod]
+    public void MirrorDeletesOnceAndDoesNotIssueAnUpdateForTheSameRow()
+    {
+        using var databases = new TestDatabases();
+        databases.Table.ComparisonMode = TableComparisonMode.Mirror;
+        databases.Seed("", """
+            INSERT INTO sample VALUES (1, 'target only');
+            CREATE TRIGGER no_spurious_update BEFORE UPDATE ON sample
+            BEGIN
+                SELECT RAISE(ABORT, 'The mirror must not update the row before deleting it');
+            END;
+            """);
+        var job = databases.CreateJob();
+        var result = Apply(job, databases.Preview(job));
+
+        Assert.IsTrue(result.Succeeded, result.ErrorMessage);
+        Assert.AreEqual(1L, result.AppliedRows);
+        Assert.IsEmpty(databases.TargetPayloads());
+    }
+
+    [TestMethod]
+    public void ReverseUpdateUsesTheOriginalSourceAsItsExpectedState()
+    {
+        using var databases = new TestDatabases();
+        databases.Seed("INSERT INTO sample VALUES (1, 'old source')", "INSERT INTO sample VALUES (1, 'winner')");
+        var job = databases.CreateJob();
+        var preview = databases.Preview(job);
+        preview.ModifiedRows.Single().Direction = RowDirection.ToSource;
+
+        var result = Apply(job, preview);
+
+        Assert.IsTrue(result.Succeeded, result.ErrorMessage);
+        Assert.AreEqual(1L, result.AppliedRows);
+        var next = databases.Preview(job);
+        Assert.IsEmpty(next.ModifiedRows);
+    }
+
+    [TestMethod]
+    public void ApplyRejectsAnEndpointChangedAfterComparison()
+    {
+        using var databases = new TestDatabases();
+        databases.Seed("INSERT INTO sample VALUES (1, 'new')", "");
+        var job = databases.CreateJob();
+        var preview = databases.Preview(job);
+        job.ConnectionStringDestination = job.ConnectionStringSource;
+
+        var result = Apply(job, preview);
+
+        Assert.IsFalse(result.Succeeded);
+        StringAssert.Contains(result.ErrorMessage, "connection changed");
+        Assert.IsEmpty(databases.TargetPayloads());
+    }
+
+    private static ComparisonApplyResult Apply(ReplicationTaskInfo job, ReplicationPreviewResult preview) =>
+        new ComparisonApplyService(Messages()).Apply(job, preview, preview.ModifiedRows, job.SourceTables[0], CancellationToken.None);
+
+    private static MessageHandler Messages() => new(action => action(), _ => { }, _ => { });
+
     private static string Key(params object[] values)
     {
         var keys = new List<string>();
@@ -183,19 +279,28 @@ public sealed class ReplicationTests
 
         public ReplicationTaskInfo Run(string filter = null)
         {
-            var job = new ReplicationTaskInfo("SQLite regression test")
-            {
-                DbProviderSource = DbTypeEnum.Sqlite,
-                DbProviderDestination = DbTypeEnum.Sqlite,
-                ConnectionStringSource = source.ConnectionString,
-                ConnectionStringDestination = target.ConnectionString,
-                RetrieveDataCondition = filter,
-                SourceTables = { Table }
-            };
+            var job = CreateJob(filter);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            var engine = new Replicator(new MessageHandler(action => action(), _ => { }, _ => { }));
+            var engine = new Replicator(Messages());
             engine.Replicate(job, timeout.Token);
             return job;
+        }
+
+        public ReplicationTaskInfo CreateJob(string filter = null) => new("SQLite regression test")
+        {
+            DbProviderSource = DbTypeEnum.Sqlite,
+            DbProviderDestination = DbTypeEnum.Sqlite,
+            ConnectionStringSource = source.ConnectionString,
+            ConnectionStringDestination = target.ConnectionString,
+            RetrieveDataCondition = filter,
+            SourceTables = { Table }
+        };
+
+        public ReplicationPreviewResult Preview(ReplicationTaskInfo job)
+        {
+            var preview = new Replicator(Messages()).Preview(job, Table, new SyncParameters(), CancellationToken.None);
+            Assert.IsNotNull(preview, job.Status);
+            return preview;
         }
 
         public string[] TargetPayloads()

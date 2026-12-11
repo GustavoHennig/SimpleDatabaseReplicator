@@ -120,8 +120,10 @@ namespace SimpleDatabaseReplicator
                 job.IsRunning = true;
                 Table sourceRows;
                 Table targetRows;
-                using (var source = DbCon.Create(ResolveConnection(job.SourceConnectionId, job.ConnectionStringSource, job.DbProviderSource)))
-                using (var target = DbCon.Create(ResolveConnection(job.DestinationConnectionId, job.ConnectionStringDestination, job.DbProviderDestination)))
+                var sourceConnection = ResolveConnection(job.SourceConnectionId, job.ConnectionStringSource, job.DbProviderSource);
+                var targetConnection = ResolveConnection(job.DestinationConnectionId, job.ConnectionStringDestination, job.DbProviderDestination);
+                using (var source = DbCon.Create(sourceConnection))
+                using (var target = DbCon.Create(targetConnection))
                 {
                     var sourceLoader = new DbTableDataLoader(source);
                     var targetLoader = new DbTableDataLoader(target);
@@ -150,7 +152,9 @@ namespace SimpleDatabaseReplicator
                 {
                     ModifiedRows = differences,
                     TableDestination = targetRows,
-                    TableSource = sourceRows
+                    TableSource = sourceRows,
+                    SourceConnection = sourceConnection,
+                    DestinationConnection = targetConnection
                 };
             }
             catch (Exception) when (cancellationToken.IsCancellationRequested)
@@ -235,7 +239,7 @@ namespace SimpleDatabaseReplicator
             return (sourceTask.Result, targetTask.Result);
         }
 
-        private static DbConnectionInfo ResolveConnection(string connectionId, string fallback, DbTypeEnum provider)
+        internal static DbConnectionInfo ResolveConnection(string connectionId, string fallback, DbTypeEnum provider)
         {
             if (Guid.TryParse(connectionId, out var id))
             {
@@ -261,5 +265,7 @@ namespace SimpleDatabaseReplicator
         public List<TableRow> ModifiedRows { get; set; }
         public Table TableDestination { get; set; }
         public Table TableSource { get; set; }
+        internal DbConnectionInfo SourceConnection { get; init; }
+        internal DbConnectionInfo DestinationConnection { get; init; }
     }
 }

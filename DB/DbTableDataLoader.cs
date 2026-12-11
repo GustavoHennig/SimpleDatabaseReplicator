@@ -50,13 +50,22 @@ namespace SimpleDatabaseReplicator.DB
 
         public Table LoadMatching(TableInfo table, Table source, CancellationToken cancellationToken)
         {
+            var result = LoadMatching(table, source.Data, cancellationToken);
+            if (source.Data.Count > 0)
+                LoadIdentity(result);
+            return result;
+        }
+
+        internal Table LoadMatching(TableInfo table, IReadOnlyDictionary<string, TableRow> rowsByKey,
+            CancellationToken cancellationToken)
+        {
             var result = new Table(table);
-            if (source.Data.Count == 0)
+            if (rowsByKey.Count == 0)
                 return result;
 
             var keys = ReplicationColumnTypes.GetEffectiveKeys(table);
             var rowsPerQuery = Math.Max(1, Math.Min(200, 900 / keys.Count));
-            foreach (var rows in source.Data.Values.Chunk(rowsPerQuery))
+            foreach (var rows in rowsByKey.Values.Chunk(rowsPerQuery))
             {
                 var query = SelectTable(table, null);
                 if (keys.Count == 1)
@@ -79,11 +88,10 @@ namespace SimpleDatabaseReplicator.DB
                 ReadRows(query, result, cancellationToken);
             }
 
-            if (result.Data.Keys.Any(key => !source.Data.ContainsKey(key)))
+            if (result.Data.Keys.Any(key => !rowsByKey.ContainsKey(key)))
                 throw new InvalidOperationException(
                     $"The destination uses different matching rules or key types for table '{table.FormattedTableName}'.");
 
-            LoadIdentity(result);
             return result;
         }
 

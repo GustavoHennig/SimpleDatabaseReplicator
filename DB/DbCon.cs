@@ -63,10 +63,12 @@ namespace SimpleDatabaseReplicator.DB
         public IDbConnection EffectiveConnection =>
             Transaction == null ? dbConnection : new TransactionalDbConnection(dbConnection, Transaction);
 
-        public void BeginTransaction()
+        public void BeginTransaction(IsolationLevel isolation = IsolationLevel.Unspecified)
         {
             CheckConnection();
-            Transaction ??= dbConnection.BeginTransaction();
+            Transaction ??= isolation == IsolationLevel.Unspecified
+                ? dbConnection.BeginTransaction()
+                : dbConnection.BeginTransaction(isolation);
         }
 
         public void CommitTransaction()

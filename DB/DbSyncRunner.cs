@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Copyright 2006-2018 Gustavo Augusto Hennig
  * 
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -83,17 +83,17 @@ namespace SimpleDatabaseReplicator.DB
         /// </summary>
         private const string StatementSavepoint = "sdr_statement";
 
-        public void ExecuteSyncIntoTable(List<TableRow> l, Table dest, CancellationToken cancellationToken, string postUpdateSQL = null, TableInfo optionsTable = null)
+        internal void ExecuteSyncIntoTable(List<TableRow> l, Table dest, CancellationToken cancellationToken,
+            TableInfo optionsTable = null)
         {
             var result = new SyncExecutionResult();
             LastExecutionResult = result;
 
             var options = optionsTable ?? dest.TableInfo;
 
-            // Rows per commit. 0 keeps everything in one transaction; 1 is the provider's
-            // own commit after each command, so no explicit transaction is opened.
+            // Even a one-row batch needs a transaction so an unexpected write count
+            // can be rolled back before the row is committed.
             int batchSize = options.EffectiveBatchSize;
-            bool useTransaction = batchSize != 1;
             int statementSize = batchSize > 0 && batchSize < TableInfo.DefaultBatchSize
                 ? batchSize
                 : TableInfo.DefaultBatchSize;
@@ -130,8 +130,50 @@ namespace SimpleDatabaseReplicator.DB
                     return;
                 }
 
-                if (useTransaction)
-                    dbConnection.BeginTransaction();
+                void BeginPiece() => dbConnection.BeginTransaction(IsolationLevel.Serializable);
+
+                void CommitPiece()
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        dbConnection.CommitTransaction();
+                    }
+                    catch
+                    {
+                        result.CommitOutcomeUnknown = true;
+                        throw;
+                    }
+
+                    result.CommitCount++;
+                    rowsSinceCommit = 0;
+                    affectedSinceCommit = 0;
+                }
+
+                void RecordWrite(int affected, int expected)
+                {
+                    intAffected += Math.Max(0, affected);
+                    affectedSinceCommit += Math.Max(0, affected);
+                    if (affected != expected)
+                        throw new ReplicationConflictException(
+                            $"Expected to write {expected} row(s) in '{dest.TableInfo.FormattedTableName}', but the database reported {affected}. Compare again.");
+                }
+
+                void Verify(IReadOnlyCollection<TableRow> changes) =>
+                    ReplicationSnapshot.Verify(dbConnection, dest, changes, cancellationToken);
+
+                void ThrowOnRowErrors()
+                {
+                    if (firstError == null || options.IgnoreConflictErrors)
+                        return;
+
+                    rowErrorsThrown = true;
+                    throw new InvalidOperationException(
+                        $"Could not synchronize '{dest.TableInfo.FormattedTableName}'. " +
+                        $"{cntErrors} operation(s) failed. First error: {firstError.Message}", firstError);
+                }
+
+                BeginPiece();
 
                 try
                 {
@@ -148,19 +190,28 @@ namespace SimpleDatabaseReplicator.DB
                     QueryFactory NewQueryFactory() =>
                         new QueryFactory(dbConnection.EffectiveConnection, dbType.KataCompiler);
 
-                    // Closes the current piece of the batch once it reached the batch size
-                    // and opens the next one. It never fires for 0 (one transaction) or 1
-                    // (no explicit transaction).
+                    // Closes the piece once it reached the batch size and opens the next one.
                     void CommitWhenFull()
                     {
-                        if (batchSize <= 1 || rowsSinceCommit < batchSize)
+                        if (batchSize == 0 || rowsSinceCommit < batchSize)
                             return;
 
-                        dbConnection.CommitTransaction();
-                        result.CommitCount++;
-                        rowsSinceCommit = 0;
-                        affectedSinceCommit = 0;
-                        dbConnection.BeginTransaction();
+                        ThrowOnRowErrors();
+                        CommitPiece();
+                        BeginPiece();
+                    }
+
+                    IEnumerable<List<TableRow>> WriteBatches(IEnumerable<TableRow> rows, int statementLimit)
+                    {
+                        using var pending = rows.GetEnumerator();
+                        while (pending.MoveNext())
+                        {
+                            int size = batchSize == 0 ? statementLimit : Math.Min(statementLimit, batchSize - rowsSinceCommit);
+                            var batch = new List<TableRow>(size) { pending.Current };
+                            while (batch.Count < size && pending.MoveNext())
+                                batch.Add(pending.Current);
+                            yield return batch;
+                        }
                     }
 
                     // A batched command that cannot run leaves the rows to the one-by-one
@@ -197,7 +248,7 @@ namespace SimpleDatabaseReplicator.DB
                         ? 1
                         : Math.Max(1, Math.Min(statementSize, safeParameterLimit / Math.Max(1, columns.Count)));
                     insertWatch.Start();
-                    foreach (var batch in inserts.Chunk(rowsPerCommand))
+                    foreach (var batch in WriteBatches(inserts, rowsPerCommand))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
 
@@ -217,6 +268,7 @@ namespace SimpleDatabaseReplicator.DB
                                 }).ToList());
 
                             RunHook(options.PreRowSql);
+                            Verify(batch);
 
                             int affected = isPostgres
                                 ? ExecutePostgresInsertBatch(
@@ -226,43 +278,36 @@ namespace SimpleDatabaseReplicator.DB
                                     values,
                                     dbConnection.Transaction)
                                 : NewQueryFactory().Query(dest.TableInfo.FormattedTableName).Insert(columns, values);
-                            intAffected += affected;
+                            RecordWrite(affected, batch.Count);
 
                             RunHook(options.PostRowSql);
 
-                            nroRegs += batch.Length;
-                            rowsSinceCommit += batch.Length;
-                            affectedSinceCommit += affected;
-
-                            if (sw.ElapsedMilliseconds > 500)
-                            {
-                                messageHandler.SendStatus($"Syncing {dest.TableInfo.TableName}: {nroRegs}/{max}  (Affected: {intAffected} | Skipped: {cntSkipped} | Errors: {cntErrors}){sw.ElapsedMilliseconds}ms", null, true);
-                                OnProgress(nroRegs, max);
-                                sw.Restart();
-                            }
                         }
-                        catch (Exception error)
+                        catch (Exception error) when (CanReportRowError(error, cancellationToken))
                         {
-                            cntErrors += batch.Length;
+                            cntErrors += batch.Count;
                             firstError ??= error;
                             messageHandler.SendError(error.Message, null);
                         }
 
+                        rowsSinceCommit += batch.Count;
+                        ReportProgress(batch.Count);
                         CommitWhenFull();
                     }
                     insertWatch.Stop();
 
                     var updates = l
-                        .Where(ri => !ri.NotExistsInDestination && ri.DifferentFromDestination)
+                        .Where(ri => !ri.NotExistsInDestination && !ri.NotExistsInSource && ri.DifferentFromDestination)
                         .ToList();
 
                     // Writes one row; a failure is counted and reported, the batch goes on.
                     // Returns the rows the provider reported as affected.
-                    int WriteUpdate(TableRow ri)
+                    void WriteUpdate(TableRow ri)
                     {
                         try
                         {
                             RunHook(options.PreRowSql);
+                            Verify(new[] { ri });
 
                             int affected;
                             if (isPostgres)
@@ -284,22 +329,14 @@ namespace SimpleDatabaseReplicator.DB
                                 affected = query.Update(ri.GetValues());
                             }
 
+                            RecordWrite(affected, 1);
                             RunHook(options.PostRowSql);
-
-                            if (!string.IsNullOrEmpty(postUpdateSQL))
-                            {
-                                // TODO: It's needed to run on source
-                                // bd.ExecuteSQL(rib.getPostUpdate(JobCallBack.PostUpdateSQL));
-                            }
-
-                            return affected;
                         }
-                        catch (Exception error)
+                        catch (Exception error) when (CanReportRowError(error, cancellationToken))
                         {
                             cntErrors++;
                             firstError ??= error;
                             messageHandler.SendError(error.Message, null);
-                            return 0;
                         }
                     }
 
@@ -311,6 +348,7 @@ namespace SimpleDatabaseReplicator.DB
                         int? affected = null;
                         if (chunk.Count > 1)
                         {
+                            Verify(chunk);
                             try
                             {
                                 affected = ExecutePostgresUpdateBatch(
@@ -319,7 +357,7 @@ namespace SimpleDatabaseReplicator.DB
                                     chunk,
                                     dbConnection.Transaction);
                             }
-                            catch (Exception batchError) when (batchError is not OperationCanceledException)
+                            catch (PostgresException batchError) when (CanReportRowError(batchError, cancellationToken))
                             {
                                 // A PostgreSQL failure is already undone down to the
                                 // savepoint; any other one never reached the server.
@@ -329,19 +367,16 @@ namespace SimpleDatabaseReplicator.DB
 
                         if (affected != null)
                         {
-                            intAffected += affected.Value;
+                            RecordWrite(affected.Value, chunk.Count);
                             rowsSinceCommit += chunk.Count;
-                            affectedSinceCommit += affected.Value;
                             return;
                         }
 
                         foreach (var ri in chunk)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            int rowAffected = WriteUpdate(ri);
-                            intAffected += rowAffected;
+                            WriteUpdate(ri);
                             rowsSinceCommit++;
-                            affectedSinceCommit += rowAffected;
                         }
                     }
 
@@ -349,22 +384,13 @@ namespace SimpleDatabaseReplicator.DB
                     // have to run between the rows.
                     int rowsPerUpdate = isPostgres && !hasRowHooks ? statementSize : 1;
                     updateWatch.Start();
-                    for (int offset = 0; offset < updates.Count; offset += rowsPerUpdate)
+                    foreach (var chunk in WriteBatches(updates, rowsPerUpdate))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
 
-                        var chunk = updates.Skip(offset).Take(rowsPerUpdate).ToList();
                         UpdateRows(chunk);
 
-                        nroRegs += chunk.Count;
-
-                        if (sw.ElapsedMilliseconds > 500)
-                        {
-                            messageHandler.SendStatus($"Syncing {dest.TableInfo.TableName}: {nroRegs}/{max}  (Affected: {intAffected} | Skipped: {cntSkipped} | Errors: {cntErrors}){sw.ElapsedMilliseconds}ms", null, true);
-                            OnProgress(nroRegs, max);
-                            sw.Restart();
-                        }
-
+                        ReportProgress(chunk.Count);
                         CommitWhenFull();
                     }
                     updateWatch.Stop();
@@ -376,11 +402,12 @@ namespace SimpleDatabaseReplicator.DB
 
                     // Deletes one row; a failure is counted and reported, the batch goes on.
                     // Returns the rows the provider reported as affected.
-                    int WriteDelete(TableRow ri)
+                    void WriteDelete(TableRow ri)
                     {
                         try
                         {
                             RunHook(options.PreRowSql);
+                            Verify(new[] { ri });
 
                             int affected;
                             if (isPostgres)
@@ -402,15 +429,14 @@ namespace SimpleDatabaseReplicator.DB
                                 affected = query.Delete();
                             }
 
+                            RecordWrite(affected, 1);
                             RunHook(options.PostRowSql);
-                            return affected;
                         }
-                        catch (Exception error)
+                        catch (Exception error) when (CanReportRowError(error, cancellationToken))
                         {
                             cntErrors++;
                             firstError ??= error;
                             messageHandler.SendError(error.Message, null);
-                            return 0;
                         }
                     }
 
@@ -421,6 +447,7 @@ namespace SimpleDatabaseReplicator.DB
                         int? affected = null;
                         if (chunk.Count > 1)
                         {
+                            Verify(chunk);
                             try
                             {
                                 affected = ExecutePostgresDeleteBatch(
@@ -429,7 +456,7 @@ namespace SimpleDatabaseReplicator.DB
                                     chunk,
                                     dbConnection.Transaction);
                             }
-                            catch (Exception batchError) when (batchError is not OperationCanceledException)
+                            catch (PostgresException batchError) when (CanReportRowError(batchError, cancellationToken))
                             {
                                 // A PostgreSQL failure is already undone down to the
                                 // savepoint; any other one never reached the server.
@@ -439,40 +466,28 @@ namespace SimpleDatabaseReplicator.DB
 
                         if (affected != null)
                         {
-                            intAffected += affected.Value;
+                            RecordWrite(affected.Value, chunk.Count);
                             rowsSinceCommit += chunk.Count;
-                            affectedSinceCommit += affected.Value;
                             return;
                         }
 
                         foreach (var ri in chunk)
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            int rowAffected = WriteDelete(ri);
-                            intAffected += rowAffected;
+                            WriteDelete(ri);
                             rowsSinceCommit++;
-                            affectedSinceCommit += rowAffected;
                         }
                     }
 
                     int rowsPerDelete = isPostgres && !hasRowHooks ? statementSize : 1;
                     deleteWatch.Start();
-                    for (int offset = 0; offset < deletes.Count; offset += rowsPerDelete)
+                    foreach (var chunk in WriteBatches(deletes, rowsPerDelete))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
 
-                        var chunk = deletes.Skip(offset).Take(rowsPerDelete).ToList();
                         DeleteRows(chunk);
 
-                        nroRegs += chunk.Count;
-
-                        if (sw.ElapsedMilliseconds > 500)
-                        {
-                            messageHandler.SendStatus($"Syncing {dest.TableInfo.TableName}: {nroRegs}/{max}  (Affected: {intAffected} | Skipped: {cntSkipped} | Errors: {cntErrors}){sw.ElapsedMilliseconds}ms", null, true);
-                            OnProgress(nroRegs, max);
-                            sw.Restart();
-                        }
-
+                        ReportProgress(chunk.Count);
                         CommitWhenFull();
                     }
                     deleteWatch.Stop();
@@ -482,31 +497,26 @@ namespace SimpleDatabaseReplicator.DB
                     hooksWatch.Stop();
                     postBatchHookRan = true;
 
-                    if (firstError != null && !dest.TableInfo.IgnoreConflictErrors)
-                    {
-                        rowErrorsThrown = true;
-                        throw new InvalidOperationException(
-                            $"Falha ao sincronizar {dest.TableInfo.FormattedTableName}. " +
-                            $"{cntErrors} operação(ões) falharam. Primeiro erro: {firstError.Message}",
-                            firstError);
-                    }
+                    ThrowOnRowErrors();
+                    CommitPiece();
 
-                    if (useTransaction)
+                    void ReportProgress(int count)
                     {
-                        dbConnection.CommitTransaction();
-                        result.CommitCount++;
+                        nroRegs += count;
+                        if (sw.ElapsedMilliseconds <= 500)
+                            return;
+
+                        messageHandler.SendStatus(
+                            $"Syncing {dest.TableInfo.TableName}: {nroRegs}/{max} (Affected: {intAffected} | Errors: {cntErrors})", null, true);
+                        OnProgress?.Invoke(nroRegs, max);
+                        sw.Restart();
                     }
                 }
                 catch
                 {
-                    if (useTransaction)
-                    {
-                        // Only the piece since the last commit is still open. Pieces the
-                        // batch size already committed stay committed.
-                        dbConnection.RollbackTransaction();
-                        result.RolledBack = true;
-                        intAffected -= affectedSinceCommit;
-                    }
+                    result.RolledBack = dbConnection.HasTransaction;
+                    dbConnection.RollbackTransaction();
+                    intAffected -= affectedSinceCommit;
                     throw;
                 }
             }
@@ -516,6 +526,8 @@ namespace SimpleDatabaseReplicator.DB
             }
             catch (Exception e)
             {
+                if (e is ReplicationConflictException)
+                    result.ConflictCount++;
                 if (!rowErrorsThrown)
                     result.FatalErrorMessage = e.Message;
                 messageHandler.SendError(e.Message, null);
@@ -561,9 +573,25 @@ namespace SimpleDatabaseReplicator.DB
         /// <summary>Runs a user-provided hook script, when one is configured.</summary>
         private void RunHook(string sql)
         {
-            if (!string.IsNullOrWhiteSpace(sql))
+            if (string.IsNullOrWhiteSpace(sql))
+                return;
+
+            try
+            {
                 dbConnection.ExecuteSQL(sql);
+            }
+            catch (Exception error)
+            {
+                throw new SqlHookException("A replication SQL hook failed: " + error.Message, error);
+            }
         }
+
+        private static bool CanReportRowError(Exception error, CancellationToken cancellationToken) =>
+            !cancellationToken.IsCancellationRequested &&
+            error is not (OperationCanceledException or ReplicationConflictException or SqlHookException) &&
+            error is not PostgresException { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected };
+
+        private sealed class SqlHookException(string message, Exception inner) : InvalidOperationException(message, inner);
 
         private static int ExecutePostgresInsertBatch(
             NpgsqlConnection connection,
@@ -1059,6 +1087,8 @@ namespace SimpleDatabaseReplicator.DB
 
         /// <summary>Rows that failed. A failed INSERT batch counts all of its rows.</summary>
         public int ErrorCount { get; set; }
+        public int ConflictCount { get; set; }
+        public bool CommitOutcomeUnknown { get; set; }
 
         /// <summary>Rows skipped by the runner.</summary>
         public int SkippedCount { get; set; }

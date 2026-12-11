@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Aprillz.MewUI;
@@ -37,7 +36,6 @@ namespace SimpleDatabaseReplicator.UI
 
         private readonly Replicator replicator;
         // Where the last apply spent its time, shown with the apply result.
-        private string lastApplyTiming = "";
         private ReplicationPreviewResult previewResult;
         private readonly MessageHandler messageHandler;
 
@@ -1459,15 +1457,23 @@ namespace SimpleDatabaseReplicator.UI
                 return;
             }
 
-            if (!ConfirmApply(applicable, conflicts) || isClosed || !await ExecuteSyncAsync(applicable) || isClosed)
+            if (!ConfirmApply(applicable, conflicts) || isClosed)
                 return;
 
-            int appliedCount = applicable.Count;
+            var result = await ExecuteSyncAsync(applicable);
+            if (isClosed || result == null)
+                return;
+            if (!result.Succeeded)
+            {
+                ShowApplySummary(result);
+                return;
+            }
+
             RemoveAppliedRows(applicable);
             applicable.Clear();
             string scope = hasChecked ? "checked " : "";
             lblStatusBar.Text =
-                $"Applied {appliedCount} {scope}change(s). {previewRows.Count} difference(s) left.{lastApplyTiming}";
+                $"Applied {result.AppliedRows} {scope}change(s). {previewRows.Count} difference(s) left.{FormatTiming(result)}";
         }
 
         /// <summary>Confirms a batch, splitting what is written on each side.</summary>
@@ -1529,154 +1535,30 @@ namespace SimpleDatabaseReplicator.UI
             emptyHint.IsVisible = false;
         }
 
-        /// <summary>
-        /// Builds the row as the receiving side sees it: flags are relative to the table
-        /// being written, and reverse updates carry the counterpart's values.
-        /// </summary>
-        private static TableRow BuildReverseExecutionRow(TableRow row)
+        private async Task<ComparisonApplyResult> ExecuteSyncAsync(List<TableRow> rows)
         {
-            var result = new TableRow
-            {
-                KeyValue = row.KeyValue,
-                Data = row.Data,
-                DifferentFromDestination = true
-            };
-
-            if (row.NotExistsInSource)
-            {
-                // Exists only in the target: insert it into the source.
-                result.NotExistsInDestination = true;
-            }
-            else if (row.NotExistsInDestination)
-            {
-                // Exists only in the source: delete it from the source.
-                result.NotExistsInSource = true;
-            }
-            else if (row.Counterpart != null)
-            {
-                // Reverse update: the target row's values replace the source row.
-                result.Data = row.Counterpart.Data;
-                result.KeyValue = row.Counterpart.KeyValue;
-            }
-
-            return result;
-        }
-
-        /// <summary>
-        /// Writes the given rows on their resolved sides; returns whether every side
-        /// completed. Rows marked as conflicts are never written.
-        /// </summary>
-        private async Task<bool> ExecuteSyncAsync(List<TableRow> rows)
-        {
-            var sourceTable = previewResult.TableSource;
-            var destinationTable = previewResult.TableDestination;
             int sourceCount = rows.Count(row => row.Direction == RowDirection.ToSource);
-            int targetCount = rows.Count - sourceCount;
-
-            if (sourceCount > 0 && sourceTable == null)
-            {
-                Dialogs.ShowError("The source table is not available for reverse writes. Compare again.");
-                return false;
-            }
-
-            // Reverse writes touch the source database: always ask before enabling them.
             if (sourceCount > 0 && !Dialogs.Confirm(
                     $"This batch also writes to the SOURCE database '{SourceName}'.\n\n" +
                     $"{sourceCount} command(s) will run against it. Continue?",
                     "Write to the source database"))
-                return false;
+                return null;
 
             if (isClosed)
-                return false;
+                return null;
 
             using var operation = new CancellationTokenSource();
             cancellationTokenSource = operation;
-            var cancellationToken = operation.Token;
-
-            // Apply uses its own handler: row errors are counted by the runner and
-            // summarized once when the batch ends, instead of a dialog per failed row.
-            var applyHandler = new MessageHandler(marshal => MarshalToUi(marshal), LogStatus, _ => { });
-
-            DbSyncRunner targetRunner = null;
-            DbSyncRunner sourceRunner = null;
+            var service = new ComparisonApplyService(new MessageHandler(MarshalToUi, LogStatus, _ => { }));
+            var preview = previewResult;
+            var options = GetSelectedTableInfo();
+            var job = replicationTaskInfo;
             try
             {
                 SetBusy(true);
                 btnAbort.Enable();
                 lblStatusBar.Text("Applying the changes…");
-
-                var optionsTable = GetSelectedTableInfo();
-                var job = replicationTaskInfo;
-
-                await Task.Run(() =>
-                {
-                    if (targetCount > 0)
-                    {
-                        using var dbDest = DbCon.Create(job.ConnectionStringDestination, job.DbProviderDestination);
-                        targetRunner = new DbSyncRunner(dbDest, applyHandler);
-                        targetRunner.OnProgress = delegate (double v, double max) { };
-                        targetRunner.ExecuteSyncIntoTable(
-                            sourceCount == 0 ? rows : rows.Where(row => row.Direction == RowDirection.ToTarget).ToList(),
-                            destinationTable,
-                            cancellationToken,
-                            null,
-                            optionsTable);
-                    }
-
-                    if (sourceCount > 0)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        using var dbSource = DbCon.Create(job.ConnectionStringSource, job.DbProviderSource);
-                        sourceRunner = new DbSyncRunner(dbSource, applyHandler);
-                        sourceRunner.OnProgress = delegate (double v, double max) { };
-                        sourceRunner.ExecuteSyncIntoTable(
-                            rows.Where(row => row.Direction == RowDirection.ToSource).Select(BuildReverseExecutionRow).ToList(),
-                            sourceTable,
-                            cancellationToken,
-                            null,
-                            optionsTable);
-                    }
-                }, cancellationToken);
-
-                if (isClosed)
-                    return false;
-
-                lastApplyTiming = FormatTiming(targetRunner, sourceRunner);
-                if (HasRowErrors(targetRunner, sourceRunner))
-                {
-                    ShowApplySummary(targetRunner, sourceRunner);
-                    return false;
-                }
-
-                return true;
-            }
-            catch (OperationCanceledException)
-            {
-                if (!isClosed)
-                    lblStatusBar.Text("Apply cancelled. Compare again to see the remaining differences.");
-                return false;
-            }
-            catch (Exception ex)
-            {
-                if (isClosed)
-                    return false;
-
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    // A cancelled command surfaces as a provider error.
-                    lblStatusBar.Text("Apply cancelled. Compare again to see the remaining differences.");
-                }
-                else if (HasRowErrors(targetRunner, sourceRunner))
-                {
-                    lastApplyTiming = FormatTiming(targetRunner, sourceRunner);
-                    ShowApplySummary(targetRunner, sourceRunner);
-                }
-                else
-                {
-                    lblStatusBar.Text("Ready");
-                    Dialogs.ShowError($"An error occurred: {ex.Message}");
-                }
-                return false;
+                return await Task.Run(() => service.Apply(job, preview, rows, options, operation.Token));
             }
             finally
             {
@@ -1686,87 +1568,38 @@ namespace SimpleDatabaseReplicator.UI
             }
         }
 
-        private static bool HasRowErrors(DbSyncRunner targetRunner, DbSyncRunner sourceRunner)
+        private static string FormatTiming(ComparisonApplyResult result)
         {
-            return (targetRunner?.LastExecutionResult?.ErrorCount ?? 0) +
-                (sourceRunner?.LastExecutionResult?.ErrorCount ?? 0) > 0;
-        }
-
-        /// <summary>
-        /// Time the last apply spent in each kind of write, so a slow batch shows where
-        /// the time goes. Starts with a space: it is appended to a status sentence.
-        /// </summary>
-        private static string FormatTiming(params DbSyncRunner[] runners)
-        {
-            var results = runners
-                .Select(runner => runner?.LastExecutionResult)
-                .Where(result => result != null)
-                .ToList();
-            if (results.Count == 0)
+            if (result.Batches.Count == 0)
                 return "";
 
-            TimeSpan Sum(Func<SyncExecutionResult, TimeSpan> pick) =>
-                TimeSpan.FromTicks(results.Sum(result => pick(result).Ticks));
-            static string Seconds(TimeSpan time) => $"{time.TotalSeconds:0.0}s";
+            string Sum(Func<SyncExecutionResult, TimeSpan> pick) =>
+                $"{TimeSpan.FromTicks(result.Batches.Sum(batch => pick(batch).Ticks)).TotalSeconds:0.0}s";
 
-            return $" Time: inserts {Seconds(Sum(r => r.InsertTime))}, updates {Seconds(Sum(r => r.UpdateTime))}, " +
-                $"deletes {Seconds(Sum(r => r.DeleteTime))}, SQL hooks {Seconds(Sum(r => r.HooksTime))}.";
+            return $" Time: inserts {Sum(r => r.InsertTime)}, updates {Sum(r => r.UpdateTime)}, " +
+                $"deletes {Sum(r => r.DeleteTime)}, SQL hooks {Sum(r => r.HooksTime)}.";
         }
 
-        /// <summary>
-        /// Single end-of-batch report built from the runner counters, so individual row
-        /// failures such as primary key conflicts never open a dialog of their own.
-        /// </summary>
-        private void ShowApplySummary(DbSyncRunner targetRunner, DbSyncRunner sourceRunner)
+        private void ShowApplySummary(ComparisonApplyResult result)
         {
-            var results = new[] { targetRunner?.LastExecutionResult, sourceRunner?.LastExecutionResult }
-                .Where(result => result != null)
-                .ToList();
-            // The runner already leaves out what a rollback undid.
-            int applied = results.Sum(result => result.AffectedRows);
-            int failed = results.Sum(result => result.ErrorCount);
-            bool rolledBack = results.Any(result => result.RolledBack);
-            // Pieces the batch size committed before the rollback stay in the databases.
-            bool partlyCommitted = rolledBack && results.Any(result => result.CommitCount > 0);
-            string firstError = results
-                .Select(result => result.FirstErrorMessage)
-                .FirstOrDefault(message => !string.IsNullOrWhiteSpace(message));
-            string fatalError = results
-                .Select(result => result.FatalErrorMessage)
-                .FirstOrDefault(message => !string.IsNullOrWhiteSpace(message));
+            string prefix = result.Cancelled ? "Apply cancelled." : "Apply stopped before writing every change.";
+            string committed = $"{result.AppliedRows} change(s) confirmed.";
+            string refresh = "Click Compare again to refresh the differences.";
+            InvalidateComparison($"{prefix} {committed} {refresh}");
+            if (result.Cancelled && !result.CommitOutcomeUnknown)
+                return;
 
-            var summary = new StringBuilder();
-            summary.AppendLine(partlyCommitted
-                ? "The last piece of the batch was rolled back because of errors. Pieces already committed stay applied."
-                : rolledBack
-                    ? "The transaction was rolled back because of errors."
-                    : "Some changes could not be applied.");
-            summary.AppendLine();
-            summary.AppendLine($"Applied: {applied} change(s)");
-            summary.AppendLine($"Failed: {failed} change(s)");
-            if (!string.IsNullOrWhiteSpace(firstError))
-            {
-                summary.AppendLine();
-                summary.AppendLine("First error:");
-                summary.AppendLine(firstError);
-            }
-            if (!string.IsNullOrWhiteSpace(fatalError))
-            {
-                summary.AppendLine();
-                summary.AppendLine("Batch error:");
-                summary.AppendLine(fatalError);
-            }
-            if (!string.IsNullOrWhiteSpace(lastApplyTiming))
-            {
-                summary.AppendLine();
-                summary.AppendLine(lastApplyTiming);
-            }
-            summary.AppendLine();
-            summary.Append("The preview was kept. Click Compare again to refresh the remaining differences.");
-
-            lblStatusBar.Text = $"{applied} change(s) applied, {failed} failed. " +
-                "Click Compare again to refresh the remaining differences.";
-            Dialogs.ShowWarning(summary.ToString(), "Apply changes");
+            var paragraphs = new List<string> { prefix, committed };
+            if (result.RowErrors > 0)
+                paragraphs.Add($"{result.RowErrors} write operation(s) reported errors.");
+            if (result.CommitOutcomeUnknown)
+                paragraphs.Add("The database did not confirm the outcome of the last commit.");
+            var error = result.ErrorMessage ?? result.Batches.Select(batch => batch.FirstErrorMessage)
+                .FirstOrDefault(message => !string.IsNullOrWhiteSpace(message));
+            if (!string.IsNullOrWhiteSpace(error))
+                paragraphs.Add(error);
+            paragraphs.Add(refresh);
+            Dialogs.ShowWarning(string.Join("\n\n", paragraphs), "Apply changes");
         }
 
         private void BtnAbort_Click()
