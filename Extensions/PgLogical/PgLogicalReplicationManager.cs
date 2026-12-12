@@ -5,6 +5,7 @@ using SimpleDatabaseReplicator.Util;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Aprillz.MewUI;
 using Aprillz.MewUI.Controls;
@@ -390,7 +391,7 @@ namespace SimpleDatabaseReplicator.UI
         {
             if (initialConnectionA != null || initialConnectionB != null)
             {
-                var matching = Settings.Default.PgLogicalConfigurations.FirstOrDefault(c =>
+                var matching = Configurations.FirstOrDefault(c =>
                     initialConnectionA != null && initialConnectionB != null &&
                     c.ConnectionAId == initialConnectionA.Id && c.ConnectionBId == initialConnectionB.Id);
                 if (matching != null)
@@ -444,10 +445,13 @@ namespace SimpleDatabaseReplicator.UI
             if (selectedB.HasValue) SelectConnection(cmbConnectionB, selectedB.Value);
         }
 
-        private void ReloadConfigurations(PgLogicalReplicationConfiguration select = null)
+        private static IEnumerable<ToolConfiguration> Configurations =>
+            Settings.Default.ToolConfigurations.Where(c => c.Tool == PgLogicalTool.ToolName);
+
+        private void ReloadConfigurations(ToolConfiguration select = null)
         {
             loadingConfiguration = true;
-            var list = Settings.Default.PgLogicalConfigurations.OrderBy(c => c.Name).ToList();
+            var list = Configurations.OrderBy(c => c.Name).ToList();
             cmbConfiguration.ItemsSource = ItemsView.Create(list, c => c.Name);
             if (select != null)
             {
@@ -469,7 +473,7 @@ namespace SimpleDatabaseReplicator.UI
             if (loadingConfiguration)
                 return;
 
-            if (cmbConfiguration.SelectedItem is not PgLogicalReplicationConfiguration config)
+            if (cmbConfiguration.SelectedItem is not ToolConfiguration config)
                 return;
 
             loadingConfiguration = true;
@@ -478,7 +482,8 @@ namespace SimpleDatabaseReplicator.UI
             SelectConnection(cmbConnectionB, config.ConnectionBId);
             loadingConfiguration = false;
             btnDelete.Enable();
-            await RefreshDataAsync(config.ReplicationSetA, config.ReplicationSetB);
+            string ReadSet(string key) => config.Options.TryGetValue(key, out var value) ? value.GetString() : "";
+            await RefreshDataAsync(ReadSet("ReplicationSetA"), ReadSet("ReplicationSetB"));
         }
 
         private void StartNewConfiguration()
@@ -521,18 +526,18 @@ namespace SimpleDatabaseReplicator.UI
                 return;
             }
 
-            var config = cmbConfiguration.SelectedItem as PgLogicalReplicationConfiguration;
+            var config = cmbConfiguration.SelectedItem as ToolConfiguration;
             if (config == null)
             {
-                config = new PgLogicalReplicationConfiguration();
-                Settings.Default.PgLogicalConfigurations.Add(config);
+                config = new ToolConfiguration { Tool = PgLogicalTool.ToolName };
+                Settings.Default.ToolConfigurations.Add(config);
             }
 
             config.Name = txtName.Text.Trim();
             config.ConnectionAId = connectionA.Id;
             config.ConnectionBId = connectionB.Id;
-            config.ReplicationSetA = setA ?? "";
-            config.ReplicationSetB = setB ?? "";
+            config.Options["ReplicationSetA"] = JsonSerializer.SerializeToElement(setA ?? "");
+            config.Options["ReplicationSetB"] = JsonSerializer.SerializeToElement(setB ?? "");
             Settings.Save();
             ReloadConfigurations(config);
             btnDelete.Enable();
@@ -541,13 +546,13 @@ namespace SimpleDatabaseReplicator.UI
 
         private void DeleteConfiguration()
         {
-            if (cmbConfiguration.SelectedItem is not PgLogicalReplicationConfiguration config)
+            if (cmbConfiguration.SelectedItem is not ToolConfiguration config)
                 return;
 
             if (!Dialogs.Confirm($"Delete the configuration '{config.Name}'? PostgreSQL is not changed."))
                 return;
 
-            Settings.Default.PgLogicalConfigurations.Remove(config);
+            Settings.Default.ToolConfigurations.Remove(config);
             Settings.Save();
             ReloadConfigurations();
             StartNewConfiguration();

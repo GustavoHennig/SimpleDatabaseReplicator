@@ -17,7 +17,6 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Action<StoredConnection, StoredConnection> compareSchemas;
         private readonly Action<StoredConnection, StoredConnection> compareRows;
         private readonly Action<StoredConnection, StoredConnection, string> createReplicationJob;
-        private readonly Action<StoredConnection, StoredConnection> openPgLogical;
 
         private readonly TextBox txtSearch = new();
         private readonly ListBox lst = new();
@@ -30,7 +29,7 @@ namespace SimpleDatabaseReplicator.UI
         private readonly Button btnCompareSchemas;
         private readonly Button btnCompareRows;
         private readonly Button btnNewJob;
-        private readonly Button btnPgLogical;
+        private readonly List<(DbTypeEnum Provider, Button Button)> extensionButtons = new();
 
         private readonly TextBlock jobSummary = Ui.Hint("");
         private readonly Label editorHeader = new();
@@ -51,13 +50,13 @@ namespace SimpleDatabaseReplicator.UI
             Action<StoredConnection, StoredConnection> compareSchemas,
             Action<StoredConnection, StoredConnection> compareRows,
             Action<StoredConnection, StoredConnection, string> createReplicationJob,
-            Action<StoredConnection, StoredConnection> openPgLogical,
+            IReadOnlyList<ToolExtension> extensions,
+            Action<ToolExtension, StoredConnection, StoredConnection> openExtension,
             Action manageConnections)
         {
             this.compareSchemas = compareSchemas;
             this.compareRows = compareRows;
             this.createReplicationJob = createReplicationJob;
-            this.openPgLogical = openPgLogical;
 
             lst.ItemTemplate<ConnectionPair>(
                 ctx => new StackPanel()
@@ -86,7 +85,14 @@ namespace SimpleDatabaseReplicator.UI
             btnCompareSchemas = ActionButton("Compare schemas", Icons.Compare, () => Launch(this.compareSchemas));
             btnCompareRows = ActionButton("Compare rows", Icons.Eye, () => Launch(this.compareRows));
             btnNewJob = ActionButton("New replication job", Icons.Play, LaunchNewJob);
-            btnPgLogical = ActionButton("pglogical", Icons.Link, () => Launch(this.openPgLogical));
+            var extensionActions = new StackPanel().Vertical().Spacing(8);
+            foreach (var tool in extensions)
+            {
+                if (tool.PairProvider == null) continue;
+                var button = ActionButton(tool.Name, Icons.Link, () => Launch((a, b) => openExtension(tool, a, b)));
+                extensionButtons.Add((tool.PairProvider, button));
+                extensionActions.Children(button);
+            }
 
             txtName.StretchHorizontal().Placeholder("Optional — defaults to Source → Target");
             txtName.OnTextChanged(_ => OnEditorChanged());
@@ -124,7 +130,7 @@ namespace SimpleDatabaseReplicator.UI
                     btnCompareSchemas.GridPosition(0, 0),
                     btnCompareRows.GridPosition(0, 1),
                     btnNewJob.GridPosition(1, 0),
-                    btnPgLogical.GridPosition(1, 1));
+                    extensionActions.GridPosition(1, 1));
 
             var endpoints = new Grid()
                 .Columns("*,Auto,*")
@@ -477,9 +483,12 @@ namespace SimpleDatabaseReplicator.UI
             btnCompareSchemas.IsEnabled(validPair);
             btnCompareRows.IsEnabled(validPair);
             btnNewJob.IsEnabled(validPair);
-            bool bothPostgres = validPair && source.DbProvider == DbTypeEnum.Postgres && target.DbProvider == DbTypeEnum.Postgres;
-            btnPgLogical.IsVisible = bothPostgres;
-            btnPgLogical.IsEnabled(bothPostgres);
+            foreach (var (provider, button) in extensionButtons)
+            {
+                bool matches = validPair && source.DbProvider == provider && target.DbProvider == provider;
+                button.IsVisible = matches;
+                button.IsEnabled(matches);
+            }
 
             btnReset.IsEnabled(IsDirty);
             btnDelete.IsEnabled(current != null);

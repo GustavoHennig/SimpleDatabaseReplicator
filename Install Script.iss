@@ -2,6 +2,7 @@
 ; Requires Inno Setup 6.x (https://innosetup.com)
 ;
 ; The installer is built from a self-contained .NET publish output:
+;   dotnet build Extensions/PgLogical/Replicator.PgLogical.csproj -c Release
 ;   dotnet publish SimpleDatabaseReplicator.csproj -c Release -r win-x64 --self-contained true -o publish
 ;
 ; Version is injected by CI (or manually):
@@ -49,9 +50,11 @@ Name: english; MessagesFile: compiler:Default.isl
 Name: brazilianportuguese; MessagesFile: compiler:Languages\BrazilianPortuguese.isl
 
 [Tasks]
+Name: pglogical; Description: "pglogical for PostgreSQL"; GroupDescription: "Optional tools:"; Flags: unchecked
 Name: desktopicon; Description: {cm:CreateDesktopIcon}; GroupDescription: {cm:AdditionalIcons}; Flags: unchecked
 
 [InstallDelete]
+Type: files; Name: "{app}\extensions\Replicator.PgLogical.dll"; Tasks: not pglogical
 ; Remove files left behind by the old (.NET Framework, 2018) installer
 Type: files; Name: "{app}\Microsoft.Threading.Tasks*.dll"
 Type: files; Name: "{app}\Mono.Security.dll"
@@ -66,7 +69,8 @@ Type: files; Name: "{app}\FirebirdSql.Data.FirebirdClient.dll"
 [Files]
 ; Self-contained publish output (app binaries, all NuGet dependencies and native libraries)
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
-Source: "publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "Extensions\PgLogical\bin\Release\net11.0\Replicator.PgLogical.dll"; DestDir: "{app}\extensions"; Tasks: pglogical; Flags: ignoreversion
+Source: "publish\*"; Excludes: "\extensions\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [INI]
 Filename: {app}\Replicator.url; Section: InternetShortcut; Key: URL; String: {#MyAppURL}

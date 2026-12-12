@@ -7,7 +7,7 @@ namespace SimpleDatabaseReplicator.UI
 {
     /// <summary>
     /// Exports or imports the whole configuration (replication tasks, saved connections and
-    /// pglogical configurations) as a single JSON file, optionally encrypted with a password.
+    /// tool configurations) as a single JSON file, optionally encrypted with a password.
     /// </summary>
     public class SettingsExportImportDialog : Window
     {
@@ -79,7 +79,7 @@ namespace SimpleDatabaseReplicator.UI
             form.Children(
                 new TextBlock
                 {
-                    Text = $"Tasks, connections, pglogical configurations and preferences are part of the {actionText}.",
+                    Text = $"Tasks, connections, tool configurations and preferences are part of the {actionText}.",
                     TextWrapping = TextWrapping.Wrap,
                 }.Margin(0, 6, 0, 0),
                 lblError);
@@ -159,7 +159,7 @@ namespace SimpleDatabaseReplicator.UI
                         $"Tasks: {result.ImportedTasks}{Environment.NewLine}" +
                         $"Connections: {result.ImportedConnections}{Environment.NewLine}" +
                         $"Connection pairs: {result.ImportedConnectionPairs}{Environment.NewLine}" +
-                        $"PgLogical configurations: {result.ImportedPgLogicalConfigurations}",
+                        $"Tool configurations: {result.ImportedToolConfigurations}",
                         "Import");
                 }
 

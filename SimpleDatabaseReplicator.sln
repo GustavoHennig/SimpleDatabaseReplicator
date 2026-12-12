@@ -9,6 +9,12 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Replicator.Tests", "tests\Replicator.Tests\Replicator.Tests.csproj", "{840037F9-4F41-4C95-86F9-F42920BF5470}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Extensions", "Extensions", "{BE133D91-034E-1084-498B-FF24C4084A55}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "PgLogical", "PgLogical", "{3775EF61-34C9-54BF-C780-6CD9CBBBD228}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Replicator.PgLogical", "Extensions\PgLogical\Replicator.PgLogical.csproj", "{00003599-6B29-44EF-8B99-1A4D47DDA935}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -23,12 +29,18 @@ Global
 		{840037F9-4F41-4C95-86F9-F42920BF5470}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{840037F9-4F41-4C95-86F9-F42920BF5470}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{840037F9-4F41-4C95-86F9-F42920BF5470}.Release|Any CPU.Build.0 = Release|Any CPU
+		{00003599-6B29-44EF-8B99-1A4D47DDA935}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{00003599-6B29-44EF-8B99-1A4D47DDA935}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{00003599-6B29-44EF-8B99-1A4D47DDA935}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{00003599-6B29-44EF-8B99-1A4D47DDA935}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{840037F9-4F41-4C95-86F9-F42920BF5470} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{3775EF61-34C9-54BF-C780-6CD9CBBBD228} = {BE133D91-034E-1084-498B-FF24C4084A55}
+		{00003599-6B29-44EF-8B99-1A4D47DDA935} = {3775EF61-34C9-54BF-C780-6CD9CBBBD228}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {76DB6CED-FF6D-41F0-A3A7-6B6A9BCED4C5}

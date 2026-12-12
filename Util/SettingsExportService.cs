@@ -5,7 +5,6 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using SimpleDatabaseReplicator.PgLogical;
 
 namespace SimpleDatabaseReplicator.Util
 {
@@ -20,11 +19,11 @@ namespace SimpleDatabaseReplicator.Util
         public int ImportedConnections { get; set; }
         public int ImportedConnectionPairs { get; set; }
         public int ImportedTasks { get; set; }
-        public int ImportedPgLogicalConfigurations { get; set; }
+        public int ImportedToolConfigurations { get; set; }
     }
 
     /// <summary>
-    /// Imports/exports the replication tasks, saved connections and pglogical configurations
+    /// Imports/exports the replication tasks, saved connections and tool configurations
     /// as a single JSON file, optionally encrypted with a file password (AES-GCM envelope).
     /// </summary>
     public class SettingsExportService
@@ -56,7 +55,7 @@ namespace SimpleDatabaseReplicator.Util
                 ReplicationTasks = Settings.Default.ReplicationTasks.Select(Clone).ToList(),
                 Connections = Settings.Default.Connections.Select(Clone).ToList(),
                 ConnectionPairs = Settings.Default.ConnectionPairs.Select(Clone).ToList(),
-                PgLogicalConfigurations = Settings.Default.PgLogicalConfigurations.Select(Clone).ToList()
+                ToolConfigurations = Settings.Default.ToolConfigurations.Select(Clone).ToList()
             };
 
             if (!options.IncludeSecrets)
@@ -136,16 +135,16 @@ namespace SimpleDatabaseReplicator.Util
                 importedTasks++;
             }
 
-            var importedPgLogical = 0;
-            foreach (var config in payload.PgLogicalConfigurations ?? new List<PgLogicalReplicationConfiguration>())
+            var importedTools = 0;
+            foreach (var config in payload.ToolConfigurations ?? new List<ToolConfiguration>())
             {
                 var imported = Clone(config);
                 imported.Id = Guid.NewGuid();
-                imported.Name = MakeUniqueName(settings.PgLogicalConfigurations.Select(c => c.Name), imported.Name, "Configuration imported");
+                imported.Name = MakeUniqueName(settings.ToolConfigurations.Where(c => c.Tool == imported.Tool).Select(c => c.Name), imported.Name, "Configuration imported");
                 imported.ConnectionAId = RemapConnectionId(imported.ConnectionAId, connectionIdMap);
                 imported.ConnectionBId = RemapConnectionId(imported.ConnectionBId, connectionIdMap);
-                settings.PgLogicalConfigurations.Add(imported);
-                importedPgLogical++;
+                settings.ToolConfigurations.Add(imported);
+                importedTools++;
             }
 
             return new SettingsImportResult
@@ -153,7 +152,7 @@ namespace SimpleDatabaseReplicator.Util
                 ImportedConnections = importedConnections,
                 ImportedConnectionPairs = importedPairs,
                 ImportedTasks = importedTasks,
-                ImportedPgLogicalConfigurations = importedPgLogical
+                ImportedToolConfigurations = importedTools
             };
         }
 
@@ -319,13 +318,12 @@ namespace SimpleDatabaseReplicator.Util
         public SettingsExportPayload Payload { get; set; }
     }
 
-    public class SettingsExportPayload
+    public class SettingsExportPayload : ToolSettings
     {
         public DateTimeOffset ExportedAtUtc { get; set; }
         public bool IncludesSecrets { get; set; }
         public List<ReplicationTaskInfo> ReplicationTasks { get; set; } = new();
         public List<StoredConnection> Connections { get; set; } = new();
         public List<ConnectionPair> ConnectionPairs { get; set; } = new();
-        public List<PgLogicalReplicationConfiguration> PgLogicalConfigurations { get; set; } = new();
     }
 }

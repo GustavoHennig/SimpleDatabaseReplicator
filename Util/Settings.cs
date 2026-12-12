@@ -8,11 +8,10 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Aprillz.MewUI;
-using SimpleDatabaseReplicator.PgLogical;
 
 namespace SimpleDatabaseReplicator.Util
 {
-    public class Settings
+    public class Settings : ToolSettings
     {
         private const string SettingsFileName = "settings.json";
 
@@ -111,14 +110,14 @@ namespace SimpleDatabaseReplicator.Util
                 draft.Connections = new(current.Connections);
                 draft.ConnectionPairs = new(current.ConnectionPairs);
                 draft.ReplicationTasks = new(current.ReplicationTasks);
-                draft.PgLogicalConfigurations = new(current.PgLogicalConfigurations);
+                draft.ToolConfigurations = new(current.ToolConfigurations);
 
                 var result = merge(draft);
                 WriteSettings(draft);
                 current.Connections = draft.Connections;
                 current.ConnectionPairs = draft.ConnectionPairs;
                 current.ReplicationTasks = draft.ReplicationTasks;
-                current.PgLogicalConfigurations = draft.PgLogicalConfigurations;
+                current.ToolConfigurations = draft.ToolConfigurations;
                 return result;
             }
         }
@@ -145,7 +144,7 @@ namespace SimpleDatabaseReplicator.Util
             Default = JsonSerializer.Deserialize<Settings>(File.ReadAllText(SettingsFile)) ?? new Settings();
             Default.ReplicationTasks ??= new List<ReplicationTaskInfo>();
             Default.Connections ??= new List<StoredConnection>();
-            Default.PgLogicalConfigurations ??= new List<PgLogicalReplicationConfiguration>();
+            Default.ToolConfigurations ??= new List<ToolConfiguration>();
             Default.ConnectionPairs ??= new List<ConnectionPair>();
             foreach (var pair in Default.ConnectionPairs)
                 pair.DataCompareDefaults ??= new List<TableInfo>();
@@ -336,7 +335,6 @@ namespace SimpleDatabaseReplicator.Util
         public List<ReplicationTaskInfo> ReplicationTasks { get; set; } = new List<ReplicationTaskInfo>();
         public List<StoredConnection> Connections { get; set; } = new List<StoredConnection>();
         public List<ConnectionPair> ConnectionPairs { get; set; } = new List<ConnectionPair>();
-        public List<PgLogicalReplicationConfiguration> PgLogicalConfigurations { get; set; } = new List<PgLogicalReplicationConfiguration>();
         public DateTime MinDateTime = new DateTime(1800, 1, 1);
 
         public SettingsCryptoConfig Crypto { get; set; }

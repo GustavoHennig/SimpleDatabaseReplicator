@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>Replicator.PgLogical</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../SimpleDatabaseReplicator.csproj" Private="false" />
+  </ItemGroup>
+  <Target Name="InstallForDevelopment" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="../../bin/$(TargetFramework)/extensions" />
+  </Target>
+</Project>

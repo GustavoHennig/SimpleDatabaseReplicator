@@ -45,6 +45,12 @@ jobs:
           echo "asmver=$ASMVER"     >> "$GITHUB_OUTPUT"
           echo "Release version: $VERSION (assembly: $ASMVER)"
 
+      - name: Build optional pglogical tool
+        run: >
+          dotnet build Extensions/PgLogical/Replicator.PgLogical.csproj -c Release
+          -p:Version=${{ steps.version.outputs.version }}
+          -p:AssemblyVersion=${{ steps.version.outputs.asmver }}
+
       - name: Publish (self-contained, win-x64)
         run: >
           dotnet publish SimpleDatabaseReplicator.csproj

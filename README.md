@@ -11,6 +11,16 @@ dotnet test SimpleDatabaseReplicator.sln -c Release
 dotnet run --project SimpleDatabaseReplicator.csproj
 ```
 
+## Optional tools
+
+Select **pglogical for PostgreSQL** in the Windows installer or place `Replicator.PgLogical.dll` in the `extensions` folder beside the executable and restart. Remove the DLL and restart to hide the tool. Saved configurations survive removal and settings export/import. Older pglogical settings are converted to the shared tool format on save. Keep a backup before downgrading.
+
+The tool appears under **Tools** and on pairs of PostgreSQL connections. It checks for the server-side pglogical extension when loading a database. Installing the desktop tool does not install anything on the server.
+
+Building the solution copies the tool into the development application's extensions folder. Publishing the application project alone produces the base application. For another tool, see [PgLogicalTool](Extensions/PgLogical/PgLogicalTool.cs). Reference the application project, expose one public `ToolExtension` with a parameterless constructor per `Replicator.*.dll`, and use a unique, stable name. Both connections are null when launched from Tools. Set `PairProvider` to enable a shortcut for matching pairs. Store only non-secret options in `ToolConfiguration` because exports include them.
+
+Only install trusted DLLs built for the same release. They run in the application process with access to saved connections and share its dependencies.
+
 ## Before running a job
 
 1. Save source and destination connections. Select the tables and load their columns.
@@ -70,6 +80,7 @@ The pipeline runs the test suite, publishes a self-contained win-x64 package and
 To build the installer locally:
 
 ```bash
+dotnet build Extensions/PgLogical/Replicator.PgLogical.csproj -c Release
 dotnet publish SimpleDatabaseReplicator.csproj -c Release -r win-x64 --self-contained true -o publish
 python tests/published_cli.py publish
 iscc /DAppVersion=0.3.1 "Install Script.iss"   ; requires Inno Setup 6

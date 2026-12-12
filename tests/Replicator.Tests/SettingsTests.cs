@@ -8,6 +8,36 @@ namespace SimpleDatabaseReplicator.Tests;
 public sealed class SettingsTests
 {
     [TestMethod]
+    public void LegacyToolSettingsSurviveExportAndRemapBothConnections()
+    {
+        using var files = new IsolatedSettings();
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        File.WriteAllText(Settings.SettingsFile, $$"""
+            {"PgLogicalConfigurations":[{"Name":"Sync","ConnectionAId":"{{a}}","ConnectionBId":"{{b}}",
+              "ReplicationSetA":"left","ReplicationSetB":"right"}]}
+            """);
+        Settings.Load();
+        Settings.Default.Connections.Add(new StoredConnection { Id = a, Name = "A", DbProvider = DbTypeEnum.Postgres });
+        Settings.Default.Connections.Add(new StoredConnection { Id = b, Name = "B", DbProvider = DbTypeEnum.Postgres });
+        var service = new SettingsExportService();
+        service.Export(files.ExportFile, new SettingsExportOptions());
+        Settings.Default = new Settings();
+        var result = service.Import(files.ExportFile, "");
+        Settings.Load();
+
+        Assert.AreEqual(1, result.ImportedToolConfigurations);
+        var config = Settings.Default.ToolConfigurations.Single();
+        Assert.AreEqual("pglogical", config.Tool);
+        Assert.AreEqual("left", config.Options["ReplicationSetA"].GetString());
+        Assert.AreEqual("right", config.Options["ReplicationSetB"].GetString());
+        Assert.AreNotEqual(a, config.ConnectionAId);
+        Assert.AreNotEqual(b, config.ConnectionBId);
+        Assert.AreEqual(Settings.Default.Connections.Single(c => c.Name == "A").Id, config.ConnectionAId);
+        Assert.AreEqual(Settings.Default.Connections.Single(c => c.Name == "B").Id, config.ConnectionBId);
+    }
+
+    [TestMethod]
     public void ImportPublishesAfterSavingAndKeepsExistingJobObjects()
     {
         using var files = new IsolatedSettings();

@@ -47,6 +47,8 @@ namespace SimpleDatabaseReplicator.UI
         private bool showingJobs;
         private bool closingAfterJobs;
 
+        private readonly IReadOnlyList<ToolExtension> extensions;
+
         /// <summary>Tool windows already open, so a launcher click reuses them instead of stacking new ones.</summary>
         private readonly Dictionary<Type, Window> openTools = new();
         private readonly Dictionary<string, ReplicationTaskEdit> jobEditors = new();
@@ -81,6 +83,7 @@ namespace SimpleDatabaseReplicator.UI
 
         public Main()
         {
+            extensions = ToolExtensions.Load(System.IO.Path.Combine(AppContext.BaseDirectory, "extensions"), LogError);
             CreateCommands();
             jobsGrid = BuildJobsGrid();
 
@@ -184,7 +187,8 @@ namespace SimpleDatabaseReplicator.UI
             Register("main.dataCompare", "Data compare", Icons.Eye, () => OpenDataCompare(), "Compare rows between saved connections");
             Register("main.connections", "Connections", Icons.Plug, () => OpenConnections(), "Manage the saved database connections");
             Register("main.ddlExporter", "DDL export", Icons.Script, () => OpenDdlExporter(), "Export CREATE TABLE scripts from a database");
-            Register("main.pglogical", "pglogical", Icons.Link, () => OpenPgLogical(), "Manage bidirectional PostgreSQL replication with pglogical");
+            foreach (var tool in extensions)
+                Register("extension." + tool.Name, tool.Name, Icons.Link, () => OpenExtension(tool), tool.Description);
             Register("main.settings", "Settings", Icons.Settings, () => OpenSettings(), "Application settings");
             Register("main.exportSettings", "Export settings...", Icons.Export, () => new SettingsExportImportDialog(isExport: true).ShowDialog(this), "Save tasks, connections and preferences to a file");
             Register("main.importSettings", "Import settings...", Icons.Import, () => ImportSettings(), "Load tasks, connections and preferences from a file");
@@ -210,9 +214,10 @@ namespace SimpleDatabaseReplicator.UI
                 .Item(CommandById("main.connections"))
                 .Item(CommandById("main.dataCompare"))
                 .Item(CommandById("main.schemaCompare"))
-                .Item(CommandById("main.ddlExporter"))
-                .Item(CommandById("main.pglogical"))
-                .Separator()
+                .Item(CommandById("main.ddlExporter"));
+            foreach (var tool in extensions)
+                toolsMenu.Item(CommandById("extension." + tool.Name));
+            toolsMenu.Separator()
                 .Item(CommandById("main.settings"));
 
             var helpMenu = new Menu()
@@ -272,8 +277,10 @@ namespace SimpleDatabaseReplicator.UI
                 Ui.DialogButton("Compare schemas", () => OpenSchemaCompare(), Icons.Compare, navigationWidth),
                 Ui.DialogButton("Data compare", () => OpenDataCompare(), Icons.Eye, navigationWidth),
                 Ui.DialogButton("DDL export", () => OpenDdlExporter(), Icons.Script, navigationWidth),
-                Ui.DialogButton("pglogical", () => OpenPgLogical(), Icons.Link, navigationWidth),
                 Ui.DialogButton("Connections", () => OpenConnections(), Icons.Plug, navigationWidth));
+
+            foreach (var tool in extensions)
+                pages.Children(Ui.DialogButton(tool.Name, () => OpenExtension(tool), Icons.Link, navigationWidth));
 
             var footer = new StackPanel();
             footer.Vertical();
@@ -299,7 +306,8 @@ namespace SimpleDatabaseReplicator.UI
                 compareSchemas: (source, target) => OpenSchemaCompare(source, target),
                 compareRows: (source, target) => OpenDataCompare(source, target),
                 createReplicationJob: CreateJobFromPair,
-                openPgLogical: (source, target) => OpenPgLogical(source, target),
+                extensions: extensions,
+                openExtension: OpenExtension,
                 manageConnections: () => OpenConnections());
             homePage = homePairsPanel;
 
@@ -904,11 +912,12 @@ namespace SimpleDatabaseReplicator.UI
         /// Opens a tool window. Without arguments an already open window of that tool is
         /// reused; with arguments a new one opens, since it starts from different connections.
         /// </summary>
-        private void OpenTool<T>(Func<T> factory, bool reuseOpen = true) where T : Window
+        private void OpenTool<T>(Func<T> factory, bool reuseOpen = true, Type key = null) where T : Window
         {
             Ui.Guard(() =>
             {
-                if (reuseOpen && openTools.TryGetValue(typeof(T), out var open))
+                key ??= typeof(T);
+                if (reuseOpen && openTools.TryGetValue(key, out var open))
                 {
                     open.Activate();
                     return;
@@ -917,8 +926,8 @@ namespace SimpleDatabaseReplicator.UI
                 var window = factory();
                 if (reuseOpen)
                 {
-                    openTools[typeof(T)] = window;
-                    window.Closed += () => openTools.Remove(typeof(T));
+                    openTools[key] = window;
+                    window.Closed += () => openTools.Remove(key);
                 }
                 window.Show(this);
             });
@@ -989,9 +998,8 @@ namespace SimpleDatabaseReplicator.UI
         private void OpenDdlExporter(StoredConnection source = null)
             => OpenTool(() => new DdlExporter(source), reuseOpen: source == null);
 
-        private void OpenPgLogical(StoredConnection connectionA = null, StoredConnection connectionB = null)
-            => OpenTool(() => new PgLogicalReplicationManager(connectionA, connectionB),
-                reuseOpen: connectionA == null && connectionB == null);
+        private void OpenExtension(ToolExtension tool, StoredConnection source = null, StoredConnection target = null)
+            => OpenTool(() => tool.CreateWindow(source, target), reuseOpen: source == null && target == null, key: tool.GetType());
 
         private void OpenConnections(StoredConnection connection = null)
         {

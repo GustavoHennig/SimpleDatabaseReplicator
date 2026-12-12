@@ -35,6 +35,7 @@
 		<!-- Syncthing conflict copies must never take part in the build. -->
 		<Compile Remove="**/*.sync-conflict*" />
 		<EmbeddedResource Remove="**/*.sync-conflict*" />
-		<Compile Remove="tests/**/*.cs" />
+		<Compile Remove="tests/**/*.cs;Extensions/**/*.cs" />
+		<InternalsVisibleTo Include="Replicator.PgLogical" />
 	</ItemGroup>
 </Project>

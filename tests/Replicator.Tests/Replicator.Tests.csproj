@@ -9,5 +9,6 @@
     <PackageReference Include="MSTest.TestAdapter" Version="4.0.1" />
     <PackageReference Include="MSTest.TestFramework" Version="4.0.1" />
     <ProjectReference Include="../../SimpleDatabaseReplicator.csproj" />
+    <ProjectReference Include="../../Extensions/PgLogical/Replicator.PgLogical.csproj" />
   </ItemGroup>
 </Project>
