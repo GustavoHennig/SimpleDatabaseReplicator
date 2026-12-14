@@ -1,11 +1,11 @@
 /**
  * Copyright 2006-2018 Gustavo Augusto Hennig
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
+ * Licensed under the PolyForm Noncommercial License 1.0.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
- * http://www.apache.org/licenses/LICENSE-2.0
+ * https://polyformproject.org/licenses/noncommercial/1.0.0/
  *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
@@ -24,6 +24,7 @@ namespace SimpleDatabaseReplicator.UI
     public class AboutBox : Window
     {
         private const string ProjectUrl = "https://github.com/GustavoHennig/SimpleDatabaseReplicator";
+        private const string LicenseUrl = "https://polyformproject.org/licenses/noncommercial/1.0.0/";
         private const string DefaultDescription =
             "Replicates data between databases: SQL Server, PostgreSQL, SQLite, MySQL and Firebird.";
 
@@ -50,6 +51,7 @@ namespace SimpleDatabaseReplicator.UI
                 new TextBlock { Text = $"Version {AssemblyVersion}" },
                 new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap }.MaxWidth(440),
                 Ui.Hint(AssemblyCopyright),
+                Ui.Link("PolyForm Noncommercial License 1.0.0 (noncommercial use only)", () => Ui.OpenUrl(LicenseUrl)),
                 Ui.Hint($"Settings file: {Util.Settings.SettingsFile}"),
                 Ui.Link(ProjectUrl, () => Ui.OpenUrl(ProjectUrl)));
 
@@ -62,7 +64,7 @@ namespace SimpleDatabaseReplicator.UI
             content.Children(body, new Label().Text(AssemblyCompany).DockBottom());
 
             this.Title($"About {AssemblyTitle}")
-                .Fixed(560, 280)
+                .Fixed(560, 300)
                 .StartCenterScreen()
                 .Content(
                     new DockPanel()

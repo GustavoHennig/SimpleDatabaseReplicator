@@ -88,6 +88,12 @@ iscc /DAppVersion=0.3.1 "Install Script.iss"   ; requires Inno Setup 6
 
 The installer output lands in `Output\`.
 
+## License
+
+Released under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, copy, modify and share the software, including the source code, for any noncommercial purpose. **Commercial use requires a separate license from the author.** See the [full license text](LICENSE) or <https://polyformproject.org/licenses/noncommercial/1.0.0> for the definitions.
+
+The third-party libraries and components the application depends on (MewUI, SqlKata, Dapper, the database drivers and the .NET runtime) keep their own licenses.
+
 
 ## Screenshots
 
